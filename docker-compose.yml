@@ -15,8 +15,8 @@ services:
       args:
         JOERN_VERSION: ${JOERN_VERSION:-v4.0.625}
         # The base is pinned by digest, the same pin CI builds from (plane/task-base.digest): a bare tag can move.
-        TASK_BASE_TAG: ${TASK_BASE_TAG:-base-b696c08}
-        TASK_BASE_DIGEST: ${TASK_BASE_DIGEST:-sha256:0f374138fcb49fef41609d323cc80b6c2324b1e798d3a2aee5c8038b8c7ac3aa}
+        TASK_BASE_TAG: ${TASK_BASE_TAG:-base-8efad0d}
+        TASK_BASE_DIGEST: ${TASK_BASE_DIGEST:-sha256:ac342c3d663d50165bc9ecdbfec0a70526f05cd9d546d45596ca6c97270e552e}
     image: openultrasast:${OUSAST_VERSION:-dev}
     volumes:
       # The repository under analysis, read-only. In the long syntax, like /reports below: in the short syntax Docker

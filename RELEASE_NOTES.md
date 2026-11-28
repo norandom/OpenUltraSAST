@@ -24,10 +24,12 @@ not exist yet. The package, the scan image and the runner image carry the change
   inside the scanned path, and says how many source files it left out. An unwritable tree keeps a
   scan's learnings under the runs directory.
 - **Scan image, wrapper and compose (contributor-scan 3.2 and item 5).** The release builds the
-  scan image from the pinned base. The image leaves the reserved populations and the search
-  pilot's working files out, names its runtime user in the app layers, and builds its replay
-  stage again. The wrapper writes its runs to the user cache, runs in the caller's directory,
-  passes the retention days into the image, and says so when it cannot make its runs directory.
+  scan image from the pinned base. That base is new: it carries tree-sitter-php, a dependency
+  since 2026-10-14 (4063fd1). The pin had stood at a base from 2026-10-05, which lacked the
+  package. The image leaves the reserved populations and the search pilot's working files out,
+  names its runtime user in the app layers, and builds its replay stage again. The wrapper
+  writes its runs to the user cache, runs in the caller's directory, passes the retention days
+  into the image, and says so when it cannot make its runs directory.
   Compose leaves the reports directory to the user and refuses a target that does not exist. A
   failed judge call is recorded and ends the asking. The background child of the hook starts
   with -P, as the wrapper does. The MCP server answers a tool that stops the CLI and stays up.

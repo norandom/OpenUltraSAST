@@ -1,6 +1,6 @@
 {
-  "base": "ghcr.io/norandom/ousast-task-base:base-b696c08@sha256:0f374138fcb49fef41609d323cc80b6c2324b1e798d3a2aee5c8038b8c7ac3aa",
-  "base-browser": "ghcr.io/norandom/ousast-task-base:base-b696c08-browser@sha256:09323d893d1b8a213dfa1aad6ba587566bba708713bc050d456466cf5a2421d8",
-  "content": "bb23a92d2de9ff7e6e75d4b16752ec95a7d3962ee4fa06639a18a0514f639d2a",
-  "note": "Built by task-base-image run 37358368253 from main b696c08; rebuild only when plane/Dockerfile.base, pyproject.toml or uv.lock change."
+  "base": "ghcr.io/norandom/ousast-task-base:base-8efad0d@sha256:ac342c3d663d50165bc9ecdbfec0a70526f05cd9d546d45596ca6c97270e552e",
+  "base-browser": "ghcr.io/norandom/ousast-task-base:base-8efad0d-browser@sha256:37d8c489f6aa02872ad93caf14247901fe6782f5a4bb3785f10404251823a94d",
+  "content": "36f332b3f5d0a63d751e4780c5fb9cadd474cfd4f9c3bb6cbfb2ae97787d4cbd",
+  "note": "Built by task-base-image run 46200304759 from main 8efad0d; rebuild only when plane/Dockerfile.base, pyproject.toml or uv.lock change."
 }
