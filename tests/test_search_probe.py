@@ -166,7 +166,10 @@ def test_task_boundary_probe_executes_packaged_pairs(tmp_path, monkeypatch, name
     monkeypatch.setattr(probe._sandbox, "isolation_check", lambda **kw: pytest.fail("task boundary must skip preflight"))
     monkeypatch.setattr(probe, "verify", lambda *a, **kw: pytest.fail("must use task executor"))
     record = probe.probe(tmp_path)
-    assert record["status"] == "ok", record
+    if record["status"] != "ok":
+        # The status names no cause. The record does, and a failed test shows what it printed.
+        print(json.dumps(record, indent=2, sort_keys=True, default=str))
+    assert record["status"] == "ok", record["status"]
     assert record["isolation_check"] == {"status": "skipped", "reason": "task-boundary"}
     assert record["isolation_mode"] == "task-boundary"
     assert record["namespaces"] == namespace_diagnostics
