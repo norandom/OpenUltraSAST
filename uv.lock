@@ -2031,7 +2031,7 @@ wheels = [
 
 [[package]]
 name = "openultrasast"
-version = "2.1.0a1"
+version = "2.2.0a1"
 source = { editable = "." }
 dependencies = [
     { name = "pyyaml" },

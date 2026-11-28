@@ -1,3 +1,52 @@
+# v2.2.0-alpha.1 (2026-11-29)
+
+This is a prerelease: a checkpoint of the work since v2.1.0-alpha.1. It admits no pre-push
+capability and reports no detection number. The governed admission run on real repositories
+(task 11.6) has not been held, because independently reviewed cohorts of real repositories do
+not exist yet. The package, the scan image and the runner image carry the changes below.
+
+- **Benchmark machinery (valid-detection-benchmark).** The machinery of the valid benchmark is
+  complete: canonical artifact identity and durable custody, immutable arm registration,
+  label-blind execution, sealed pre-spend diagnostics, a causal workflow journal with a
+  lease-protected head, spend committed before labels are released, resume without a change of
+  authority, deterministic operator reports, and benchmark-only run, resume and status commands.
+  The four population groups of the ladder's step R2 were ingested against synthetic review
+  batches, not against reviewed real repositories.
+- **Detection core.** Version-neutral metric arithmetic, the exact V3 measurement contracts and
+  evaluation plans, per-case outcome projections, complete evaluation replay and the v3 facade.
+  The 11.4 governance blocker is resolved and the gate of that task passes. The final gate of
+  the benchmark (task 11.7) waits for the governed run.
+- **A frozen population for M4.** Population v4, 11 cases, was frozen on 2026-11-23, with its
+  protocol registered before any scan. It is held for M4 and has not been scanned.
+- **What a scan writes (contributor-scan 3.1).** A scan writes its run to the user cache, and a
+  ledger only when it learns something. Scan runs older than 30 days are removed from the default
+  cache. Benchmark runs go beside the scan runs. A scan skips its runs directory when it lies
+  inside the scanned path, and says how many source files it left out. An unwritable tree keeps a
+  scan's learnings under the runs directory.
+- **Scan image, wrapper and compose (contributor-scan 3.2 and item 5).** The release builds the
+  scan image from the pinned base. The image leaves the reserved populations and the search
+  pilot's working files out, names its runtime user in the app layers, and builds its replay
+  stage again. The wrapper writes its runs to the user cache, runs in the caller's directory,
+  passes the retention days into the image, and says so when it cannot make its runs directory.
+  Compose leaves the reports directory to the user and refuses a target that does not exist. A
+  failed judge call is recorded and ends the asking. The background child of the hook starts
+  with -P, as the wrapper does. The MCP server answers a tool that stops the CLI and stays up.
+- **Pre-push scope.** Every run prints the provisional advisory scope, and the memory family is
+  excluded from it explicitly.
+- **Documentation.** A README for adopters: what can be run today, the honest status, an index of
+  every documentation page and a system map. A roadmap page with the ladder, the release
+  milestones, the past milestones and the open parts. The runbook of the engine traces moved to
+  the operations pages. A plain-language pass over the README and the pages.
+- **CI and release.** The dagger container gets a git index and 60 minutes. The local `.env`
+  stays out of the dagger upload. A retention workflow keeps the three newest releases, their
+  tags and their versioned images, and lists or deletes the older ones. CI on main is green
+  again: the checks job, the semantic job and the dagger job.
+
+As with the previous prerelease, the release job of an alpha tag still deselects one assertion
+(`tests/test_independent_population.py::test_no_reserved_repository_is_referenced_by_the_development_tree`).
+The reason the workflow names for it, the 11.4 conflict, is resolved. Stable tags run the
+complete suite.
+
 # v2.1.0-alpha.1 (2026-11-06)
 
 This is an intermediate archival prerelease: a citable checkpoint for the generalized detection-core work. It
