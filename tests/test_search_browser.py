@@ -16,6 +16,18 @@ def test_browser_launch_failure_is_not_negative(monkeypatch):
         BrowserExecutor(binary="/fake/chromium")('<script>alert("ousast-xss")</script>', "nonce")
 
 
+def test_browser_error_names_the_first_line_of_chromium_output(monkeypatch):
+    # chromium prints its cause first ("No usable sandbox!"), then a stack trace and a register dump.
+    stderr = "FATAL:zygote_host_impl_linux.cc:144] No usable sandbox!\n" + "#0 0x0000000000000000\n" * 400 + "[end of stack trace]"
+
+    def run(*args, **kwargs):
+        return subprocess.CompletedProcess(args, 1, "", stderr)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(OSError, match="No usable sandbox"):
+        BrowserExecutor(binary="/fake/chromium")('<script>alert("ousast-xss")</script>', "nonce")
+
+
 @pytest.mark.skipif(not (shutil.which("chromium") or shutil.which("chromium-browser")), reason="chromium not installed")
 @pytest.mark.sandbox
 def test_real_browser_executes_not_reflects():

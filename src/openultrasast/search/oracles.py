@@ -190,6 +190,13 @@ class SSRFOracle(OutputOracle):
                 self.process.stdout.close()
 
 
+def _stderr_excerpt(stderr: str) -> str:
+    """The start of chromium's output, where its cause is printed, and the end of a long crash trace."""
+    if len(stderr) <= 500:
+        return stderr
+    return stderr[:400] + " ... " + stderr[-100:]
+
+
 class BrowserExecutor:
     """Run captured HTML with a verifier-owned alert canary.
 
@@ -279,7 +286,8 @@ class BrowserExecutor:
             except subprocess.SubprocessError as exc:
                 raise OSError("headless chromium failed") from exc
         if done.returncode or "<html" not in done.stdout.lower():
-            raise OSError("headless chromium did not produce a document: " + done.stderr[-500:])
+            # chromium prints its cause first, then a stack trace and a register dump: keep both ends.
+            raise OSError("headless chromium did not produce a document: " + _stderr_excerpt(done.stderr))
 
         class Marker(HTMLParser):
             seen = False
