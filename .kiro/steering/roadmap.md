@@ -196,6 +196,7 @@ What follows from it:
   | C3 | Delete the AX and kube operations code and the lanes that use it | `ops/ax` 13 files, `ops/k8s` 8 files, `benchmarks/ax` 3 files, the AX and k8s engine-trace lanes in `benchmarks/learn` |
   | C4 | One image: Joern and `ousast`, for the scan and the driver | today two build stages on a task base image, and three image workflows |
   | C5 | Docs and steering say what is left | `docs/plane.md`, `docs/deployment.md`, the README's AX commands |
+  | C6 | Move the vulnerable sample code to an orphan `samples` branch, forward only | `benchmarks/pairs` 653 files and `benchmarks/fixtures` 32 files of sample code; catalogs, manifests and scripts stay; the CI gate and about eight test files read the samples |
 
   Done when no module outside history imports `openultrasast.plane`, the suite is green on GitHub, and the
   removed lines are counted in the commit record. C1 comes first, and before the driver's stage one needs
@@ -220,6 +221,22 @@ What follows from it:
 - **The example book:** "I propose, you approve". Candidates come from the development catalogs and
   the vibe-code pairs, checked against every admission population; the maintainer sees the list of
   thirty before it is frozen.
+
+### Answers to the third menu of 2026-11-30 (maintainer, with the question tool)
+
+- **The example book is mixed:** AI-written cases where a sound one exists, advisory-backed web
+  applications otherwise (`dspy-driver`, requirements amendment and task 1.1).
+- **Clones:** allowed, and not made on this machine, which had 2.1 GB free. The maintainer:
+  "once we have spec'ed this out, I plan to move this to a new machine". The book is fetched there
+  with one command.
+- **The design of `dspy-driver` is approved;** its tasks are generated and wait for approval.
+- **The vulnerable samples go to a branch** ("can you move the vulnerabe repos into a branch?"):
+  sample code only, forward only (no history rewrite), with the plane cut after E1. It is step C6.
+  When it runs, a gate that finds the samples absent fails loudly and never skips. The example
+  book adds no vulnerable code to main: it holds addresses and revisions.
+- **What does not travel with git to the new machine:** `.env`; `benchmarks/unseen/private/` and
+  `benchmarks/search/private/`, which the reserved-repository guard reads; the untracked handover
+  files; the local results and cache directories; the assistant's memory notes and checkpoints.
 
 ### Open for the maintainer
 
