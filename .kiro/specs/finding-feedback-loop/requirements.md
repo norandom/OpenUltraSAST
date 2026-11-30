@@ -1,3 +1,6 @@
+> **SUPERSEDED 2026-11-30** (maintainer decision; `.kiro/steering/roadmap.md`, top section of 2026-11-30). No work lands in this spec.
+> The directory stays as history. No task is carried. No code was written for this spec.
+
 # Requirements Document: finding-feedback-loop
 
 > **Status 2026-10-02:** dormant. Requirements approved and design generated on 2026-09-09; the design was never approved and no tasks exist. It depends on `contributor-scan`, which is paused; reopen it with that spec.

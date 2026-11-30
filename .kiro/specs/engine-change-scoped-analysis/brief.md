@@ -488,3 +488,30 @@ The first MVP used the single-query `cpg.run("taint", …)` path and returned
 `originAnchors`, `quotedSanitizers`, `fieldParameterSources`) that `taint.sc`'s `exec` signature does not
 declare, so both single-query sub-routes (CLI `--param` and session named-arg) reject them. The batch path
 (`run_batch` → `requestsFile` JSON) tolerates them, which is why the pilot scans ran and this MVP used it.
+
+## Amendment of 2026-11-30: carried work (roadmap line 1)
+
+Maintainer decision of 2026-11-30 (`.kiro/steering/roadmap.md`, top section). This brief is the home of the
+engine work the driver needs. It supplies facts to the driver; it claims no detection number of its own.
+Nothing below starts before the driver's baseline (`hunter-learning-loop` 7.2) or its ablation names it as
+the missing fact: the lever and its number first (`detection-quality.md` rule 12).
+
+Carried from `contributor-scan` (superseded):
+
+- 2.14 Control dependence is not populated, and two arbiters want it.
+- 5.6 and 7.2 A sanitizer cleanses the family it cleanses, keyed to the weakness it prevents.
+- 5.12 The ranker knows one framework, and everything else lands in "unknown".
+- 7.4 One matcher, used by every query.
+
+Carried from `authorization-obligations` (superseded):
+
+- 2.6 Recognize registration-based entry points. The admission reads of 2026-10-30 and 2026-10-31 named
+  this gap: event bridges, MCP tools and router factories outside the route-shaped entry model.
+
+Carried from `learned-decision-engine` (superseded):
+
+- 11.1 Mine candidate discharge facts from the fix diffs (sanitizer calls, guarding conditions).
+- 11.2 Admit a candidate fact by held-out separation per outer fold. On training repositories only.
+
+Still this brief's own: start the analysis from the code the push changed, and the injection security
+object (the taint flow with argument provenance), which waits for the driver's baseline.

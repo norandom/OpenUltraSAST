@@ -1,3 +1,6 @@
+> **SUPERSEDED 2026-11-30** (maintainer decision; `.kiro/steering/roadmap.md`, top section of 2026-11-30). No work lands in this spec.
+> The directory stays as history. No task is carried. Its concern, a zero that names its cause, lives in `pre-push-safety-net` task 16.
+
 # Brief: zero-with-a-reason, a finding count is meaningless without a denominator
 
 > **Status 2026-10-02:** dormant. Brief only and unapproved; not touched since 2026-09-10.

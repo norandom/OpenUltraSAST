@@ -1,3 +1,6 @@
+> **SUPERSEDED 2026-11-30** (maintainer decision; `.kiro/steering/roadmap.md`, top section of 2026-11-30). No work lands in this spec.
+> The directory stays as history. No task is carried.
+
 # Brief: ir-consolidation, stop maintaining an IR we did not need, and adopt one we do
 
 > **Status 2026-10-02:** dormant. Brief only and unapproved. The subtraction it asks for still needs a measured recall comparison before the flat IR goes.

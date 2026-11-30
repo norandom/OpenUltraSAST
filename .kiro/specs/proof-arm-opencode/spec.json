@@ -1,10 +1,24 @@
 {
   "feature_name": "proof-arm-opencode",
   "created_at": "2026-10-07T14:40:00Z",
-  "updated_at": "2026-10-07T14:40:00Z",
+  "updated_at": "2026-11-30T00:00:00+01:00",
   "language": "en",
   "phase": "brief",
-  "approvals": {"requirements": {"generated": false, "approved": false}, "design": {"generated": false, "approved": false}, "tasks": {"generated": false, "approved": false}},
+  "approvals": {
+    "requirements": {
+      "generated": false,
+      "approved": false
+    },
+    "design": {
+      "generated": false,
+      "approved": false
+    },
+    "tasks": {
+      "generated": false,
+      "approved": false
+    }
+  },
   "ready_for_implementation": false,
-  "summary": "OpenCode-MCP proof-authoring arm for search-with-proof: abliterated/GLM proof model, DSPy-optimized from OpenObserve traces; trust-domain decision (A scoped-key-in-cluster vs B brain-on-VM) must be resolved first. Creds in .env by name."
+  "summary": "OpenCode-MCP proof-authoring arm for search-with-proof: abliterated/GLM proof model, DSPy-optimized from OpenObserve traces; trust-domain decision (A scoped-key-in-cluster vs B brain-on-VM) must be resolved first. Creds in .env by name.",
+  "roadmap_state_2026_11_30": "active, line 2, with search-with-proof"
 }

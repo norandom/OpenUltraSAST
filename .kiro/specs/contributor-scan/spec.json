@@ -1,9 +1,9 @@
 {
   "feature_name": "contributor-scan",
   "created_at": "2026-09-08T20:00:00Z",
-  "updated_at": "2026-11-27T14:15:26.457978+00:00",
+  "updated_at": "2026-11-30T00:00:00+01:00",
   "language": "en",
-  "phase": "implementation",
+  "phase": "superseded",
   "approvals": {
     "requirements": {
       "generated": true,
@@ -18,7 +18,7 @@
       "approved": true
     }
   },
-  "ready_for_implementation": true,
+  "ready_for_implementation": false,
   "depends_on": [
     "model-grounded-detection"
   ],
@@ -102,5 +102,12 @@
     "channel": "alpha",
     "rollout_decision": "NO-GO",
     "status_record": "census-repair-verification.md"
-  }
+  },
+  "phase_before_supersession": "implementation",
+  "superseded_on": "2026-11-30",
+  "superseded_by": [
+    "engine-change-scoped-analysis",
+    "hunter-learning-loop"
+  ],
+  "supersession_note": "Carried: 2.14 (control dependence), 5.6 and 7.2 (a sanitizer cleanses its own family), 5.12 (the ranker knows one framework) and 7.4 (one matcher) go to `engine-change-scoped-analysis`; 5.2 (vibe-code pairs, one as a whole repository) goes to `hunter-learning-loop` 4.1. Dropped: 3.1 (its remainder: item 5c and step 6 of the handover), 5.1, 5.9, 5.10, 5.14, 6.1, 7.3, 7.5 to 7.8. One closing action is left: the record commit for item 5b."
 }

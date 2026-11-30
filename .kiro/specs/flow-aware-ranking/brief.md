@@ -1,3 +1,6 @@
+> **SUPERSEDED 2026-11-30** (maintainer decision; `.kiro/steering/roadmap.md`, top section of 2026-11-30). No work lands in this spec.
+> The directory stays as history. No task is carried. The sentence it owns in `safety-net.md` stays.
+
 # Brief: flow-aware-ranking, spend the expensive query where the cheap evidence is strongest
 
 > **Status 2026-10-02:** dormant. Brief only and unapproved; its 2026-09-12 amendment placed ranking inside the pre-push safety net, where the ranker now lives.

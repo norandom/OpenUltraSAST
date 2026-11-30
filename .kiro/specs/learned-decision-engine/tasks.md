@@ -1,3 +1,6 @@
+> **SUPERSEDED 2026-11-30** (maintainer decision; `.kiro/steering/roadmap.md`, top section of 2026-11-30). No work lands in this spec.
+> The directory stays as history. Carried: 16 (the jointly optimised LLM program) and 17.1, 17.2 (top-K recall per push) go to `hunter-learning-loop` group 7; 17.3 goes to `search-with-proof` group 7; 11.1 and 11.2 (discharge facts mined from fix diffs, admitted by held-out separation) go to `engine-change-scoped-analysis`. Dropped: 6.7, 7, 8, 9, 10, 11.3 to 11.6, 12, 13, 14 and 15 (the classifier fitted on features, which the correction of 2026-10-14 rules out).
+
 # Implementation Plan
 
 Order follows the design's commit sequence. Every task is a commit gated on the full suite's own exit code,

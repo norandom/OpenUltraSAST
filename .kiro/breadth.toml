@@ -18,7 +18,17 @@
 #   fail when a new directory under src/openultrasast/ lands without a [capability.*] entry;
 #   fail when an entry has status "retiring" for more than 14 days with its "closes" unexecuted.
 
+# Amended 2026-11-30 (maintainer decision; .kiro/steering/roadmap.md, top section):
+#   superseded = no work lands; the spec directory stays as history with a notice; open tasks the three
+#                lines need were carried (the roadmap's spec map says where). Nothing was deleted, and
+#                the "closes" lines of superseded specs are history, the 2026-12-01 date for mcp.py included.
+#   frozen     = built and kept; no new machinery until an arm moves its number on the training pool.
+#   Three lines: hunter-learning-loop (driver), search-with-proof with proof-arm-opencode (proof),
+#   pre-push-safety-net (the developer sees it); engine-change-scoped-analysis feeds line 1.
+#   The capability entries below with status "review" are still undecided; see "Open for the maintainer".
+
 [meta]
+amended = "2026-11-30"
 drafted = "2026-10-13"
 spec_count = 22
 open_fronts = 0   # filled by the gate script once it exists
@@ -61,14 +71,14 @@ owner = ["src/openultrasast/cpg", "src/openultrasast/model", "src/openultrasast/
 closes = "n/a (active)"
 
 [spec.valid-detection-benchmark]
-status = "active"
+status = "frozen"   # 2026-11-30, was the status of 2026-10-13
 line = "hunter-learning-loop"   # the benchmark every line is measured on
 phase = "tasks (18 of 24 done)"
 owner = ["benchmarks/valid", "benchmarks/unseen/replay.py", "benchmarks/unseen/score.py"]
 closes = "n/a (active)"
 
 [spec.learned-decision-engine]
-status = "parked"
+status = "superseded"   # 2026-11-30, was the status of 2026-10-13
 phase = "implementation (20 of 47 tasks)"
 owner = ["src/openultrasast/learn"]
 note = "the classifier it built is the second stage of the hunter arm and stays; new learn work goes through hunter-learning-loop, not here"
@@ -82,53 +92,53 @@ note = "kube move paused after groups 1-2 (2026-10-02); the ax lane is blocked o
 closes = "when the ax lane is restored: finish; otherwise delete plane/runner.py container path and ops/k8s"
 
 [spec.contributor-scan]
-status = "parked"
+status = "superseded"   # 2026-11-30, was the status of 2026-10-13
 phase = "implementation (27 of 51 tasks), paused since 2026-09-23"
 owner = ["src/openultrasast/model", "src/openultrasast/cpg"]
 closes = "fold the open census/family-context tasks into engine-change-scoped-analysis; close this spec"
 
 [spec.mcp-shift-left-agent]
-status = "parked"
+status = "superseded"   # 2026-11-30, was the status of 2026-10-13
 phase = "brief"
 owner = ["src/openultrasast/mcp.py", "src/openultrasast/skills.py", "src/openultrasast/index.py"]
 note = "follow-up to the pre-push hook; waits for a hook that catches something"
 closes = "if not started by 2026-12-01: delete mcp.py, skills.py, index.py and their tests"
 
 [spec.authorization-obligations]
-status = "review"
+status = "superseded"   # 2026-11-30, was the status of 2026-10-13
 phase = "tasks-generated (0 of 24)"
 owner = ["src/openultrasast/semantic/obligations"]
 note = "overview.md calls it superseded in practice by the dominance arbiter; obligations code exists and is called from scan (cli.py:1388)"
 closes = "Pathfinder U5 decides: keep obligations as an annotation producer for the hunter, or delete semantic/obligations and its tests"
 
 [spec.finding-feedback-loop]
-status = "retiring"
+status = "superseded"   # 2026-11-30, was the status of 2026-10-13
 phase = "design, dormant since 2026-09-09"
 owner = []
 closes = "delete .kiro/specs/finding-feedback-loop (no code was written)"
 
 [spec.reachability-flow-model]
-status = "retiring"
+status = "superseded"   # 2026-11-30, was the status of 2026-10-13
 phase = "tasks-generated (0 of 23), dormant"
 owner = []
 note = "largely delivered by adopting Joern (overview.md)"
 closes = "delete .kiro/specs/reachability-flow-model"
 
 [spec.flow-aware-ranking]
-status = "retiring"
+status = "superseded"   # 2026-11-30, was the status of 2026-10-13
 phase = "brief"
 owner = []
 closes = "delete .kiro/specs/flow-aware-ranking; keep the one sentence it owns in safety-net.md"
 
 [spec.zero-with-a-reason]
-status = "retiring"
+status = "superseded"   # 2026-11-30, was the status of 2026-10-13
 phase = "brief"
 owner = []
 note = "its idea (coverage gaps are reported, never a clean verdict) is already a product principle in safety-net.md"
 closes = "delete .kiro/specs/zero-with-a-reason"
 
 [spec.ir-consolidation]
-status = "retiring"
+status = "superseded"   # 2026-11-30, was the status of 2026-10-13
 phase = "brief"
 owner = []
 closes = "delete .kiro/specs/ir-consolidation"

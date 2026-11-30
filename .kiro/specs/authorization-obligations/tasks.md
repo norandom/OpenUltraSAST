@@ -1,3 +1,6 @@
+> **SUPERSEDED 2026-11-30** (maintainer decision; `.kiro/steering/roadmap.md`, top section of 2026-11-30). No work lands in this spec.
+> The directory stays as history. Carried: 2.6 (registration-based entry points) goes to `engine-change-scoped-analysis`; 3.3 (the hunter judges intent and raises no evidence) goes to `hunter-learning-loop` group 7. The rest is covered by `access-control-prover` (operations, enforcement witnesses, dominance).
+
 # Implementation Plan
 
 - [ ] 1. Foundation: closed facts and obligation shapes

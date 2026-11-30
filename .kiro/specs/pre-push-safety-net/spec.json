@@ -1,7 +1,7 @@
 {
   "feature_name": "pre-push-safety-net",
   "created_at": "2026-09-12T15:35:00Z",
-  "updated_at": "2026-09-16T17:15:00+00:00",
+  "updated_at": "2026-11-30T00:00:00+01:00",
   "language": "en",
   "phase": "implementation",
   "approvals": {
@@ -223,5 +223,6 @@
     "m1_split_accepted": "2026-09-14: maintainer asked to split M1 into M1a/M1b after review",
     "m1a_outcome": "Met inside the one-week box. Corrected the owner diagnosis: all four named vetoes fire, and operation correspondence for an operation on a changed line is the blocker that survives every other repair.",
     "m1b_position": "Comparison half verified and recorded on NodeGoat; the consequence and repair rendering (10.10) remains before M1b is verified."
-  }
+  },
+  "roadmap_state_2026_11_30": "active, line 3 (the developer sees it), narrowed; task 18 added; 11.3, 13.2, 13.3 deferred"
 }

@@ -57,6 +57,33 @@ gates, runs every networked or paid step.
   - [ ] 6.4 Exit decision against 6.2 and report to the maintainer; on pass, spec tasks for qualification and the
     unseen-pool arm. _Requirements: 6.2_
 
+## Amendment of 2026-11-30: the proof arm is active (roadmap line 2)
+
+Maintainer decision of 2026-11-30 (`.kiro/steering/roadmap.md`, top section): "I find that my search with
+proof got somehow benched, but it's important for developers to see that nowadays". The ladder of 2026-11-20
+parked this spec "until R4 needs proof-based BLOCK"; that is withdrawn. The scope line at the top of this
+file ("infrastructure probe and feasibility pilot only") is widened by group 7. Open tasks 1.1, 1.2, 3.1 to
+3.3, 5.3 and 6.2 to 6.4 stay as written; the next of them is the path family of the pilot (five
+demonstrations, zero false proofs). The maintainer set its ceiling on 2026-11-30: 15 USD for the path family;
+work stops and reports when it is reached. Other paid and networked steps still need the maintainer's
+go-ahead, and the cluster is the operator's.
+
+- [ ] 7. Proof on the driver's suspects, shown to the developer
+  - [ ] 7.1 Take starting intents from the driver. A search may start from the suspects that
+    `hunter-learning-loop` 7.6 hands over (location, family, trace) instead of from an empty board; the fixed
+    side stays blind to the vulnerable revision. Record the demonstrated rate with and without the handoff on
+    the same pairs. _Depends: hunter-learning-loop 7.6_
+  - [ ] 7.2 A demonstrated finding a developer can read. One artifact per demonstration: the family, the
+    location, the request or input that triggers it, the observed effect on the vulnerable revision, the
+    absence of it on the fixed revision or the control, and the command that replays it. No model text is
+    evidence; only the verifier's record is. `ousast scan` prints it in its report and the pre-push hook
+    names it in one bounded block (`pre-push-safety-net` 18).
+  - [ ] 7.3 One real pair end to end, and the page that shows it (roadmap N5). Push, advisory suspects,
+    search, demonstration, the developer-facing artifact; `docs/use-case-fix-and-reverify.md` shows the
+    recorded run and says what is working and what is not.
+  - [ ] 7.4 Families without an oracle. A family the search cannot demonstrate stays advisory and is listed
+    as such; no pooled block gate is built for it. _Carried from: learned-decision-engine 17.3_
+
 ## Implementation Notes
 
 - Group 2 (2026-10-05): independently reviewed; `tests/test_search_verify.py` has 32 passing tests and one

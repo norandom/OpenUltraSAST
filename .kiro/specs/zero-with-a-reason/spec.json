@@ -3,5 +3,16 @@
   "status": "brief",
   "approved": false,
   "summary": "A finding count is meaningless without a denominator: make every zero decomposable and let a scan prove it did work.",
-  "depends_on": ["contributor-scan"]
+  "depends_on": [
+    "contributor-scan"
+  ],
+  "phase": "superseded",
+  "phase_before_supersession": null,
+  "superseded_on": "2026-11-30",
+  "superseded_by": [
+    "pre-push-safety-net"
+  ],
+  "ready_for_implementation": false,
+  "supersession_note": "No task is carried. Its concern, a zero that names its cause, lives in `pre-push-safety-net` task 16.",
+  "updated_at": "2026-11-30T00:00:00+01:00"
 }

@@ -1,3 +1,6 @@
+> **SUPERSEDED 2026-11-30** (maintainer decision; `.kiro/steering/roadmap.md`, top section of 2026-11-30). No work lands in this spec.
+> The directory stays as history. No task is carried. The MCP server (`src/openultrasast/mcp.py`) is shipped and stays; the ledger's deletion date of 2026-12-01 for it is void.
+
 # Brief: MCP shift-left agent + skills
 
 Status: brief / not yet specced. Proposed 2026-10-07. Delivery surface for the

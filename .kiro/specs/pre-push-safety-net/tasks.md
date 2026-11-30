@@ -677,6 +677,20 @@ Preserve all completed task evidence below.
   - _Requirements: 9.1–9.6, 6.3_
 
 
+- [ ] 18. Show the driver's suspects and the demonstrated findings (roadmap line 3, 2026-11-30)
+  - Amendment of 2026-11-30 (maintainer decision; `.kiro/steering/roadmap.md`, top section). The hook stops waiting for an admitted static capability before it shows anything: it shows the driver's suspects as advisory, and a demonstration as the only block-grade evidence. The evidence bar for a normal alert in `safety-net.md` is unchanged: a claim, a link to the change, an exact location, a repair direction.
+  - Deferred by the same decision, not dropped: 11.3 (batch path through the session), 13.2 and 13.3 (PHP transfer). 15 stays provisional. 8.3 and 16 stay open as written.
+  - _Boundary: hook output and scan report_
+- [ ] 18.1 Advisory suspects from the driver
+  - The hook consumes the driver's ordered suspects for the pushed change (`hunter-learning-loop` 7.3) through the consumer contract of the core; each line names the location, the family and what the trace shows; the count per push is bounded and the bound is stated
+  - Done when a push on a development-pool repository prints the suspects, and a push with the driver unavailable prints one operational notice and no suspect
+- [ ] 18.2 A demonstrated finding in the hook output
+  - The hook prints the artifact of `search-with-proof` 7.2 in one bounded block; BLOCK is offered only for a demonstration, and only where the user chose blocking
+  - Done when the packaged vulnerable push shows the demonstration, and the fixed and the benign push show none
+- [ ] 18.3 Decide the deadline for the model and the search
+  - The driver and the search do not fit a 30 second push. Either the hook answers from a background run and says which commit its answer is for, or graph reuse gets an owner here. The maintainer decides; M2 stays unmet until then
+  - Done when the decision is recorded and the hook's output states the scope and age of what it shows
+
 ## Implementation Notes
 
 - Task5.2 measured PMPro timing out after both snapshots were materialized but before change context/graph analysis. Group6 must account for compatible snapshot/discovery reuse as well as graph reuse; identical-tip hits cannot substitute for the later representative changed-code latency gate. No new detector, scope heuristic or incremental CPG mutation is implied.
