@@ -209,6 +209,18 @@ What follows from it:
   embedder, tools in a loop) and none for pruning or for a memory agent; that part is this project's to
   build and to measure.
 
+### Answers to the second menu of 2026-11-30 (maintainer, with the question tool)
+
+- **Memory:** "M1 now, M2/M3 by result". The cache is built in stage one of `dspy-driver`; the case
+  memory and the curator get criteria only after E1 is read.
+- **The plane cut:** "C1 now, rest after E1". The memory store and the spend meter move out of the
+  plane package now; C2 to C5 wait until the baseline is read.
+- **Docker:** "One image": Joern and `ousast`, for the scan and the driver. The task base image, its
+  workflow and the runner image go with C4.
+- **The example book:** "I propose, you approve". Candidates come from the development catalogs and
+  the vibe-code pairs, checked against every admission population; the maintainer sees the list of
+  thirty before it is frozen.
+
 ### Open for the maintainer
 
 - The spend ceiling of N3.
