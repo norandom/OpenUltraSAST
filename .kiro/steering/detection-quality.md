@@ -4,7 +4,8 @@
 
 - **Rule 11 is executed.** The access-control arm is parked since 2026-10-31. Its fallback is now
   the plan: the driver (`dspy-driver`) finds, `search-with-proof` demonstrates, and a
-  push is blocked only on a demonstration. `search-with-proof` is active, not parked.
+  push is blocked only on a demonstration. `search-with-proof` is deferred to a follow-up spec, opened once the driver's
+  baseline is read (the second decision of that day); BLOCK still needs its demonstration.
 - **Rule 1 is narrowed.** "Recognition, then resolution, then judgment" ordered the deterministic
   prover. It does not hold the driver back: the driver reads whatever the trace holds today, and
   recognition and resolution work is chosen by what the driver's ablation shows missing.

@@ -32,8 +32,9 @@ lines:
    operation, and the checks on the way. It is sampled several times per question and is taught on
    training repositories only.
 2. **Proof shows them.** The proof arm builds the application and demonstrates a suspect by a
-   differential: the issue triggers on the vulnerable revision and not on the fixed one. It was parked
-   on 2026-11-20 and is active again. It is still a pilot.
+   differential: the issue triggers on the vulnerable revision and not on the fixed one. It is a pilot and
+   it waits: it comes back as its own piece of work once the driver's first measurement has been
+   read, running in Docker on a dedicated runner.
 3. **The developer sees it.** The hook and `ousast scan` show the driver's suspects as advisory, and
    a demonstrated finding with its evidence.
 
@@ -42,6 +43,10 @@ output is advisory until a number on unseen repositories says otherwise, and a p
 on a demonstrated proof. The benchmark machinery is kept as built, and the governed run waits until
 the driver has shown a gain on training repositories. None of the three lines has a new measurement
 yet.
+
+The same day the scope was cut back to a safety net that produces evidence about a pushed change.
+The plane on Kubernetes and its task runner are retired and will be removed from the tree; the
+memory store stays. Until its first measurement is read, the driver is the only line of work.
 
 ## Where this is going
 

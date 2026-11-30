@@ -20,5 +20,5 @@
   },
   "ready_for_implementation": false,
   "summary": "OpenCode-MCP proof-authoring arm for search-with-proof: abliterated/GLM proof model, DSPy-optimized from OpenObserve traces; trust-domain decision (A scoped-key-in-cluster vs B brain-on-VM) must be resolved first. Creds in .env by name.",
-  "roadmap_state_2026_11_30": "active, line 2, with search-with-proof"
+  "roadmap_state_2026_11_30": "deferred; a follow-up spec opens once dspy-driver E1 is read; Docker on a dedicated runner, no external sandbox"
 }

@@ -210,3 +210,18 @@ that a good result here can still be tested fairly.
    detection rate of the tool.
 4. The driver work shall record every model call with its model, version, sampling settings and cost.
 5. While no paid run is in progress, the driver work shall run with both API keys unset.
+
+## Amendments
+
+- **2026-11-30, at approval.** The maintainer approved this document ("approved.") and raised memory:
+  "memory is key to save cycles, and it can improve. but we need a memory pruning and memory agent approach
+  here". Two changes. (a) Requirement 2 gains criterion 8 and Requirement 5 criterion 7, below: the cache
+  that saves cycles belongs to stage one. (b) The later stages of Requirement 7.1 gain two: whether
+  retrieval of verified cases from memory improves the driver on repositories the memory holds no case from
+  (M2), and whether a curator that prunes keeps that gain (M3). Like E2 to E6 they have no criteria until
+  the result before them is read. The thresholds of Requirements 5 and 6 are approved as proposed.
+  - Requirement 2, criterion 8: When a producer is asked for a result it already holds for the same
+    repository, revision, function content, engine version and query version, the driver work shall return
+    the stored result and shall record that it did.
+  - Requirement 5, criterion 7: When E0 is run a second time on the unchanged example book, the driver work
+    shall start no engine and shall report the same annotations byte for byte.

@@ -1,3 +1,6 @@
+> **RETIRED 2026-11-30** (maintainer decision; `.kiro/steering/roadmap.md`, "Second decision of
+> 2026-11-30"). No work lands in this spec. The directory stays as history. This spec was complete. The plane it built is retired; its code is removed by the cut (roadmap step C2). The memory store and the spend meter move out of the plane package first (C1) and stay.
+
 # Implementation Plan
 
 Order follows the dependency chain: ax bring-up (parallel with 1-2) -> manifests -> budget -> runner ->

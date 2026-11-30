@@ -1,3 +1,11 @@
+> **DEFERRED 2026-11-30** (maintainer decision; `.kiro/steering/roadmap.md`, "Second decision of
+> 2026-11-30"). No work lands here now. Proof becomes a follow-up spec once the driver's baseline
+> (`dspy-driver`, E1) is read. It will run in Docker on a dedicated runner, with no external sandbox: no AX
+> task, no gVisor, no cluster. This spec and the code under `src/openultrasast/search/` are its input. Of
+> the open tasks, 1.1, 1.2, 3.2, 3.3 and 5.3 name the cluster and are dropped; 3.1, 6.2 to 6.4 and group 7
+> are carried to the follow-up. The amendment of the same morning further down ("the proof arm is active")
+> is withdrawn by this notice.
+
 # Implementation Plan
 
 Scope: infrastructure probe and feasibility pilot only (Req 6.1-6.2). BLOCK qualification (6.3), the unseen-pool arm

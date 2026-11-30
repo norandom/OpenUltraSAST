@@ -1,3 +1,6 @@
+> **SUPERSEDED 2026-11-30** (maintainer decision; `.kiro/steering/roadmap.md`, "Second decision of
+> 2026-11-30"). No work lands in this spec. The directory stays as history. No task is carried. The kube and AX plane is retired; its code is removed by the cut (roadmap steps C2 and C3).
+
 # Implementation Plan
 
 > **Status 2026-10-04.** Groups 1-2 are done on kind (records `benchmarks/measurements/2026-10-02-k8s-01-profile/`

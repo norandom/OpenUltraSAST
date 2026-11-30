@@ -8,6 +8,11 @@ Everything below this section is dated history; where it disagrees with this sec
   section). Three lines of work and nothing else: the driver finds the bugs
   (`dspy-driver`, which continues `hunter-learning-loop`), proof shows them (`search-with-proof`), the developer sees them
   (`pre-push-safety-net`). The benchmark and the core contract are frozen as built.
+- **Scope cut the same day.** The product is a safety net that produces evidence about a pushed
+  change. One line of work until it is read: the driver, stage one of `dspy-driver`. The kube and AX
+  plane is retired and is cut from the tree (`roadmap.md`, steps C1 to C5). `search-with-proof` is
+  deferred to a follow-up spec in Docker on a dedicated runner, opened once the driver's baseline is
+  read. The RustFS memory store stays and moves out of the plane package.
 - **The driver** is the model-driven hunter, a DSPy program. It reads the change together with
   what abstract interpretation establishes (the prover's ordered trace, the engine's facts), is
   sampled several times per question, and is compiled on training repositories.

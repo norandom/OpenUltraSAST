@@ -1,3 +1,6 @@
+> **RETIRED 2026-11-30** (maintainer decision; `roadmap.md`, "Second decision of 2026-11-30"). The kube
+> and AX plane is retired. No workload of this project runs on the cluster. This file is history.
+
 # kube-ax operator constraints
 
 Verified by the operator on 2026-10-05. These constraints apply across all workloads.

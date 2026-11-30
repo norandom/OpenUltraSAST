@@ -3,7 +3,7 @@
   "created_at": "2026-10-02T20:00:00Z",
   "updated_at": "2026-11-30T00:00:00+01:00",
   "language": "en",
-  "phase": "implementation",
+  "phase": "superseded",
   "approvals": {
     "requirements": {
       "generated": true,
@@ -18,6 +18,10 @@
       "approved": true
     }
   },
-  "ready_for_implementation": true,
-  "roadmap_state_2026_11_30": "parked; only what search-with-proof needs on kube-ax"
+  "ready_for_implementation": false,
+  "roadmap_state_2026_11_30": "retired with the kube and AX plane",
+  "phase_before_supersession": "implementation",
+  "superseded_on": "2026-11-30",
+  "superseded_by": [],
+  "supersession_note": "No task is carried. The kube and AX plane is retired; its code is removed by the cut (roadmap steps C2 and C3)."
 }
