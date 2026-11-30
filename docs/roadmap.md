@@ -1,5 +1,8 @@
 # Roadmap
 
+The order of work changed on 2026-11-30: read [The direction of 2026-11-30](#the-direction-of-2026-11-30)
+first. The rest of this page is the state of 2026-11-28.
+
 State on 2026-11-28. The project is at step R3 of its ladder, the first honest number. That is one
 governed run (task 11.6 of the valid benchmark) that measures detection on real repositories the tool
 was not tuned on. The run has not happened: the independently reviewed cases it needs do not exist
@@ -13,6 +16,32 @@ regression). Work on the engine runs alongside and does not wait for it.
 
 The only detection figures on this page are the two recall counts quoted in the status of 2026-11-06.
 Every figure, with its record, is in [Where we stand](where-we-stand.md) and [Evaluation](evaluation.md).
+
+## The direction of 2026-11-30
+
+A project review on 2026-11-30 changed the order of work. The ladder below is kept as the record of
+2026-11-20; where the two differ, this section is the plan in force.
+
+The review found that no detection measurement had been taken since 2026-10-31, and that the work of
+November had gone into benchmark machinery, packaging and the release. The next step of the ladder,
+the governed run, had no new detection arm to measure. So the work returns to finding bugs, on three
+lines:
+
+1. **The driver finds the bugs.** The driver is the model-driven hunter. It reads a change together
+   with what static analysis establishes about it: the entry, the data that reaches a protected
+   operation, and the checks on the way. It is sampled several times per question and is taught on
+   training repositories only.
+2. **Proof shows them.** The proof arm builds the application and demonstrates a suspect by a
+   differential: the issue triggers on the vulnerable revision and not on the fixed one. It was parked
+   on 2026-11-20 and is active again. It is still a pilot.
+3. **The developer sees it.** The hook and `ousast scan` show the driver's suspects as advisory, and
+   a demonstrated finding with its evidence.
+
+What does not change: the repositories used to qualify a release are never used to teach, every
+output is advisory until a number on unseen repositories says otherwise, and a push is blocked only
+on a demonstrated proof. The benchmark machinery is kept as built, and the governed run waits until
+the driver has shown a gain on training repositories. None of the three lines has a new measurement
+yet.
 
 ## Where this is going
 

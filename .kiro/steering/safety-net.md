@@ -73,7 +73,14 @@ Keep the repeatedly inspected plugins as regression workloads. Evaluate new rank
 policies on untouched repositories and benign changes as well. A policy that suppresses all alerts
 does not pass: useful recall and coverage are required alongside low noise.
 
-## Specification boundaries
+## Specification boundaries (amended 2026-11-30)
+
+The list below this note is of 2026-09. Since 2026-11-30 the hook is line 3 of the roadmap: it
+shows what the driver (`hunter-learning-loop`) suspects, as advisory, and what `search-with-proof`
+demonstrated, with its evidence. The sentence "The hook does not require an LLM ranker" stays
+true for the hook's own code; the driver is a separate producer the hook consumes.
+`contributor-scan`, `flow-aware-ranking`, `zero-with-a-reason` and `finding-feedback-loop` are
+superseded (`roadmap.md`, spec map of 2026-11-30); their boundaries below are history.
 
 - `pre-push-safety-net`: immutable pushed snapshots, ranker integration, reusable results, total budget,
   change attribution, actionability admission, and concise hook behavior.

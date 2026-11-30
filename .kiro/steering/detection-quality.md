@@ -1,5 +1,19 @@
 # Detection quality: standing rules (2026-10-30)
 
+## Amendment of 2026-11-30 (maintainer decision; wins over the text below where they differ)
+
+- **Rule 11 is executed.** The access-control arm is parked since 2026-10-31. Its fallback is now
+  the plan: the driver (`hunter-learning-loop`) finds, `search-with-proof` demonstrates, and a
+  push is blocked only on a demonstration. `search-with-proof` is active, not parked.
+- **Rule 1 is narrowed.** "Recognition, then resolution, then judgment" ordered the deterministic
+  prover. It does not hold the driver back: the driver reads whatever the trace holds today, and
+  recognition and resolution work is chosen by what the driver's ablation shows missing.
+- **Rules 4 and 5 are the training rule.** A development population teaches; an admission
+  population is untouched and never tunes anything. The wider wording "the pool measures and never
+  trains" (`overview.md`, 2026-10-14) is replaced by these two rules. A compiled driver program
+  passes the reversed-pair probe before any admission read.
+- Rules 3, 6 to 10 and 12 are unchanged. Rule 12 binds every step of the roadmap of 2026-11-30.
+
 Detection on unseen repositories is the binding constraint of this project. The rules below
 extend the 2026-10-28 gate-5 decision and the Req 12 admission workflow to every spec that
 touches detection. Where this file disagrees with older spec text, this file wins for

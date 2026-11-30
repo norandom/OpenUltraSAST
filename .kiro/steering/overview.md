@@ -1,8 +1,32 @@
 # Overview — what this is, and what is actually true of it
 
-## Current state, 2026-10-30
+## Current state, 2026-11-30
 
 Everything below this section is dated history; where it disagrees with this section, this section wins.
+
+- **The project steers back to bug finding** (maintainer decision, 2026-11-30; `roadmap.md`, top
+  section). Three lines of work and nothing else: the driver finds the bugs
+  (`hunter-learning-loop`), proof shows them (`search-with-proof`), the developer sees them
+  (`pre-push-safety-net`). The benchmark and the core contract are frozen as built.
+- **The driver** is the model-driven hunter, a DSPy program. It reads the change together with
+  what abstract interpretation establishes (the prover's ordered trace, the engine's facts), is
+  sampled several times per question, and is compiled on training repositories.
+- **The decision-strategy correction of 2026-10-14 is narrowed, not withdrawn.** It stays true
+  that software shape features decide nothing and that anything fitted on them learns the pool.
+  Two of its rules were wider than their evidence and are replaced: "the pool measures and never
+  trains" becomes "admission and evaluation populations never train; the training pool teaches",
+  and "no compiled prompt" becomes "the driver may be compiled on compile folds, on the trace, and
+  must pass the reversed-pair probe". No threshold is tuned on an admission label.
+- **Nothing has been measured since 2026-10-31.** The figures of the section below are still the
+  latest. No arm meets the gate; every output is advisory; BLOCK needs a demonstrated proof.
+- **Superseded on 2026-11-30:** `contributor-scan`, `learned-decision-engine`,
+  `reachability-flow-model`, `authorization-obligations`, `finding-feedback-loop`,
+  `flow-aware-ranking`, `zero-with-a-reason`, `ir-consolidation`, `mcp-shift-left-agent`. The open
+  tasks that the three lines need were carried; the spec map in `roadmap.md` says where.
+
+## Current state, 2026-10-30 (superseded by the section above where they differ)
+
+Below this section is dated history.
 
 - **Detection on unseen repositories is still the open problem, and now measured honestly.**
   The valid benchmark pilot (2026-10-12): push hook 0/12, hunter 5-6/12 at 54 FA/100. The
