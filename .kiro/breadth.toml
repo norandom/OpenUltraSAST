@@ -41,14 +41,14 @@ open_fronts = 0   # filled by the gate script once it exists
 [spec.dspy-driver]
 status = "active"   # opened 2026-11-30
 line = "dspy-driver"
-phase = "tasks-generated"
+phase = "tasks-approved"
 owner = ["src/openultrasast/hunt"]
 closes = "n/a (active)"
 
 [spec.hunter-learning-loop]
 status = "done"   # 2026-11-30: built; open tasks moved to dspy-driver
 line = "hunter-learning-loop"
-phase = "tasks-generated"
+phase = "tasks-approved"
 owner = ["src/openultrasast/learn", "src/openultrasast/tool_hunter.py", "src/openultrasast/hunter_tools.py"]
 closes = "n/a (active)"
 
