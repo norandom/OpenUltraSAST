@@ -28,7 +28,7 @@ from pathlib import Path
 
 from engine_trace_worker import unit_record, worker
 
-from openultrasast.plane.memory import S3Client, s3_settings
+from openultrasast.memory import S3Client, s3_settings
 
 PENDING = "engine-queue/pending/"
 CLAIMED = "engine-queue/claimed/"

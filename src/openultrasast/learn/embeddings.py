@@ -2,7 +2,7 @@
 
 OpenRouter serves embeddings only (``openai/text-embedding-3-small``, 1,536 dimensions, $0.02 per million input
 tokens; ``plane/models/openrouter-embedding.yaml``). Every call goes through
-:class:`..plane.budget.MeteredEmbeddingClient`, so a ceiling stops the next batch and a call reporting no tokens is
+:class:`..budget.MeteredEmbeddingClient`, so a ceiling stops the next batch and a call reporting no tokens is
 an error, not a free call. The cache key is the excerpt's sha (the content-addressed blob ``excerpts/<sha>.txt``)
 per embedding model: ``embeddings/<model-slug>/<excerpt_sha>.json`` holds ``{model, dimensions, vector (float32,
 base64, little-endian), tokens, created}``. An excerpt is embedded once; a rerun makes no call.
@@ -20,8 +20,8 @@ from dataclasses import asdict, dataclass
 from datetime import date
 from typing import Any
 
-from ..plane.budget import EmbeddingClient
-from ..plane.memory import MemoryStore
+from ..budget import EmbeddingClient
+from ..memory import MemoryStore
 from .excerpt import excerpt_sha, normalise
 
 DEFAULT_MODEL = "openai/text-embedding-3-small"

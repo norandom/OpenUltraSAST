@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from .. import source
+from ..budget import cost_of
 from ..model.endpoint import _PRICES
-from ..plane.budget import cost_of
 from ..preprocess import detect_language
 from .artifact import RunArtifact, UsageLedger
 from .labels import label_rows

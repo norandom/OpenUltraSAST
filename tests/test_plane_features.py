@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from openultrasast.plane.memory import FileStore
+from openultrasast.memory import FileStore
 from openultrasast.plane.tasks import features
 from openultrasast.plane.tasks.remember import remember_run
 

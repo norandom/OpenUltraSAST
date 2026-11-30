@@ -2,7 +2,7 @@
 # OpenRouter serves embeddings only; the chat model stays DeepSeek. `openrouter` is not an ax provider, so the
 # annotation declares the extension. `secretKey` names the Kubernetes Secret and key that hold OPENROUTER_API_KEY;
 # the key itself is never in a manifest. Prices in USD per million tokens: embeddings bill input only, so the cache
-# and output rates are 0 and `plane.budget.MeteredEmbeddingClient` prices the provider's `usage.prompt_tokens`.
+# and output rates are 0 and `openultrasast.budget.MeteredEmbeddingClient` prices the provider's `usage.prompt_tokens`.
 apiVersion: ax.io/v1alpha1
 kind: Model
 metadata:

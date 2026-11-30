@@ -14,12 +14,12 @@ import pytest
 import yaml
 from test_plane_reconciler import AX_FIELDS, non_ax_fields
 
+from openultrasast.budget import prices_from
+from openultrasast.memory import MEMORY_KEY_ANNOTATION, POPULATION_ANNOTATION, SPLIT_ANNOTATION, parse_memory_key
 from openultrasast.model.endpoint import price_of
 from openultrasast.plane import reconciler
-from openultrasast.plane.budget import prices_from
 from openultrasast.plane.generate import TEMPLATES, fix_ranges, increment, read_cases, render, repin_templates
 from openultrasast.plane.manifests import load_manifests
-from openultrasast.plane.memory import MEMORY_KEY_ANNOTATION, POPULATION_ANNOTATION, SPLIT_ANNOTATION, parse_memory_key
 from openultrasast.source import _digest
 
 PLANE = Path("plane")

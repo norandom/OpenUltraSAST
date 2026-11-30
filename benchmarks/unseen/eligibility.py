@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from openultrasast.plane.memory import MemoryStore
+from openultrasast.memory import MemoryStore
 
 URL = re.compile(r"github\.com/([\w.-]+/[\w.-]+)", re.I)
 NAME = re.compile(r"[\w.-]+/[\w.-]+")
@@ -327,8 +327,7 @@ def verify_tests(root: Path) -> dict:
 def main(argv: list[str] | None = None) -> int:
     import os
 
-    from openultrasast import config
-    from openultrasast.plane import memory
+    from openultrasast import config, memory
     from openultrasast.plane.reconciler import results_root
 
     parser = argparse.ArgumentParser(description=__doc__)

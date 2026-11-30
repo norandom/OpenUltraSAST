@@ -22,7 +22,7 @@ from openultrasast.config import load_dotenv
 from openultrasast.learn.examples import load_examples
 from openultrasast.learn.labels import load_sources
 from openultrasast.learn.slice import function_slice
-from openultrasast.plane.memory import MemoryStore, open_store
+from openultrasast.memory import MemoryStore, open_store
 
 UNITS = Path("plane/experiments/exp-004-pooled-block-gate.units.jsonl")
 OUTPUT = Path("benchmarks/measurements/2026-10-03-graph-slice-leak-audit/record.json")

@@ -130,7 +130,7 @@ def test_rustfs_page_lists_the_complete_policy_and_no_secret() -> None:
 
 def test_rustfs_page_quotes_the_refusals_verify_bucket_writes() -> None:
     """Each refusal line the page quotes still appears, as a template fragment, in the store's code."""
-    code = (ROOT / "src" / "openultrasast" / "plane" / "memory.py").read_text(encoding="utf-8")
+    code = (ROOT / "src" / "openultrasast" / "memory.py").read_text(encoding="utf-8")
     for fragment in (
         "the bucket is not set up for the store. The store never configures its ",
         "it must be Enabled (provenance cites object versions)",

@@ -37,7 +37,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..plane.memory import MemoryStore, repo_key, row_id
+from ..memory import MemoryStore, repo_key, row_id
 from .excerpt import EXAMPLE, Bounds, delta_diff, excerpt, function_bounds, identities_of
 from .labels import Label, Sources
 from .schema import features_for

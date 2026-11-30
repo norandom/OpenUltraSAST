@@ -16,7 +16,7 @@ from openultrasast.learn import experiments as ex
 from openultrasast.learn.fill import fill_rule
 from openultrasast.learn.program import Candidate, Program, Prompt
 from openultrasast.learn.retrieve import Target
-from openultrasast.plane.memory import FileStore
+from openultrasast.memory import FileStore
 
 
 def snapshot(root: Path) -> dict[str, bytes]:

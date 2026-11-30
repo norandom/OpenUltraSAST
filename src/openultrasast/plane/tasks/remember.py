@@ -40,7 +40,7 @@ from typing import Any
 import yaml
 
 from ...learn.schema import validate_record
-from ..memory import REMEMBER_OUTPUT, IngestResult, MemoryStore, image_digest, ingest, repo_key, row_id, validate_row
+from ...memory import REMEMBER_OUTPUT, IngestResult, MemoryStore, image_digest, ingest, repo_key, row_id, validate_row
 from .repo_facts import _digest
 
 PASSES = ("a", "b", "c")

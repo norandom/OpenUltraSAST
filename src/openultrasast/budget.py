@@ -13,8 +13,8 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any, Protocol
 
-from ..model.endpoint import Prices
-from ..tool_hunter import ChatClient, ChatResponse
+from .model.endpoint import Prices
+from .tool_hunter import ChatClient, ChatResponse
 
 _ACCOUNT_MARKERS = ("HTTP Error 401", "HTTP Error 402", "Insufficient Balance")
 _USAGE_FIELDS = ("prompt_tokens", "prompt_cache_hit_tokens", "completion_tokens")

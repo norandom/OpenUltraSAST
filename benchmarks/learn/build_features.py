@@ -45,6 +45,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from openultrasast import memory
 from openultrasast.findings import quick_scan_findings
 from openultrasast.learn.features import (
     NONE,
@@ -71,7 +72,6 @@ from openultrasast.learn.features import (
 from openultrasast.learn.labels import Clone
 from openultrasast.learn.roles import RoleSet, from_model_roles, infer_for_checkout
 from openultrasast.pairs import DEFAULT_CATALOG, _materialize_side, _targets, load_pair_catalog
-from openultrasast.plane import memory
 from openultrasast.plane.harvest import declares
 from openultrasast.plane.tasks.alerts import covers
 from openultrasast.plane.tasks.alerts import engine_languages as _engine_languages

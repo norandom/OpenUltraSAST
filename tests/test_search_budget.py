@@ -2,7 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from openultrasast.plane.budget import BudgetExhausted, SpendBudget
+from openultrasast.budget import BudgetExhausted, SpendBudget
 from openultrasast.search.budget import SearchBudget
 
 

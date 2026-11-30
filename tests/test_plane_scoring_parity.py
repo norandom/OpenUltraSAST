@@ -103,8 +103,8 @@ def test_matching_verdicts_are_identical_on_the_recorded_outputs(reference: tupl
 
 def _units(case_id: str, kept: list[list[Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], float]:
     """The recorded per-file hunts as two `verify` passes: a hunt's usd is the file's spend minus its triage."""
+    from openultrasast.budget import cost_of
     from openultrasast.model.endpoint import price_of
-    from openultrasast.plane.budget import cost_of
 
     prices = price_of("deepseek-flash")
     assert prices is not None

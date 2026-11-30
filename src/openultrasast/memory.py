@@ -901,7 +901,7 @@ def s3_settings(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
     """Endpoint, keys, region and session token from ``.env``/the environment; a missing key is named, a value
     never is. ``S3_ENDPOINT`` is a full URL (``https://host[:port]``)."""
     if environ is None:
-        from ..config import load_dotenv
+        from .config import load_dotenv
 
         load_dotenv()
         environ = os.environ
@@ -925,7 +925,7 @@ def open_store(spec: str | None = None, environ: Mapping[str, str] | None = None
     """The store ``spec`` (else ``OUSAST_MEMORY``, else ``file://<results_root()>/memory``) names. ``s3://`` with no
     bucket uses ``S3_BUCKET``. ``read_only`` skips the S3 write/Select capability probe and refuses S3 mutations;
     it is intended for GET/list inventory readers, which do not need Select. Default opening is unchanged."""
-    from .reconciler import results_root
+    from .plane.reconciler import results_root
 
     env = environ if environ is not None else os.environ
     text = spec or env.get("OUSAST_MEMORY") or ""
@@ -980,7 +980,7 @@ def seed(run_manifest: Path, store: MemoryStore | None = None, *, results_root: 
     """Reuse stored facts for a Run's tasks whose ``openultrasast.io/memory-key`` matches (Req 6.1): each such task
     without a directory or a state gets ``facts.json`` and a ``done`` summary and is marked done under the run
     lock. Returns the seeded task names. A changed pin, candidate set or runner image finds nothing and recomputes."""
-    from . import reconciler
+    from .plane import reconciler
 
     run_spec, manifests = reconciler.load_run(Path(run_manifest))
     store = store or open_store()

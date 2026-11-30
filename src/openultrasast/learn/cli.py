@@ -116,8 +116,8 @@ def _experiment(args: argparse.Namespace) -> int:
     ceiling stops the run (``unfinished``: a rerun resumes from the outcome rows)."""
     from datetime import date
 
-    from ..plane.budget import MeteredClient
-    from ..plane.memory import open_store
+    from ..budget import MeteredClient
+    from ..memory import open_store
     from . import experiments as ex
     from .program import Caller, ReplayMiss
 
@@ -240,7 +240,7 @@ def _write(report: dict[str, Any], out: Path | None) -> None:
 
 def _caller(args: argparse.Namespace, store: Any, model: str) -> Any:
     """The metered, cached caller; ``None`` client under --replay-only. Exits 2 without a ceiling or a key."""
-    from ..plane.budget import MeteredClient
+    from ..budget import MeteredClient
     from .program import Caller
 
     parameters = _model_parameters(args.manifest)
@@ -275,8 +275,8 @@ def _program_command(args: argparse.Namespace) -> int:
     """compile | evaluate | curve. Exit 3 when the ceiling stops the run (``unfinished``, no artifact, no number)."""
     from datetime import date
 
-    from ..plane.budget import BudgetExhausted
-    from ..plane.memory import open_store
+    from ..budget import BudgetExhausted
+    from ..memory import open_store
     from .compile import DEFAULT_SPEC, compile_program, load_program, load_spec, spec_of
     from .embeddings import EmbeddingCache
     from .evaluate import candidate_from_example, evaluate, learning_curve, predict, targets, unevaluable_families
@@ -341,8 +341,8 @@ def _model_parameters(path: Path) -> dict[str, Any]:
 
 def _memory_embed(args: argparse.Namespace) -> int:
     """Exit 2 without a ceiling, 3 when the ceiling stops the run (``unfinished``; a rerun resumes from the cache)."""
-    from ..plane.budget import BudgetExhausted, MeteredEmbeddingClient
-    from ..plane.memory import open_store
+    from ..budget import BudgetExhausted, MeteredEmbeddingClient
+    from ..memory import open_store
     from .embeddings import embed_excerpts
     from .examples import EXAMPLE_KIND
 
@@ -370,7 +370,7 @@ def _memory_embed(args: argparse.Namespace) -> int:
 
 def _memory_build(args: argparse.Namespace) -> int:
     """Exit 2 on a refused label (``origin: user``, a source outside the list) or a source with >10% unread excerpts."""
-    from ..plane.memory import open_store
+    from ..memory import open_store
     from .examples import ExampleBuildError, SideReader, build_examples, pair_pins, read_jsonl, records_by_key
     from .labels import DEFAULT_CACHE, DEFAULT_SOURCES, load_sources
 
@@ -402,7 +402,7 @@ def _memory_build(args: argparse.Namespace) -> int:
 
 def _audit_leaks(args: argparse.Namespace) -> int:
     """Exit 2 when the store holds no pair to audit (an unread store is not a clean one)."""
-    from ..plane.memory import open_store
+    from ..memory import open_store
     from .leaks import MIN_PAIRS, THRESHOLD, audit, pair_rows, sides_from_units
 
     store = open_store(args.memory)

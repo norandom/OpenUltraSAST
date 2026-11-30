@@ -17,7 +17,7 @@ from engine_trace_k8s import pack
 
 from benchmarks.ax.batch import AXLane, Item, SandboxFailure, Workload, manifest
 from benchmarks.ax.batch import task_state as task_state
-from openultrasast.plane.memory import open_store as open_store
+from openultrasast.memory import open_store as open_store
 
 
 def task_manifest(name, args, urls):

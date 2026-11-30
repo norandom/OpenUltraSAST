@@ -13,13 +13,13 @@ from unittest.mock import Mock
 import pytest
 from learn_fixtures import ScriptedChat, corpus, x_record
 
+from openultrasast.budget import MeteredClient
 from openultrasast.cli import main
 from openultrasast.learn import experiments as ex
 from openultrasast.learn.compile import canonical, program_id
 from openultrasast.learn.program import TEMPERATURES, Caller, Candidate, Program, ProgramSpec
 from openultrasast.learn.retrieve import Target
-from openultrasast.plane.budget import MeteredClient
-from openultrasast.plane.memory import FileStore, MemoryStore, Record
+from openultrasast.memory import FileStore, MemoryStore, Record
 
 ROOT = Path(__file__).resolve().parents[1]
 PRICES = {"cache_hit_per_m": 0.014, "input_per_m": 0.44, "output_per_m": 1.32}

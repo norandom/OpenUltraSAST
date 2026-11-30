@@ -12,6 +12,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from openultrasast import tool_hunter
+from openultrasast.budget import MeteredClient
 from openultrasast.complexity.map import Hotspot
 from openultrasast.config import load_config
 from openultrasast.hunt.runner import _full_checkout as full_checkout
@@ -19,7 +20,6 @@ from openultrasast.hunter_tools import clamp_repo_path
 from openultrasast.learn.program import ANSWER_FORMAT, Caller, Prompt, classify
 from openultrasast.model.endpoint import resolve_models
 from openultrasast.model.taxonomy import FAMILY_IDS, load_families
-from openultrasast.plane.budget import MeteredClient
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))

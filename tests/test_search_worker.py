@@ -3,7 +3,7 @@ from dataclasses import asdict
 
 import pytest
 
-from openultrasast.plane.memory import FileStore
+from openultrasast.memory import FileStore
 from openultrasast.search import _sandbox
 from openultrasast.search.board import Board
 from openultrasast.search.budget import SearchBudget
@@ -100,8 +100,8 @@ def test_coordinator_stub_smoke_real_verify(tmp_path):
 
 
 def test_reservation_precedes_each_call_and_refuses_over_budget(tmp_path):
+    from openultrasast.budget import SpendBudget
     from openultrasast.model.endpoint import Prices
-    from openultrasast.plane.budget import SpendBudget
 
     class MeteredStub(StubModel):
         def complete_chat_raw(self, **kwargs):
@@ -353,8 +353,8 @@ def test_task_spend_finishes_with_confirmed_observations(tmp_path, with_evidence
 def test_calibrated_reservation_covers_reported_usage(tmp_path):
     import math
 
+    from openultrasast.budget import SpendBudget
     from openultrasast.model.endpoint import Prices
-    from openultrasast.plane.budget import SpendBudget
 
     class UsageStub(StubModel):
         def complete_chat_raw(self, **kwargs):
@@ -375,8 +375,8 @@ def test_calibrated_reservation_covers_reported_usage(tmp_path):
 
 @pytest.mark.parametrize("detail", ["worker_steps", "worker_wall", "run_ceiling"])
 def test_worker_exhaustion_is_structured(tmp_path, monkeypatch, detail):
+    from openultrasast.budget import SpendBudget
     from openultrasast.model.endpoint import Prices
-    from openultrasast.plane.budget import SpendBudget
 
     worker = Worker(
         StubModel([tool("list_files")]),

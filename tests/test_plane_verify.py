@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from openultrasast.plane.budget import MeteredClient
+from openultrasast.budget import MeteredClient
 from openultrasast.plane.tasks import agree, verify
 from openultrasast.tool_hunter import ChatResponse, ToolCall
 

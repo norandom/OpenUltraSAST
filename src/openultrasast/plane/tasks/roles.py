@@ -30,11 +30,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from ...budget import AccountError, BudgetExhausted, MeteredClient
 from ...learn.roles import MODEL_ROLE_KINDS
 from ...learn.schema import OPERATIONS, SOURCE_KINDS
 from ...source import MODULE_FUNCTION, product_files
 from ...tool_hunter import ChatClient
-from ..budget import AccountError, BudgetExhausted, MeteredClient
 from .verify import build_client
 
 CHUNK_LINES = 400

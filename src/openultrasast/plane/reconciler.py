@@ -42,11 +42,11 @@ from typing import Any
 
 import yaml
 
+from ..memory import open_store
 from .delivery import Delivery, DeliveryError, declared
 from .doctor import doctor
 from .egress import Egress, policy_for
 from .manifests import AX_API_VERSION, Manifests, Model, Run, RunTask, Task, Workspace, load_manifests
-from .memory import open_store
 from .profile import PlaneProfile, load_profile
 from .router import Router, credentials, open_router
 

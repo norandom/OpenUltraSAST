@@ -837,8 +837,7 @@ def run(
 
 
 def main(argv: list[str] | None = None) -> int:
-    from openultrasast import config
-    from openultrasast.plane import memory
+    from openultrasast import config, memory
     from openultrasast.plane.reconciler import results_root
 
     parser = argparse.ArgumentParser(description=__doc__)

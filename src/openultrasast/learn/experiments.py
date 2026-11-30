@@ -42,8 +42,8 @@ from typing import Any
 
 import yaml
 
-from ..plane.budget import BudgetExhausted, MeteredClient
-from ..plane.memory import MemoryStore, row_id
+from ..budget import BudgetExhausted, MeteredClient
+from ..memory import MemoryStore, row_id
 from .compile import load_program, spec_of
 from .evaluate import (
     BOUNDS,

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from openultrasast.budget import AccountError, BudgetExhausted, MeteredClient, cost_of, prices_from
 from openultrasast.model.endpoint import Prices
-from openultrasast.plane.budget import AccountError, BudgetExhausted, MeteredClient, cost_of, prices_from
 from openultrasast.tool_hunter import ChatResponse
 
 FLASH = {"cache_hit_per_m": 0.014, "input_per_m": 0.44, "output_per_m": 1.32}

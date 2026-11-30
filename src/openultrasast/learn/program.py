@@ -32,8 +32,8 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
-from ..plane.budget import cost_of, prices_from
-from ..plane.memory import MemoryStore
+from ..budget import cost_of, prices_from
+from ..memory import MemoryStore
 from .examples import Example
 from .folds import Fold
 from .retrieve import Retrieval, Target, assert_boundary, demonstrations_for, retrieve
@@ -368,7 +368,7 @@ def params_digest(parameters: Mapping[str, Any] | None) -> str:
 @dataclass
 class Caller:
     """Every model call of a program run: cached by request in ``responses/<sha>.json`` (and in memory), replayed at
-    $0. ``client`` is a metered client (``plane.budget.MeteredClient``); ``None`` is replay-only."""
+    $0. ``client`` is a metered client (``budget.MeteredClient``); ``None`` is replay-only."""
 
     client: Any
     model: str

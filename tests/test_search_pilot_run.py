@@ -76,7 +76,7 @@ def test_driver_allocates_fair_share_with_settled_rollover(tmp_path, monkeypatch
     from types import SimpleNamespace
 
     from benchmarks.search import pilot_run
-    from openultrasast.plane.budget import BudgetExhausted
+    from openultrasast.budget import BudgetExhausted
 
     monkeypatch.chdir(tmp_path)
     root = Path("benchmarks/search/private")
@@ -145,9 +145,9 @@ def make_pilot(tmp_path, *, side="fixed", dry_run=False):
     from argparse import Namespace
 
     from benchmarks.search.pilot_run import Pilot
+    from openultrasast.budget import SpendBudget
+    from openultrasast.memory import FileStore
     from openultrasast.model.endpoint import Prices
-    from openultrasast.plane.budget import SpendBudget
-    from openultrasast.plane.memory import FileStore
     from openultrasast.search.worker import StubModel
 
     args = Namespace(side=side, dry_run=dry_run, model="scripted", max_tokens=128, verify_lane="vm", image="unused")
@@ -209,8 +209,8 @@ def test_worker_failure_is_not_no_evidence(tmp_path):
 
 
 def test_shared_budget_reserved_and_settled_on_error(tmp_path):
+    from openultrasast.budget import SpendBudget
     from openultrasast.model.endpoint import Prices
-    from openultrasast.plane.budget import SpendBudget
     from openultrasast.search.worker import Worker
 
     run = SpendBudget(0.5)
@@ -400,8 +400,8 @@ def test_vm_preflight_refuses_before_client_or_store(tmp_path, monkeypatch):
 
 
 def test_actual_usage_settles_shared_budget_and_counts_tokens(tmp_path):
+    from openultrasast.budget import SpendBudget
     from openultrasast.model.endpoint import Prices
-    from openultrasast.plane.budget import SpendBudget
     from openultrasast.search.worker import Worker
 
     run, task = SpendBudget(0.5), SpendBudget(0.05)
@@ -421,8 +421,8 @@ def test_actual_usage_settles_shared_budget_and_counts_tokens(tmp_path):
 
 
 def test_refused_shared_reservation_releases_task_allowance(tmp_path):
+    from openultrasast.budget import BudgetExhausted, SpendBudget
     from openultrasast.model.endpoint import Prices
-    from openultrasast.plane.budget import BudgetExhausted, SpendBudget
     from openultrasast.search.worker import StubModel, Worker
 
     run, task = SpendBudget(0), SpendBudget(0.05)

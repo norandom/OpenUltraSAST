@@ -27,7 +27,7 @@ import yaml
 
 from benchmarks.valid.artifact_contract import read_benchmark_artifact, write_benchmark_artifact
 from openultrasast.config import load_dotenv
-from openultrasast.plane.memory import PRESIGNED_ARCHIVE_SUFFIX, S3Store, open_store
+from openultrasast.memory import PRESIGNED_ARCHIVE_SUFFIX, S3Store, open_store
 from openultrasast.search.task_storage import diagnostic, exception_reason
 
 

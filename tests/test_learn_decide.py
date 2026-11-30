@@ -10,6 +10,7 @@ import random
 import pytest
 from learn_fixtures import ScriptedChat, corpus
 
+from openultrasast.budget import MeteredClient
 from openultrasast.learn.evaluate import (
     Prediction,
     candidate_from_example,
@@ -28,7 +29,6 @@ from openultrasast.learn.evaluate import (
 from openultrasast.learn.folds import compile_split, outer_folds
 from openultrasast.learn.program import SIGNATURE, Caller, Program, ProgramSpec
 from openultrasast.learn.schema import SCHEMA_VERSION, feature_set_digest
-from openultrasast.plane.budget import MeteredClient
 
 
 def _preds(n: int = 300, *, folds: int = 3, seed: int = 0, unsure_every: int = 0) -> list[Prediction]:

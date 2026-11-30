@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from openultrasast.plane.memory import FileStore
+from openultrasast.memory import FileStore
 
 with pytest.MonkeyPatch.context() as patch:
     patch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "benchmarks/unseen"))
@@ -109,8 +109,7 @@ def test_registered_units_and_read_only_store(tmp_path):
 
 
 def test_cli_injected_store_and_credentials(tmp_path, monkeypatch, capsys):
-    from openultrasast import config
-    from openultrasast.plane import memory
+    from openultrasast import config, memory
 
     calls = []
     monkeypatch.setattr(config, "load_dotenv", lambda path: calls.append("dotenv"))
@@ -129,7 +128,7 @@ def test_cli_injected_store_and_credentials(tmp_path, monkeypatch, capsys):
 
 
 def test_s3_open_is_read_only(tmp_path, monkeypatch):
-    from openultrasast.plane import memory
+    from openultrasast import memory
 
     class Objects:
         def keys(self, prefix):
@@ -267,8 +266,7 @@ def test_memory_values_are_skipped_and_counted(tmp_path, capsys):
 
 @pytest.mark.parametrize("step", ["open_stores", "build_used", "report", "canonicalize", "verify_tests"])
 def test_cli_failure_reports_only_step_and_exception_type(tmp_path, monkeypatch, capsys, step):
-    from openultrasast import config
-    from openultrasast.plane import memory
+    from openultrasast import config, memory
 
     def fail(*args, **kwargs):
         raise RuntimeError("sensitive/identity")

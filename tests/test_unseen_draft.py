@@ -464,8 +464,7 @@ def test_cli_uses_environment_and_injected_stores(
 ):
     import json
 
-    from openultrasast import config
-    from openultrasast.plane import memory
+    from openultrasast import config, memory
 
     seen = []
     monkeypatch.setenv("GH_TOKEN", "fake-secret")
@@ -1700,8 +1699,7 @@ def test_bank_crash_resume_and_durability_failure(tmp_path, monkeypatch, failure
 
 @pytest.mark.parametrize("bank_args,prefix", [([], None), (["--bank"], "unseen"), (["--bank", "custom"], "custom")])
 def test_cli_corpus_bank_is_opt_in(tmp_path, monkeypatch, capsys, bank_args, prefix):
-    from openultrasast import config
-    from openultrasast.plane import memory
+    from openultrasast import config, memory
 
     objects = CorpusFakeObjects()
     monkeypatch.setattr(config, "load_dotenv", lambda *a: None)

@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from openultrasast.plane.memory import FileStore
+from openultrasast.memory import FileStore
 from openultrasast.search.board import Board
 
 

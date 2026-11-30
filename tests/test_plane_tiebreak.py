@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from test_plane_verify import CANDIDATES, FACTS, FLASH, HuntClient, _two_passes, _workspace
 
-from openultrasast.plane.budget import MeteredClient
+from openultrasast.budget import MeteredClient
 from openultrasast.plane.tasks import agree, verify
 from openultrasast.tool_hunter import CLIENT_ENV
 

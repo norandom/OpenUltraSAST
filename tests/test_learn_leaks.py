@@ -12,7 +12,7 @@ from learn_fixtures import x_record
 from openultrasast.cli import main
 from openultrasast.learn.leaks import Pair, Signal, audit, pair_rows, separation
 from openultrasast.learn.schema import BY_NAME
-from openultrasast.plane.memory import FileStore
+from openultrasast.memory import FileStore
 
 
 def _pairs(n: int = 20) -> list[Pair]:

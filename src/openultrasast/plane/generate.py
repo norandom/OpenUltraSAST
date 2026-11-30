@@ -21,7 +21,7 @@ under ``--plane`` (default ``plane/``), everything a Run over the set needs besi
   stems) the memory rows carry.
 
 Each ``repo-facts`` Task carries ``openultrasast.io/memory-key`` (repository, pin, candidates digest, runner image
-digest): the key under which stored facts are reused instead of recomputed (``plane/memory.py``, ``seed``).
+digest): the key under which stored facts are reused instead of recomputed (``memory.py``, ``seed``).
 
 Why per-case Tasks rather than one Task per step: an ax Task binds its Workspaces by name and a Run entry adds
 neither a binding nor env (it names a Task, artifacts and a budget), and ``Run.inputs`` accepts only
@@ -57,10 +57,10 @@ from typing import Any
 
 import yaml
 
+from ..budget import cost_of
+from ..memory import MEMORY_KEY_ANNOTATION, POPULATION_ANNOTATION, SPLIT_ANNOTATION, memory_key
 from ..model.endpoint import price_of
-from .budget import cost_of
 from .manifests import GIT_COMMITS_ANNOTATION, RUN_API_VERSION, Task, load_manifests
-from .memory import MEMORY_KEY_ANNOTATION, POPULATION_ANNOTATION, SPLIT_ANNOTATION, memory_key
 from .reconciler import _ax_name, _doc
 from .tasks.repo_facts import _digest
 from .tasks.verify import MAX_STEPS, units_of

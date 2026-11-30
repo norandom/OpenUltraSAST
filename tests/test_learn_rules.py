@@ -24,7 +24,7 @@ from openultrasast.learn.evaluate import (
 )  # fmt: skip
 from openultrasast.learn.program import Candidate, Program
 from openultrasast.learn.retrieve import Target
-from openultrasast.plane.memory import FileStore
+from openultrasast.memory import FileStore
 
 ROOT = Path(__file__).resolve().parents[1]
 

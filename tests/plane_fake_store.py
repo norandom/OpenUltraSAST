@@ -10,7 +10,7 @@ from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
-from openultrasast.plane.memory import MemoryStore
+from openultrasast.memory import MemoryStore
 
 
 class HttpObjectStore(MemoryStore):

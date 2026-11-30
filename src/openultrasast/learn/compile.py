@@ -36,8 +36,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from ..plane.budget import BudgetExhausted
-from ..plane.memory import MemoryStore
+from ..budget import BudgetExhausted
+from ..memory import MemoryStore
 from .examples import Example
 from .folds import CompileSplit, Fold, assert_disjoint, compile_split, folds_digest, outer_folds
 from .labels import _ADVISORY

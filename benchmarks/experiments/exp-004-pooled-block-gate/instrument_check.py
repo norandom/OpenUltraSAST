@@ -12,7 +12,7 @@ from pathlib import Path
 
 from openultrasast.config import load_dotenv
 from openultrasast.learn import experiments as ex
-from openultrasast.plane.memory import open_store
+from openultrasast.memory import open_store
 
 EXPERIMENT = "exp-004-pooled-block-gate"
 UNITS = Path(f"plane/experiments/{EXPERIMENT}.units.jsonl")

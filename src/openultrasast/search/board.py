@@ -15,7 +15,7 @@ from typing import Any
 
 import yaml
 
-from ..plane.memory import MemoryStore
+from ..memory import MemoryStore
 
 
 class Board:

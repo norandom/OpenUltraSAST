@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from test_plane_memory import FakeObjects
 
+from openultrasast.budget import BudgetExhausted, MeteredEmbeddingClient, UnmeteredUsage
 from openultrasast.learn.embeddings import (
     EmbeddingCache,
     EmbeddingError,
@@ -21,9 +22,8 @@ from openultrasast.learn.embeddings import (
     vector_for,
 )
 from openultrasast.learn.excerpt import excerpt_sha
-from openultrasast.plane.budget import BudgetExhausted, MeteredEmbeddingClient, UnmeteredUsage
+from openultrasast.memory import FileStore, MemoryStore, S3Store
 from openultrasast.plane.manifests import load_manifests
-from openultrasast.plane.memory import FileStore, MemoryStore, S3Store
 from openultrasast.provider.openrouter import parse_embedding_payload
 
 PRICES = {"cache_hit_per_m": 0, "input_per_m": 0.02, "output_per_m": 0}

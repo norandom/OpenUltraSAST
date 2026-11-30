@@ -1,6 +1,6 @@
 import pytest
 
-from openultrasast.plane.memory import FileStore
+from openultrasast.memory import FileStore
 from openultrasast.search.board import Board
 from openultrasast.search.budget import SearchBudget
 from openultrasast.search.coordinator import Coordinator
@@ -204,7 +204,7 @@ def test_worker_limit_preserves_fact_and_survives_resume(tmp_path, detail):
 
 @pytest.mark.parametrize("detail", ["spend", "tasks", "reason_rounds", "demonstrations", "task_wall", "search_wall", "run_ceiling"])
 def test_coordinator_identifies_each_own_limit(tmp_path, detail):
-    from openultrasast.plane.budget import SpendBudget
+    from openultrasast.budget import SpendBudget
 
     now = [0]
 

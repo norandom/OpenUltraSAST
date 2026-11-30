@@ -26,8 +26,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from ...budget import AccountError, BudgetExhausted, MeteredClient
 from ...tool_hunter import CLIENT_ENV, ChatClient, ChatResponse, resolve_hunter_client, run_tool_hunter, scripted_hunter_client
-from ..budget import AccountError, BudgetExhausted, MeteredClient
 
 PER_HUNT = 6
 MAX_STEPS = 6

@@ -13,6 +13,7 @@ import pytest
 from learn_fixtures import ScriptedChat, by_id, corpus, default_answer, example
 from test_plane_memory import FakeObjects, _real_s3
 
+from openultrasast.budget import MeteredClient
 from openultrasast.learn import compile as compile_module
 from openultrasast.learn.compile import (
     DEFAULT_SPEC,
@@ -33,8 +34,7 @@ from openultrasast.learn.compile import (
 from openultrasast.learn.examples import Example
 from openultrasast.learn.folds import Fold, FoldError
 from openultrasast.learn.program import Caller, Demo
-from openultrasast.plane.budget import MeteredClient
-from openultrasast.plane.memory import FileStore, MemoryStore, S3Store
+from openultrasast.memory import FileStore, MemoryStore, S3Store
 
 PRICES = {"cache_hit_per_m": 0.014, "input_per_m": 0.44, "output_per_m": 1.32}
 MEMORY = corpus(groups=24, per_group=4)

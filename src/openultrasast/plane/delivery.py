@@ -30,8 +30,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from ..memory import RUNS_PREFIX, MemoryStore
 from .manifests import Run
-from .memory import RUNS_PREFIX, MemoryStore
 
 __all__ = ["DONE", "GRACE_SECONDS", "OUTPUT_TAR", "STATE", "Delivery", "DeliveryError", "declared", "expiry", "input_var"]
 

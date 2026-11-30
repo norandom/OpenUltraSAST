@@ -1542,7 +1542,7 @@ def _plane(args: argparse.Namespace) -> int:
         print(f"plane: {exc}", file=sys.stderr)
         return 2
     if args.plane_command == "run":
-        from .plane.memory import MemoryStoreError
+        from .memory import MemoryStoreError
 
         _plane_memory("seed", args.run_manifest)
         try:
@@ -1618,7 +1618,7 @@ def _plane_alerts_engine(args: argparse.Namespace) -> int:
 
 def _plane_memory_normalise(args: argparse.Namespace) -> int:
     """``ousast plane memory-normalise``: one pass over every row object; prints the counts."""
-    from .plane import memory
+    from . import memory
 
     try:
         store = memory.open_store(args.store)
@@ -1640,7 +1640,8 @@ def _plane_memory(
 ) -> int:
     """``seed`` before a Run, ``ingest`` after it (and ``ousast plane remember``). A store failure is reported and
     never changes the run's result: ingest can be repeated by hand."""
-    from .plane import memory, reconciler
+    from . import memory
+    from .plane import reconciler
     from .plane.tasks.remember import UNKNOWN, remember_run
 
     try:

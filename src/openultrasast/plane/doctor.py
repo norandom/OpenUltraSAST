@@ -108,7 +108,7 @@ def doctor(profile: PlaneProfile | None = None) -> list[tuple[str, bool, str]]:
     else:
         ok, out = _registry_has(runner)
         checks.append((f"runner image in {profile.registry}", ok, out if ok else f"{out}; {hint} and loads it"))
-    from .memory import MemoryStoreError, open_store  # lazy: boto3 only when the profile names an S3 store
+    from ..memory import MemoryStoreError, open_store  # lazy: boto3 only when the profile names an S3 store
 
     try:
         store = open_store(profile.memory)

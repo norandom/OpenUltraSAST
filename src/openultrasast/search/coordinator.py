@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from typing import Any, Protocol
 
-from ..plane.budget import BudgetExhausted, SpendBudget
+from ..budget import BudgetExhausted, SpendBudget
 from .board import Board
 from .budget import SearchBudget
 
@@ -43,7 +43,7 @@ class Executor(Protocol):
 
         A missing cost on a model task charges its entire reservation. Model
         workers must reserve each call against limits.max_call_usd (the task's
-        total allowance) using plane.budget.SpendBudget. Exceptions are untrusted
+        total allowance) using openultrasast.budget.SpendBudget. Exceptions are untrusted
         diagnostics and must never be copied into the board.
         """
         ...

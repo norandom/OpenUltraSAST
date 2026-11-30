@@ -12,7 +12,7 @@ import time
 import uuid
 from datetime import timedelta
 
-from openultrasast.plane.memory import PRESIGNED_ARCHIVE_SUFFIX, S3Store, open_store
+from openultrasast.memory import PRESIGNED_ARCHIVE_SUFFIX, S3Store, open_store
 
 IMAGE = "ghcr.io/norandom/openultrasast:2.0.1"
 BOOTSTRAP = r"""

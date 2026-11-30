@@ -9,7 +9,7 @@ import uuid
 
 from engine_worker_service import PENDING, client_from_env, pack, put, read, result_key, status
 
-from openultrasast.plane.memory import PRESIGNED_ARCHIVE_SUFFIX
+from openultrasast.memory import PRESIGNED_ARCHIVE_SUFFIX
 
 
 class Dispatcher:

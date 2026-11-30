@@ -13,9 +13,8 @@ from typing import Any
 import pytest
 import yaml
 
-from openultrasast import cli
-from openultrasast.plane import memory
-from openultrasast.plane.memory import FileStore, MemoryStoreError, ingest, row_id
+from openultrasast import cli, memory
+from openultrasast.memory import FileStore, MemoryStoreError, ingest, row_id
 from openultrasast.plane.tasks import remember
 from openultrasast.plane.tasks.remember import Context, candidates_digest, remember_run, rows_for
 

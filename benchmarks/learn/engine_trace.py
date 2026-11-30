@@ -31,11 +31,11 @@ from engine_trace_worker import EXCLUDED_DIRS, safe_path, unit_record, write_jso
 
 from openultrasast.learn.examples import read_jsonl
 from openultrasast.learn.labels import load_sources, repo_name
+from openultrasast.memory import FileStore
 from openultrasast.model.specs import taint_specs
 from openultrasast.model.taint import request_params
 from openultrasast.pairs import _materialize_side, load_pair_catalog
 from openultrasast.plane.engine_alerts import export_pin
-from openultrasast.plane.memory import FileStore
 from openultrasast.plane.tasks.alerts import engine_languages
 from openultrasast.preprocess import detect_language
 

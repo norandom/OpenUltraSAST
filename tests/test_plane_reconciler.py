@@ -959,8 +959,8 @@ def test_state_is_mirrored_to_the_store_and_seeds_a_rerun_from_an_empty_results_
 def test_a_store_that_cannot_open_stops_the_run_before_ax_and_leaves_no_lock(
     fake: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from openultrasast.plane import memory
-    from openultrasast.plane.memory import MemoryStoreError
+    from openultrasast import memory
+    from openultrasast.memory import MemoryStoreError
 
     monkeypatch.setattr(reconciler, "open_store", memory.open_store)  # the real one, not the fixture's fake
     monkeypatch.setenv("OUSAST_MEMORY", "s3://nowhere")  # the profile's override; no S3_* in the test environment

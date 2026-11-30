@@ -1238,7 +1238,7 @@ def test_kubernetes_host_pin_success_failure_and_cleanup(tmp_path, monkeypatch, 
 
     from engine_trace_k8s import Kubernetes
 
-    from openultrasast.plane.memory import S3Store
+    from openultrasast.memory import S3Store
 
     objects, calls, expiries = {}, [], []
 
@@ -1372,7 +1372,7 @@ def test_scheduler_bounds_lanes_and_progress(tmp_path, monkeypatch, executor, pa
 def test_k8s_check_roundtrip_and_retention(tmp_path, monkeypatch, capsys, keep):
     from engine_trace_k8s import Kubernetes
 
-    from openultrasast.plane.memory import S3Store
+    from openultrasast.memory import S3Store
 
     data, manifests_seen, commands = {}, [], []
 

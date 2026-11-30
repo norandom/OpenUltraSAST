@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from learn_fixtures import ScriptedChat, by_id, corpus, x_record
 
+from openultrasast.budget import BudgetExhausted, MeteredClient
 from openultrasast.learn import program as program_module
 from openultrasast.learn.folds import outer_folds
 from openultrasast.learn.program import (
@@ -34,9 +35,8 @@ from openultrasast.learn.program import (
 )
 from openultrasast.learn.retrieve import BoundaryViolation, Retrieval, Target
 from openultrasast.learn.schema import EXCLUDED_FIELDS, FeatureRecordError
+from openultrasast.memory import FileStore
 from openultrasast.model.endpoint import DeepSeekChatClient
-from openultrasast.plane.budget import BudgetExhausted, MeteredClient
-from openultrasast.plane.memory import FileStore
 
 PRICES = {"cache_hit_per_m": 0.014, "input_per_m": 0.44, "output_per_m": 1.32}
 EXAMPLES = corpus(groups=10)

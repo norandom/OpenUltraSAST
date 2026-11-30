@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from openultrasast.budget import MeteredClient
 from openultrasast.learn.features import Vocabulary, function_of, model_sinks_part, roles_part
 from openultrasast.learn.roles import (
     RoleSet,
@@ -19,7 +20,6 @@ from openultrasast.learn.roles import (
     vocabulary_overlay,
 )
 from openultrasast.model.specs import taint_specs
-from openultrasast.plane.budget import MeteredClient
 from openultrasast.plane.tasks import roles as roles_task
 from openultrasast.tool_hunter import ChatResponse, ScriptedChatClient
 
