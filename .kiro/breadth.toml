@@ -23,7 +23,7 @@
 #                lines need were carried (the roadmap's spec map says where). Nothing was deleted, and
 #                the "closes" lines of superseded specs are history, the 2026-12-01 date for mcp.py included.
 #   frozen     = built and kept; no new machinery until an arm moves its number on the training pool.
-#   Three lines: hunter-learning-loop (driver), search-with-proof with proof-arm-opencode (proof),
+#   Three lines: dspy-driver (driver; it continues hunter-learning-loop), search-with-proof with proof-arm-opencode (proof),
 #   pre-push-safety-net (the developer sees it); engine-change-scoped-analysis feeds line 1.
 #   The capability entries below with status "review" are still undecided; see "Open for the maintainer".
 
@@ -35,8 +35,15 @@ open_fronts = 0   # filled by the gate script once it exists
 
 # ---------------------------------------------------------------- specs
 
+[spec.dspy-driver]
+status = "active"   # opened 2026-11-30
+line = "dspy-driver"
+phase = "initialized"
+owner = ["src/openultrasast/hunt"]
+closes = "n/a (active)"
+
 [spec.hunter-learning-loop]
-status = "active"
+status = "done"   # 2026-11-30: built; open tasks moved to dspy-driver
 line = "hunter-learning-loop"
 phase = "requirements-generated"
 owner = ["src/openultrasast/learn", "src/openultrasast/tool_hunter.py", "src/openultrasast/hunter_tools.py"]
@@ -224,7 +231,7 @@ status = "review"
 spec = "plane-on-kubernetes"
 modules = ["plane (reconciler, runner, generate, manifests, harvest, egress, delivery, router, doctor, profile, engine_alerts, workspaces)"]
 lines = 4885
-closes = "Pathfinder U8 lists which modules only the retired HarnessX loop used (engine_alerts, harvest, workspaces, profile are the suspects); delete those"
+closes = "checked 2026-11-30: HarnessX is gone from the tree and engine_alerts, harvest, workspaces and profile are all imported by cli.py and by benchmarks/learn or ops/ax, so none is a HarnessX leftover; the entry closes with the plane-on-kubernetes decision"
 
 [capability.regress]
 status = "removed"   # f5a904b, 2026-10-13: deep mode records regress_retired; proof is the search line

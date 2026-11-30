@@ -70,9 +70,9 @@ go-ahead, and the cluster is the operator's.
 
 - [ ] 7. Proof on the driver's suspects, shown to the developer
   - [ ] 7.1 Take starting intents from the driver. A search may start from the suspects that
-    `hunter-learning-loop` 7.6 hands over (location, family, trace) instead of from an empty board; the fixed
+    `dspy-driver` D9 hands over (location, family, trace) instead of from an empty board; the fixed
     side stays blind to the vulnerable revision. Record the demonstrated rate with and without the handoff on
-    the same pairs. _Depends: hunter-learning-loop 7.6_
+    the same pairs. _Depends: dspy-driver D9_
   - [ ] 7.2 A demonstrated finding a developer can read. One artifact per demonstration: the family, the
     location, the request or input that triggers it, the observed effect on the vulnerable revision, the
     absence of it on the fixed revision or the control, and the command that replays it. No model text is

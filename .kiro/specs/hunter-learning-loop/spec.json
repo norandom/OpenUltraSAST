@@ -20,5 +20,6 @@
     }
   },
   "ready_for_implementation": false,
-  "roadmap_state_2026_11_30": "active, line 1 (the driver finds the bugs); group 7 added"
+  "roadmap_state_2026_11_30": "built; takes no new work; open tasks 4.1, 6 and group 7 moved to dspy-driver",
+  "continued_by": "dspy-driver"
 }

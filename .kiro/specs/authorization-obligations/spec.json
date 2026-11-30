@@ -30,7 +30,7 @@
   "superseded_by": [
     "access-control-prover",
     "engine-change-scoped-analysis",
-    "hunter-learning-loop"
+    "dspy-driver"
   ],
-  "supersession_note": "Carried: 2.6 (registration-based entry points) goes to `engine-change-scoped-analysis`; 3.3 (the hunter judges intent and raises no evidence) goes to `hunter-learning-loop` group 7. The rest is covered by `access-control-prover` (operations, enforcement witnesses, dominance)."
+  "supersession_note": "Carried: 2.6 (registration-based entry points) goes to `engine-change-scoped-analysis`; 3.3 (the hunter judges intent and raises no evidence) goes to `dspy-driver`. The rest is covered by `access-control-prover` (operations, enforcement witnesses, dominance)."
 }

@@ -493,7 +493,7 @@ declare, so both single-query sub-routes (CLI `--param` and session named-arg) r
 
 Maintainer decision of 2026-11-30 (`.kiro/steering/roadmap.md`, top section). This brief is the home of the
 engine work the driver needs. It supplies facts to the driver; it claims no detection number of its own.
-Nothing below starts before the driver's baseline (`hunter-learning-loop` 7.2) or its ablation names it as
+Nothing below starts before the driver's baseline (`dspy-driver` D4, experiment E1) or its ablation names it as
 the missing fact: the lever and its number first (`detection-quality.md` rule 12).
 
 Carried from `contributor-scan` (superseded):

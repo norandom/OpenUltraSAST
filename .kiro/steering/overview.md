@@ -6,7 +6,7 @@ Everything below this section is dated history; where it disagrees with this sec
 
 - **The project steers back to bug finding** (maintainer decision, 2026-11-30; `roadmap.md`, top
   section). Three lines of work and nothing else: the driver finds the bugs
-  (`hunter-learning-loop`), proof shows them (`search-with-proof`), the developer sees them
+  (`dspy-driver`, which continues `hunter-learning-loop`), proof shows them (`search-with-proof`), the developer sees them
   (`pre-push-safety-net`). The benchmark and the core contract are frozen as built.
 - **The driver** is the model-driven hunter, a DSPy program. It reads the change together with
   what abstract interpretation establishes (the prover's ordered trace, the engine's facts), is

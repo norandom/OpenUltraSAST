@@ -682,7 +682,7 @@ Preserve all completed task evidence below.
   - Deferred by the same decision, not dropped: 11.3 (batch path through the session), 13.2 and 13.3 (PHP transfer). 15 stays provisional. 8.3 and 16 stay open as written.
   - _Boundary: hook output and scan report_
 - [ ] 18.1 Advisory suspects from the driver
-  - The hook consumes the driver's ordered suspects for the pushed change (`hunter-learning-loop` 7.3) through the consumer contract of the core; each line names the location, the family and what the trace shows; the count per push is bounded and the bound is stated
+  - The hook consumes the driver's ordered suspects for the pushed change (`dspy-driver` D5) through the consumer contract of the core; each line names the location, the family and what the trace shows; the count per push is bounded and the bound is stated
   - Done when a push on a development-pool repository prints the suspects, and a push with the driver unavailable prints one operational notice and no suspect
 - [ ] 18.2 A demonstrated finding in the hook output
   - The hook prints the artifact of `search-with-proof` 7.2 in one bounded block; BLOCK is offered only for a demonstration, and only where the user chose blocking

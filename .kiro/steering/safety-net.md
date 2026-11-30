@@ -76,7 +76,7 @@ does not pass: useful recall and coverage are required alongside low noise.
 ## Specification boundaries (amended 2026-11-30)
 
 The list below this note is of 2026-09. Since 2026-11-30 the hook is line 3 of the roadmap: it
-shows what the driver (`hunter-learning-loop`) suspects, as advisory, and what `search-with-proof`
+shows what the driver (`dspy-driver`) suspects, as advisory, and what `search-with-proof`
 demonstrated, with its evidence. The sentence "The hook does not require an LLM ranker" stays
 true for the hook's own code; the driver is a separate producer the hook consumes.
 `contributor-scan`, `flow-aware-ranking`, `zero-with-a-reason` and `finding-feedback-loop` are

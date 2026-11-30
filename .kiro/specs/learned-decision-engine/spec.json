@@ -23,9 +23,9 @@
   "phase_before_supersession": "implementation",
   "superseded_on": "2026-11-30",
   "superseded_by": [
-    "hunter-learning-loop",
+    "dspy-driver",
     "search-with-proof",
     "engine-change-scoped-analysis"
   ],
-  "supersession_note": "Carried: 16 (the jointly optimised LLM program) and 17.1, 17.2 (top-K recall per push) go to `hunter-learning-loop` group 7; 17.3 goes to `search-with-proof` group 7; 11.1 and 11.2 (discharge facts mined from fix diffs, admitted by held-out separation) go to `engine-change-scoped-analysis`. Dropped: 6.7, 7, 8, 9, 10, 11.3 to 11.6, 12, 13, 14 and 15 (the classifier fitted on features, which the correction of 2026-10-14 rules out)."
+  "supersession_note": "Carried: 16 (the jointly optimised LLM program) and 17.1, 17.2 (top-K recall per push) go to `dspy-driver`; 17.3 goes to `search-with-proof` group 7; 11.1 and 11.2 (discharge facts mined from fix diffs, admitted by held-out separation) go to `engine-change-scoped-analysis`. Dropped: 6.7, 7, 8, 9, 10, 11.3 to 11.6, 12, 13, 14 and 15 (the classifier fitted on features, which the correction of 2026-10-14 rules out)."
 }

@@ -1,5 +1,5 @@
 > **SUPERSEDED 2026-11-30** (maintainer decision; `.kiro/steering/roadmap.md`, top section of 2026-11-30). No work lands in this spec.
-> The directory stays as history. Carried: 4.1 (the path_context tool and a path-scoped prompt) goes to `hunter-learning-loop` group 7. The rest is covered by the path records of `access-control-prover`; if the driver's ablation shows a missing path, the work reopens under `engine-change-scoped-analysis`.
+> The directory stays as history. Carried: 4.1 (the path_context tool and a path-scoped prompt) goes to `dspy-driver`. The rest is covered by the path records of `access-control-prover`; if the driver's ablation shows a missing path, the work reopens under `engine-change-scoped-analysis`.
 
 # Implementation Plan
 

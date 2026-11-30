@@ -3,7 +3,7 @@
 ## Amendment of 2026-11-30 (maintainer decision; wins over the text below where they differ)
 
 - **Rule 11 is executed.** The access-control arm is parked since 2026-10-31. Its fallback is now
-  the plan: the driver (`hunter-learning-loop`) finds, `search-with-proof` demonstrates, and a
+  the plan: the driver (`dspy-driver`) finds, `search-with-proof` demonstrates, and a
   push is blocked only on a demonstration. `search-with-proof` is active, not parked.
 - **Rule 1 is narrowed.** "Recognition, then resolution, then judgment" ordered the deterministic
   prover. It does not hold the driver back: the driver reads whatever the trace holds today, and
