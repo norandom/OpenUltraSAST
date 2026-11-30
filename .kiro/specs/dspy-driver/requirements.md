@@ -225,3 +225,16 @@ that a good result here can still be tested fairly.
     the stored result and shall record that it did.
   - Requirement 5, criterion 7: When E0 is run a second time on the unchanged example book, the driver work
     shall start no engine and shall report the same annotations byte for byte.
+- **2026-11-30, the example book.** The search of the development data (same day) found that the book
+  cannot be filled with AI-written applications only: no path-traversal case exists in an AI-written
+  TypeScript application, and most AI-written fixes carry a label taken from a commit title that nobody
+  reviewed. The maintainer chose "Mixed, as proposed". Requirement 1.2 now reads: the example book shall
+  draw every change from web application repositories in TypeScript or Python, AI-written where a sound
+  case exists and advisory-backed otherwise, with at least three vulnerable changes in each language; it
+  shall record for each repository whether it shows a sign of being AI-written. The ten proposed
+  repositories are in `tasks.md`, task 1.1.
+- **2026-11-30, a new machine.** The maintainer: "once we have spec'ed this out, I plan to move this to a
+  new machine". This machine had 2.1 GB free on that day and one of the ten repositories is 1.8 GB. So no
+  repository is cloned here. Requirement 1 gains criterion 8: When the example book is set up on a machine,
+  the driver work shall fetch every repository of the book from its recorded address and revisions with one
+  command, and shall need no file that is not in the repository of this project.
