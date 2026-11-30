@@ -38,7 +38,7 @@ open_fronts = 0   # filled by the gate script once it exists
 [spec.dspy-driver]
 status = "active"   # opened 2026-11-30
 line = "dspy-driver"
-phase = "initialized"
+phase = "requirements-generated"
 owner = ["src/openultrasast/hunt"]
 closes = "n/a (active)"
 

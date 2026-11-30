@@ -3,10 +3,10 @@
   "created_at": "2026-11-30T00:00:00+01:00",
   "updated_at": "2026-11-30T00:00:00+01:00",
   "language": "en",
-  "phase": "initialized",
+  "phase": "requirements-generated",
   "approvals": {
     "requirements": {
-      "generated": false,
+      "generated": true,
       "approved": false
     },
     "design": {
@@ -23,5 +23,6 @@
   "builds_on": [
     "hunter-learning-loop",
     "access-control-prover"
-  ]
+  ],
+  "staging_note": "Requirements cover stage one only (example book, wiring, E0, E1). Later stages E2 to E6 enter by dated amendment after the result before them is read (Requirement 7)."
 }
