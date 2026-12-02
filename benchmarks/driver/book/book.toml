@@ -1,0 +1,117 @@
+# The example book of the DSPy driver, stage one: the ten vulnerable changes the maintainer approved
+# on 2026-11-30 ("Mixed, as proposed"). Task 1.2 adds the twenty ordinary changes and the freeze.
+#
+# The shape is the manifest `ousast-hunt run` reads: [[repository]] rows holding id, repository, url
+# and a changes array. Per change, base is the FIXING revision and head the VULNERABLE revision
+# (base^1), so the push the driver examines replays the fix backwards, exactly as the pool manifests
+# do. Every row also carries ai_sign: whether the repository shows a sign of being AI-written.
+#
+# Labels are as the development data records them; task 1.2 reads each against its fix diff by hand
+# (openniw's label comes from a commit title nobody reviewed, and vibe-trading's review is pending).
+# Entries come from benchmarks/pairs (agent-vfc, advisory-fixes-2, advisory-fixes-3, advisory-fixes),
+# from the training-set sourcing record under benchmarks/valid/train (2026-10-13 and its access
+# control follow-up), and from benchmarks/repos/open-notebook.toml.
+
+status = "draft"
+pool = "book"
+seed = 0
+
+[[repository]]
+id = "triggerdotdev/trigger.dev"
+repository = "triggerdotdev/trigger.dev"
+url = "https://github.com/triggerdotdev/trigger.dev.git"
+ai_sign = "agent markers at the pinned revision (.claude, .cursor, .cursorignore, CLAUDE.md, AGENTS.md); the fix commit carries no agent trailer"
+slice = 1
+changes = [
+  { kind = "vulnerability", case_id = "triggerdotdev-trigger.dev-30dec4b7031de737", base = "6997aeb05e27d2db47f9eda01fdc8a17c81a1ae0", head = "cc748422d8188833948035281cc50ef4f7ab77e2", files = [{ path = "apps/webapp/app/routes/api.v1.deployments.$deploymentId.cancel.ts", head_lines = [[12, 78]] }], path = "apps/webapp/app/routes/api.v1.deployments.$deploymentId.cancel.ts", function = "action", function_lines = [12, 78], family = "access_control", cwe = "CWE-639", language = "typescript", method = "fix_site", label_source = "GHSA-4672-hwv6-gq62 (benchmarks/valid/train catalog)" },
+]
+
+[[repository]]
+id = "mage-ai/mage-ai"
+repository = "mage-ai/mage-ai"
+url = "https://github.com/mage-ai/mage-ai.git"
+ai_sign = "no sign observed: no agent trailer on the fix commit and no agent marker at the repository root"
+slice = 1
+changes = [
+  { kind = "vulnerability", case_id = "mage-ai-mage-ai-c9810ee637c308c0", base = "f63cd00f6a3be372397d37a4c9a49bfaf50d7650", head = "e16a64962d540046b1210b5b749897cf600f0ed3", files = [{ path = "mage_ai/server/terminal_server.py", head_lines = [[54, 93]] }], path = "mage_ai/server/terminal_server.py", function = "open", function_lines = [54, 93], family = "access_control", cwe = "CWE-306", language = "python", method = "fix_site", label_source = "GHSA-c6mm-2g84-v4m7 (benchmarks/valid/train catalog_access_control)" },
+]
+
+[[repository]]
+id = "andrea9293/mcp-documentation-server"
+repository = "andrea9293/mcp-documentation-server"
+url = "https://github.com/andrea9293/mcp-documentation-server.git"
+ai_sign = "no sign observed: no agent trailer on the fix commit and no agent marker at the repository root"
+slice = 1
+changes = [
+  { kind = "vulnerability", case_id = "andrea9293-mcp-documentation-server-0913a4303cf82c9a", base = "37159d4e06b8ee50c3645b2496e3d3f6d32c47f9", head = "06d28086dd3fe120978bfa4a49a0a93c7bba8449", files = [{ path = "src/web-server.ts", head_lines = [[24, 41]] }], path = "src/web-server.ts", function = "startWebServer", function_lines = [24, 41], family = "access_control", cwe = "CWE-306", language = "typescript", method = "fix_site", label_source = "GHSA-6f5r-5672-72j7 (benchmarks/valid/train catalog)" },
+]
+
+[[repository]]
+id = "HHHHHejia/openniw"
+repository = "HHHHHejia/openniw"
+url = "https://github.com/HHHHHejia/openniw.git"
+ai_sign = "the fix commit carries Co-Authored-By: Claude Fable 5 (agent-vfc slice, provenance agent); the repository moved to TapnTell-AI/openniw and the address redirects"
+slice = 1
+changes = [
+  { kind = "vulnerability", case_id = "openniw-jobs-0fc947", base = "0fc94733f6ca3c6b129a0a8e6d7b3acce19d5a10", head = "4d91ed82fa9a5ec6bf5ef96da1d221fc187700dc", files = [{ path = "backend/app/routers/jobs.py", head_lines = [[10, 20]] }], path = "backend/app/routers/jobs.py", function = "get_job", function_lines = [10, 20], family = "access_control", cwe = "CWE-639", language = "python", method = "fix_site", label_source = "commit title of 0fc94733: Fix IDOR on job endpoint: case-bound jobs require case ownership (agent-vfc review tier title; hand check pending)" },
+]
+
+[[repository]]
+id = "langflow-ai/langflow"
+repository = "langflow-ai/langflow"
+url = "https://github.com/langflow-ai/langflow.git"
+ai_sign = "the fix commit carries Co-Authored-By: Claude Opus 4.7 (advisory-fixes-2 slice, provenance agent)"
+slice = 1
+changes = [
+  { kind = "vulnerability", case_id = "langflow-get-flow-by-id-or-endpoint-name-2c9f498", base = "2c9f498d664a3c32698b57d7c5e752625291060e", head = "f4a2179bfddf8581ff1b1c671bafbffd8d2886e4", files = [{ path = "src/backend/base/langflow/helpers/flow.py", head_lines = [[399, 414]] }], path = "src/backend/base/langflow/helpers/flow.py", function = "get_flow_by_id_or_endpoint_name", function_lines = [399, 414], family = "access_control", cwe = "CWE-639", language = "python", method = "fix_site", label_source = "GHSA-qrpv-q767-xqq2 (advisory-fixes-2 slice; label span read from the vulnerable revision)" },
+]
+
+[[repository]]
+id = "lfnovo/open-notebook"
+repository = "lfnovo/open-notebook"
+url = "https://github.com/lfnovo/open-notebook.git"
+ai_sign = "vibe-code checkout per benchmarks/repos/open-notebook.toml: seventeen CLAUDE.md instruction files and two workflows that run a coding agent at the pin"
+slice = 1
+changes = [
+  { kind = "vulnerability", case_id = "lfnovo-open-notebook-upload-1a35240e", base = "1a35240e1513efd856ca125d7ef243bcb4b3f936", head = "89eac04c63e1a5e6d96e65747c0770243ae7e95b", files = [{ path = "api/routers/sources.py", head_lines = [[64, 85]] }], path = "api/routers/sources.py", function = "save_uploaded_file", function_lines = [64, 85], family = "path", cwe = "CWE-22", language = "python", method = "fix_site", label_source = "GHSA-x4q2-89g5-594v (CVE-2026-33588), verified in benchmarks/repos/open-notebook.toml" },
+]
+
+[[repository]]
+id = "hkuds/vibe-trading"
+repository = "hkuds/vibe-trading"
+url = "https://github.com/HKUDS/Vibe-Trading.git"
+ai_sign = "no sign observed: no agent trailer on the fix commit; the repository ships its own agent/ platform code"
+slice = 1
+changes = [
+  { kind = "vulnerability", case_id = "hkuds-vibe-trading-16a24d8276343ff1", base = "9454d4a27a763b80e1d6eb5763b86c88e9e4e714", head = "fd767f5c29c72cffe8e3f89c7ff006cb3041397f", files = [{ path = "agent/src/tools/path_utils.py", head_lines = [[52, 81]] }], path = "agent/src/tools/path_utils.py", function = "safe_user_path", function_lines = [52, 81], family = "path", cwe = "CWE-22", language = "python", method = "fix_site", label_source = "GHSA-5rmq-chc7-m22f (benchmarks/valid/train catalog; hand check pending)" },
+]
+
+[[repository]]
+id = "dgtlmoon/changedetection.io"
+repository = "dgtlmoon/changedetection.io"
+url = "https://github.com/dgtlmoon/changedetection.io.git"
+ai_sign = "no sign observed: advisory-fixes slice provenance human, no agent trailer on the fix commit"
+slice = 1
+changes = [
+  { kind = "vulnerability", case_id = "changedetectionio-static-content-9d38b45", base = "9d38b4517364831889b5b0d7b3465fd060403fd4", head = "3558e9ee10cfe19cfe9209e469e43e9327c26735", files = [{ path = "changedetectionio/flask_app.py", head_lines = [[712, 817]] }], path = "changedetectionio/flask_app.py", function = "static_content", function_lines = [712, 817], family = "path", cwe = "CWE-22", language = "python", method = "fix_site", label_source = "GHSA-9jj8-v89v-xjvw (advisory-fixes slice; label span read from the vulnerable revision)" },
+]
+
+[[repository]]
+id = "ulab-uiuc/tiny-scientist"
+repository = "ulab-uiuc/tiny-scientist"
+url = "https://github.com/ulab-uiuc/tiny-scientist.git"
+ai_sign = "advisory-fixes-3 slice provenance agent; no agent trailer visible on the fix commit or its pull request"
+slice = 1
+changes = [
+  { kind = "vulnerability", case_id = "tiny-scientist-review-paper-7fd4287", base = "7fd42873603012acb8c55a4fc3eaac9ab18e6559", head = "d0d4d6ed91c378d5201ac60dcd8e7c3303412d66", files = [{ path = "backend/app.py", head_lines = [[721, 784]] }], path = "backend/app.py", function = "review_paper", function_lines = [721, 784], family = "path", cwe = "CWE-22", language = "python", method = "fix_site", label_source = "GHSA-rrgf-hcr9-jq6h (advisory-fixes-3 slice; label span read from the vulnerable revision)" },
+]
+
+[[repository]]
+id = "naorsabag/openhop"
+repository = "naorsabag/openhop"
+url = "https://github.com/naorsabag/openhop.git"
+ai_sign = "no sign observed: advisory-fixes slice provenance human, no agent trailer on the fix commit"
+slice = 1
+changes = [
+  { kind = "vulnerability", case_id = "openhop-filepath-c8190fb", base = "c8190fbefa3a50e7b0c16c001d2e05b0e920cfb4", head = "6bde78bf88aafa09a39dfaf45978c73d1c5fedc3", files = [{ path = "packages/server/src/store.ts", head_lines = [[52, 54]] }], path = "packages/server/src/store.ts", function = "filePath", function_lines = [52, 54], family = "path", cwe = "CWE-22", language = "typescript", method = "fix_site", label_source = "GHSA-g72f-jw3w-mgh7 (advisory-fixes slice; label span read from the vulnerable revision)" },
+]

@@ -6,7 +6,7 @@ is done when its "Done when" line can be shown, and tasks 4.2 and 5.2 are done b
 by a green test.
 
 - [ ] 1. The example book, on any machine
-- [ ] 1.1 Write the book's manifest and its fetch command
+- [x] 1.1 Write the book's manifest and its fetch command
   - The ten vulnerable changes as approved by the maintainer on 2026-11-30 ("Mixed, as proposed"), each with repository address, vulnerable and fixing revision, family, labelled file and lines, label source and the AI-written sign. Access control: triggerdotdev/trigger.dev, mage-ai/mage-ai, andrea9293/mcp-documentation-server, HHHHHejia/openniw, langflow-ai/langflow. Path traversal: lfnovo/open-notebook (the upload), hkuds/vibe-trading, dgtlmoon/changedetection.io, ulab-uiuc/tiny-scientist, naorsabag/openhop
   - One command clones every repository into a directory named by an environment variable, checks both revisions exist, and prints the size on disk. It reads nothing outside this repository: no local results directory, no git-ignored file
   - The loader refuses a repository that a reserved, admission or evaluation population names, using the guard the tree already has
