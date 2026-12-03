@@ -20,7 +20,7 @@ by a green test.
   - _Requirements: 1.1, 1.4, 1.6, 1.7_
 
 - [ ] 2. Abstract interpretation reaches the driver
-- [ ] 2.1 The prover's trace as a producer (P)
+- [x] 2.1 The prover's trace as a producer (P)
   - `trace` producer in the existing producer form: one `prove_change` per change, the traces of the changed function rendered as ordered text, or one cause from the closed list
   - First check in this task: whether the prover's coverage and degradation fields decide the cause per location; if they do not, the cause is "to be read" and the gap is reported, not papered over
   - Done when a fixture change with a known trace yields nonzero trace bytes with provenance, and each cause has a test that produces it
