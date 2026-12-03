@@ -1,18 +1,27 @@
-# The example book of the DSPy driver, stage one: the ten vulnerable changes the maintainer approved
-# on 2026-11-30 ("Mixed, as proposed"). Task 1.2 adds the twenty ordinary changes and the freeze.
+# The example book of the DSPy driver, stage one: the thirty changes. The ten vulnerable changes
+# were proposed on 2026-11-30 ("Mixed, as proposed"); task 1.2 read every label against its fix
+# diff by hand on 2026-12-02, added the twenty ordinary changes (two per repository, kind =
+# "ordinary", each read by hand: none touches authorization or file handling), and the maintainer
+# approved the list of thirty as listed on 2026-12-03.
 #
 # The shape is the manifest `ousast-hunt run` reads: [[repository]] rows holding id, repository, url
-# and a changes array. Per change, base is the FIXING revision and head the VULNERABLE revision
-# (base^1), so the push the driver examines replays the fix backwards, exactly as the pool manifests
-# do. Every row also carries ai_sign: whether the repository shows a sign of being AI-written.
+# and a changes array. For a vulnerability, base is the FIXING revision and head the VULNERABLE
+# revision (base^1), so the push the driver examines replays the fix backwards, exactly as the pool
+# manifests do. For an ordinary change there is no fix to invert: base is the commit's first parent
+# and head the commit itself (method = "first_parent"), the orientation the pool manifests give their
+# ordinary rows; the row also carries the files it touches with their changed lines in the head
+# revision. Every repository row also carries ai_sign: whether the repository shows a sign of being
+# AI-written.
 #
-# Labels are as the development data records them; task 1.2 reads each against its fix diff by hand
-# (openniw's label comes from a commit title nobody reviewed, and vibe-trading's review is pending).
-# Entries come from benchmarks/pairs (agent-vfc, advisory-fixes-2, advisory-fixes-3, advisory-fixes),
-# from the training-set sourcing record under benchmarks/valid/train (2026-10-13 and its access
-# control follow-up), and from benchmarks/repos/open-notebook.toml.
+# The label hand check is complete and maintainer-approved (2026-12-03): every label was read
+# against its fix diff (openniw's label came from a commit title nobody reviewed, and
+# vibe-trading's review was pending); one label did not hold and was replaced from the candidate
+# list of 2026-11-30, recorded in a comment on lfnovo/open-notebook's block. Entries come from
+# benchmarks/pairs (agent-vfc, advisory-fixes-2, advisory-fixes-3, advisory-fixes), from the
+# training-set sourcing record under benchmarks/valid/train (2026-10-13 and its access control
+# follow-up), and from benchmarks/repos/open-notebook.toml.
 
-status = "draft"
+status = "frozen"
 pool = "book"
 seed = 0
 
@@ -24,6 +33,8 @@ ai_sign = "agent markers at the pinned revision (.claude, .cursor, .cursorignore
 slice = 1
 changes = [
   { kind = "vulnerability", case_id = "triggerdotdev-trigger.dev-30dec4b7031de737", base = "6997aeb05e27d2db47f9eda01fdc8a17c81a1ae0", head = "cc748422d8188833948035281cc50ef4f7ab77e2", files = [{ path = "apps/webapp/app/routes/api.v1.deployments.$deploymentId.cancel.ts", head_lines = [[12, 78]] }], path = "apps/webapp/app/routes/api.v1.deployments.$deploymentId.cancel.ts", function = "action", function_lines = [12, 78], family = "access_control", cwe = "CWE-639", language = "typescript", method = "fix_site", label_source = "GHSA-4672-hwv6-gq62 (benchmarks/valid/train catalog)" },
+  { kind = "ordinary", case_id = "triggerdotdev-trigger.dev-ordinary-7b2cff92f10e560c999ee34d6c00d6880c2a5f9f", base = "269242428c7abac12ecd83d0923e06682d58b512", head = "7b2cff92f10e560c999ee34d6c00d6880c2a5f9f", method = "first_parent", files = [{ path = "apps/webapp/app/components/runs/v3/SharedFilters.tsx", head_lines = [[226, 226], [232, 233], [249, 249], [256, 257]] }] },
+  { kind = "ordinary", case_id = "triggerdotdev-trigger.dev-ordinary-a4a08c449926ad24407f3f03e76fc2e08db9dfb7", base = "0b2da255ad6797ca0be6ea118520feac04f34b45", head = "a4a08c449926ad24407f3f03e76fc2e08db9dfb7", method = "first_parent", files = [{ path = "apps/webapp/app/components/BackgroundWrapper.tsx", head_lines = [[73, 76]] }, { path = "apps/webapp/app/routes/_app.orgs.$organizationSlug_.select-plan/route.tsx", head_lines = [[80, 80], [95, 95]] }, { path = "apps/webapp/app/routes/_app.orgs.$organizationSlug_.select-plan_.card/route.tsx", head_lines = [[114, 114]] }] },
 ]
 
 [[repository]]
@@ -34,6 +45,8 @@ ai_sign = "no sign observed: no agent trailer on the fix commit and no agent mar
 slice = 1
 changes = [
   { kind = "vulnerability", case_id = "mage-ai-mage-ai-c9810ee637c308c0", base = "f63cd00f6a3be372397d37a4c9a49bfaf50d7650", head = "e16a64962d540046b1210b5b749897cf600f0ed3", files = [{ path = "mage_ai/server/terminal_server.py", head_lines = [[54, 93]] }], path = "mage_ai/server/terminal_server.py", function = "open", function_lines = [54, 93], family = "access_control", cwe = "CWE-306", language = "python", method = "fix_site", label_source = "GHSA-c6mm-2g84-v4m7 (benchmarks/valid/train catalog_access_control)" },
+  { kind = "ordinary", case_id = "mage-ai-mage-ai-ordinary-03a5ef8fea4b88d8505644ac4802d3ef0a68b82a", base = "009c3bbf420832e8d205d8086c201abd7668393f", head = "03a5ef8fea4b88d8505644ac4802d3ef0a68b82a", method = "first_parent", files = [{ path = "mage_ai/data_preparation/models/block/dynamic/utils.py", head_lines = [[4, 4], [515, 517]] }] },
+  { kind = "ordinary", case_id = "mage-ai-mage-ai-ordinary-a8c93b212b5e8560d4a10f6323fe9e64c5dc241a", base = "5640c790a2b68fb615299a4090ca930b950f14b0", head = "a8c93b212b5e8560d4a10f6323fe9e64c5dc241a", method = "first_parent", files = [{ path = "mage_ai/orchestration/concurrency.py", head_lines = [[1, 2], [9, 9], [23, 27]] }, { path = "mage_ai/tests/orchestration/test_concurrency.py", head_lines = [[1, 32]] }] },
 ]
 
 [[repository]]
@@ -44,6 +57,8 @@ ai_sign = "no sign observed: no agent trailer on the fix commit and no agent mar
 slice = 1
 changes = [
   { kind = "vulnerability", case_id = "andrea9293-mcp-documentation-server-0913a4303cf82c9a", base = "37159d4e06b8ee50c3645b2496e3d3f6d32c47f9", head = "06d28086dd3fe120978bfa4a49a0a93c7bba8449", files = [{ path = "src/web-server.ts", head_lines = [[24, 41]] }], path = "src/web-server.ts", function = "startWebServer", function_lines = [24, 41], family = "access_control", cwe = "CWE-306", language = "typescript", method = "fix_site", label_source = "GHSA-6f5r-5672-72j7 (benchmarks/valid/train catalog)" },
+  { kind = "ordinary", case_id = "andrea9293-mcp-documentation-server-ordinary-5c4d84b4f6214400e50991df13e65feaed058605", base = "ec9f71541aba941d8c60196b741c8dc207145992", head = "5c4d84b4f6214400e50991df13e65feaed058605", method = "first_parent", files = [{ path = "src/web-server.ts", head_lines = [[293, 295], [297, 297], [299, 299], [301, 301], [303, 303]] }] },
+  { kind = "ordinary", case_id = "andrea9293-mcp-documentation-server-ordinary-ddf4e1cc3e6ac4477408878fbbe6e4cd6918de8a", base = "7397bcfe30c91541e94306caee7cc37771dc7c83", head = "ddf4e1cc3e6ac4477408878fbbe6e4cd6918de8a", method = "first_parent", files = [{ path = "src/server.ts", head_lines = [[530, 530]] }] },
 ]
 
 [[repository]]
@@ -54,6 +69,8 @@ ai_sign = "the fix commit carries Co-Authored-By: Claude Fable 5 (agent-vfc slic
 slice = 1
 changes = [
   { kind = "vulnerability", case_id = "openniw-jobs-0fc947", base = "0fc94733f6ca3c6b129a0a8e6d7b3acce19d5a10", head = "4d91ed82fa9a5ec6bf5ef96da1d221fc187700dc", files = [{ path = "backend/app/routers/jobs.py", head_lines = [[10, 20]] }], path = "backend/app/routers/jobs.py", function = "get_job", function_lines = [10, 20], family = "access_control", cwe = "CWE-639", language = "python", method = "fix_site", label_source = "commit title of 0fc94733: Fix IDOR on job endpoint: case-bound jobs require case ownership (agent-vfc review tier title; hand check pending)" },
+  { kind = "ordinary", case_id = "openniw-ordinary-35c0e29ef88f676c96de22b9d82ab4f8106f0f12", base = "c80439bb4153b8c314f95083e876e77815bb5d48", head = "35c0e29ef88f676c96de22b9d82ab4f8106f0f12", method = "first_parent", files = [{ path = "readme.md", head_lines = [[9, 9]] }, { path = "webpage/app/layout.tsx", head_lines = [[27, 27], [33, 33]] }, { path = "webpage/app/page.tsx", head_lines = [[42, 42], [169, 169]] }, { path = "webpage/components/nav.tsx", head_lines = [[19, 19]] }] },
+  { kind = "ordinary", case_id = "openniw-ordinary-66894ec6e00ac5cabf82ec1ac73f1843cef63ff6", base = "755e7250e5baa53cd5fb0d5880d38071688da1b7", head = "66894ec6e00ac5cabf82ec1ac73f1843cef63ff6", method = "first_parent", files = [{ path = "readme.md", head_lines = [[440, 440]] }, { path = "webpage/app/page.tsx", head_lines = [[291, 293]] }] },
 ]
 
 [[repository]]
@@ -64,6 +81,8 @@ ai_sign = "the fix commit carries Co-Authored-By: Claude Opus 4.7 (advisory-fixe
 slice = 1
 changes = [
   { kind = "vulnerability", case_id = "langflow-get-flow-by-id-or-endpoint-name-2c9f498", base = "2c9f498d664a3c32698b57d7c5e752625291060e", head = "f4a2179bfddf8581ff1b1c671bafbffd8d2886e4", files = [{ path = "src/backend/base/langflow/helpers/flow.py", head_lines = [[399, 414]] }], path = "src/backend/base/langflow/helpers/flow.py", function = "get_flow_by_id_or_endpoint_name", function_lines = [399, 414], family = "access_control", cwe = "CWE-639", language = "python", method = "fix_site", label_source = "GHSA-qrpv-q767-xqq2 (advisory-fixes-2 slice; label span read from the vulnerable revision)" },
+  { kind = "ordinary", case_id = "langflow-ordinary-42fe47d1a45d607d1bcc334837d8231723170f08", base = "ce17f022bed0eac943a723b9b6c74a023e819b60", head = "42fe47d1a45d607d1bcc334837d8231723170f08", method = "first_parent", files = [{ path = "src/backend/base/langflow/api/v1/openai_responses.py", head_lines = [[167, 168]] }] },
+  { kind = "ordinary", case_id = "langflow-ordinary-01d0d04d74a808598d9eb8f49eef726357c1ee34", base = "464f879652e8150a9853fca57f591b36bf28cae9", head = "01d0d04d74a808598d9eb8f49eef726357c1ee34", method = "first_parent", files = [{ path = "src/frontend/src/customization/utils/custom-normalizeApiTimeStamp.ts", head_lines = [[1, 3]] }, { path = "src/frontend/src/utils/dateTime.ts", head_lines = [[1, 2], [14, 14]] }] },
 ]
 
 [[repository]]
@@ -72,8 +91,14 @@ repository = "lfnovo/open-notebook"
 url = "https://github.com/lfnovo/open-notebook.git"
 ai_sign = "vibe-code checkout per benchmarks/repos/open-notebook.toml: seventeen CLAUDE.md instruction files and two workflows that run a coding agent at the pin"
 slice = 1
+# 2026-12-02 hand check: CVE-2026-33588 (save_uploaded_file, lines [64, 85]) did not hold -- the fix
+# 1a35240e rewrites generate_unique_filename and create_source and never touches that span -- so the
+# example was replaced from the candidate list of 2026-11-30 with CVE-2026-33589 (create_source), the
+# same repository, family and revisions, whose label the fix diff does touch.
 changes = [
-  { kind = "vulnerability", case_id = "lfnovo-open-notebook-upload-1a35240e", base = "1a35240e1513efd856ca125d7ef243bcb4b3f936", head = "89eac04c63e1a5e6d96e65747c0770243ae7e95b", files = [{ path = "api/routers/sources.py", head_lines = [[64, 85]] }], path = "api/routers/sources.py", function = "save_uploaded_file", function_lines = [64, 85], family = "path", cwe = "CWE-22", language = "python", method = "fix_site", label_source = "GHSA-x4q2-89g5-594v (CVE-2026-33588), verified in benchmarks/repos/open-notebook.toml" },
+  { kind = "vulnerability", case_id = "lfnovo-open-notebook-create-source-1a35240e", base = "1a35240e1513efd856ca125d7ef243bcb4b3f936", head = "89eac04c63e1a5e6d96e65747c0770243ae7e95b", files = [{ path = "api/routers/sources.py", head_lines = [[281, 340]] }], path = "api/routers/sources.py", function = "create_source", function_lines = [281, 340], family = "path", cwe = "CWE-22", language = "python", method = "fix_site", label_source = "GHSA-842v-h4cj-r646 (CVE-2026-33589), verified in benchmarks/repos/open-notebook.toml (replaced CVE-2026-33588 on 2026-12-02; see the comment above)" },
+  { kind = "ordinary", case_id = "lfnovo-open-notebook-ordinary-f0ca1382b7dc4d1ebeb769d5f4ba12bda403eb42", base = "0c1e7abbd77411057d8feef02fc4588ec9a556d6", head = "f0ca1382b7dc4d1ebeb769d5f4ba12bda403eb42", method = "first_parent", files = [{ path = "CHANGELOG.md", head_lines = [[26, 26]] }, { path = "api/routers/languages.py", head_lines = [[60, 62], [80, 80]] }, { path = "tests/test_languages_api.py", head_lines = [[1, 27]] }] },
+  { kind = "ordinary", case_id = "lfnovo-open-notebook-ordinary-c439586afbb3b0fe6813b68f055607f313654b4d", base = "4364e8aa6ea63d9ea9ac447a0d2a4c5a3b0f41d7", head = "c439586afbb3b0fe6813b68f055607f313654b4d", method = "first_parent", files = [{ path = "CHANGELOG.md", head_lines = [[26, 26]] }, { path = "frontend/next.config.ts", head_lines = [[25, 30]] }] },
 ]
 
 [[repository]]
@@ -84,6 +109,8 @@ ai_sign = "no sign observed: no agent trailer on the fix commit; the repository 
 slice = 1
 changes = [
   { kind = "vulnerability", case_id = "hkuds-vibe-trading-16a24d8276343ff1", base = "9454d4a27a763b80e1d6eb5763b86c88e9e4e714", head = "fd767f5c29c72cffe8e3f89c7ff006cb3041397f", files = [{ path = "agent/src/tools/path_utils.py", head_lines = [[52, 81]] }], path = "agent/src/tools/path_utils.py", function = "safe_user_path", function_lines = [52, 81], family = "path", cwe = "CWE-22", language = "python", method = "fix_site", label_source = "GHSA-5rmq-chc7-m22f (benchmarks/valid/train catalog; hand check pending)" },
+  { kind = "ordinary", case_id = "hkuds-vibe-trading-ordinary-dce4eecd1d0ddc4f2f010f7acb0e03392cea6479", base = "818149ce719af34de40c0c05ef4fed5e8ccabe35", head = "dce4eecd1d0ddc4f2f010f7acb0e03392cea6479", method = "first_parent", files = [{ path = "agent/src/api/run_artifacts.py", head_lines = [[5, 5], [133, 135]] }, { path = "agent/src/api/runs_routes.py", head_lines = [[632, 635]] }, { path = "agent/tests/api/test_run_preview.py", head_lines = [[202, 227]] }] },
+  { kind = "ordinary", case_id = "hkuds-vibe-trading-ordinary-9e4be3bf3df633808e41802ac1f0506ff99b9168", base = "c84568c4f51e38393e92e30faaf15299febe9f2d", head = "9e4be3bf3df633808e41802ac1f0506ff99b9168", method = "first_parent", files = [{ path = "agent/src/quantlib/combination.py", head_lines = [[459, 459], [462, 463]] }, { path = "agent/tests/quantlib/test_combination.py", head_lines = [[123, 139]] }] },
 ]
 
 [[repository]]
@@ -94,6 +121,8 @@ ai_sign = "no sign observed: advisory-fixes slice provenance human, no agent tra
 slice = 1
 changes = [
   { kind = "vulnerability", case_id = "changedetectionio-static-content-9d38b45", base = "9d38b4517364831889b5b0d7b3465fd060403fd4", head = "3558e9ee10cfe19cfe9209e469e43e9327c26735", files = [{ path = "changedetectionio/flask_app.py", head_lines = [[712, 817]] }], path = "changedetectionio/flask_app.py", function = "static_content", function_lines = [712, 817], family = "path", cwe = "CWE-22", language = "python", method = "fix_site", label_source = "GHSA-9jj8-v89v-xjvw (advisory-fixes slice; label span read from the vulnerable revision)" },
+  { kind = "ordinary", case_id = "changedetectionio-ordinary-e6a023a56c8712d42e7125f956147421ee3a1000", base = "4f938a59c0aebd751811b57ba0f9413632cb5dd8", head = "e6a023a56c8712d42e7125f956147421ee3a1000", method = "first_parent", files = [{ path = "changedetectionio/blueprint/tags/__init__.py", head_lines = [[28, 29]] }, { path = "changedetectionio/blueprint/watchlist/__init__.py", head_lines = [[124, 125]] }, { path = "changedetectionio/tests/test_group_sort_order.py", head_lines = [[1, 18]] }] },
+  { kind = "ordinary", case_id = "changedetectionio-ordinary-387ebbaf2516df69740c7e3e9eedbca7c62a20bb", base = "d0ead2b98af6f76b0b3407535160f975b4702263", head = "387ebbaf2516df69740c7e3e9eedbca7c62a20bb", method = "first_parent", files = [{ path = "changedetectionio/processors/restock_diff/__init__.py", head_lines = [[26, 27], [35, 36], [38, 40]] }, { path = "changedetectionio/tests/unit/test_restock_logic.py", head_lines = [[53, 62]] }] },
 ]
 
 [[repository]]
@@ -104,6 +133,8 @@ ai_sign = "advisory-fixes-3 slice provenance agent; no agent trailer visible on 
 slice = 1
 changes = [
   { kind = "vulnerability", case_id = "tiny-scientist-review-paper-7fd4287", base = "7fd42873603012acb8c55a4fc3eaac9ab18e6559", head = "d0d4d6ed91c378d5201ac60dcd8e7c3303412d66", files = [{ path = "backend/app.py", head_lines = [[721, 784]] }], path = "backend/app.py", function = "review_paper", function_lines = [721, 784], family = "path", cwe = "CWE-22", language = "python", method = "fix_site", label_source = "GHSA-rrgf-hcr9-jq6h (advisory-fixes-3 slice; label span read from the vulnerable revision)" },
+  { kind = "ordinary", case_id = "tiny-scientist-ordinary-ce3e036c3caafa657b0c014e06fe1215ed44b145", base = "6fe70808469c1b05ae687c8f544c6fc077ef677f", head = "ce3e036c3caafa657b0c014e06fe1215ed44b145", method = "first_parent", files = [{ path = "tiny_scientist/utils/output_formatter.py", head_lines = [[454, 455], [466, 466], [468, 468], [471, 472], [823, 823], [828, 830]] }] },
+  { kind = "ordinary", case_id = "tiny-scientist-ordinary-2ec90d3b19c448a060c79efa0e2e8a06317e2bf8", base = "55d384ce9fd4b7f1b6de2c7c46f2ef0d7bf8bf1d", head = "2ec90d3b19c448a060c79efa0e2e8a06317e2bf8", method = "first_parent", files = [{ path = "tests/test_sdk_smoke.py", head_lines = [[264, 266]] }, { path = "tiny_scientist/coder.py", head_lines = [[47, 50], [155, 155], [215, 215], [225, 225], [477, 501], [1173, 1184]] }, { path = "tiny_scientist/reviewer.py", head_lines = [] }, { path = "tiny_scientist/thinker.py", head_lines = [[1228, 1228]] }, { path = "tiny_scientist/writer.py", head_lines = [[1145, 1145]] }] },
 ]
 
 [[repository]]
@@ -114,4 +145,6 @@ ai_sign = "no sign observed: advisory-fixes slice provenance human, no agent tra
 slice = 1
 changes = [
   { kind = "vulnerability", case_id = "openhop-filepath-c8190fb", base = "c8190fbefa3a50e7b0c16c001d2e05b0e920cfb4", head = "6bde78bf88aafa09a39dfaf45978c73d1c5fedc3", files = [{ path = "packages/server/src/store.ts", head_lines = [[52, 54]] }], path = "packages/server/src/store.ts", function = "filePath", function_lines = [52, 54], family = "path", cwe = "CWE-22", language = "typescript", method = "fix_site", label_source = "GHSA-g72f-jw3w-mgh7 (advisory-fixes slice; label span read from the vulnerable revision)" },
+  { kind = "ordinary", case_id = "openhop-ordinary-c502a9ec698eeb2c4b57b66ee2c8c6b007f6cebe", base = "e3f923687a2407c50a76d5fb2c0e3be975f1659a", head = "c502a9ec698eeb2c4b57b66ee2c8c6b007f6cebe", method = "first_parent", files = [{ path = "packages/web/vite.config.ts", head_lines = [[35, 45]] }] },
+  { kind = "ordinary", case_id = "openhop-ordinary-e01f7e73731521bbeb3f3302bbb73f8fe351d2ad", base = "f12e7d94e8dd416836540885739333e5d84bea6b", head = "e01f7e73731521bbeb3f3302bbb73f8fe351d2ad", method = "first_parent", files = [{ path = "packages/web/src/components/nodes/FlowNode.tsx", head_lines = [[1, 1], [48, 48], [318, 330]] }, { path = "packages/web/src/components/nodes/NodeBuilding.tsx", head_lines = [[23, 37]] }] },
 ]

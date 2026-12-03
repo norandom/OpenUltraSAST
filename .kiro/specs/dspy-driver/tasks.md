@@ -5,14 +5,14 @@ Stage one of `dspy-driver`: the example book, the wiring, the cache, E0 and E1. 
 is done when its "Done when" line can be shown, and tasks 4.2 and 5.2 are done by a record that is read, not
 by a green test.
 
-- [ ] 1. The example book, on any machine
+- [x] 1. The example book, on any machine
 - [x] 1.1 Write the book's manifest and its fetch command
   - The ten vulnerable changes as approved by the maintainer on 2026-11-30 ("Mixed, as proposed"), each with repository address, vulnerable and fixing revision, family, labelled file and lines, label source and the AI-written sign. Access control: triggerdotdev/trigger.dev, mage-ai/mage-ai, andrea9293/mcp-documentation-server, HHHHHejia/openniw, langflow-ai/langflow. Path traversal: lfnovo/open-notebook (the upload), hkuds/vibe-trading, dgtlmoon/changedetection.io, ulab-uiuc/tiny-scientist, naorsabag/openhop
   - One command clones every repository into a directory named by an environment variable, checks both revisions exist, and prints the size on disk. It reads nothing outside this repository: no local results directory, no git-ignored file
   - The loader refuses a repository that a reserved, admission or evaluation population names, using the guard the tree already has
   - Done when the command, run on a machine with an empty target directory, fetches all ten repositories and reports both revisions present for each
   - _Requirements: 1.1, 1.2, 1.3, 1.5, 1.8_
-- [ ] 1.2 Check every label by hand and add the ordinary changes
+- [x] 1.2 Check every label by hand and add the ordinary changes
   - Each vulnerable label is read against its fix diff; openniw (label from a commit title) and vibe-trading (review pending) first. A label that does not hold is replaced from the candidate list of 2026-11-30 and the replacement is recorded
   - Two ordinary changes per repository from its own history, each read by hand: none touches authorization or file handling
   - The list of thirty goes to the maintainer; a change the maintainer names is added or its refusal recorded

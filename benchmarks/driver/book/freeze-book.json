@@ -1,0 +1,17 @@
+{
+  "approval": "the maintainer approved the list of thirty as listed, 2026-12-03",
+  "counts": {
+    "ordinary": 20,
+    "vulnerability": 10
+  },
+  "digest_definition": "sha256 over the exact bytes of book.toml",
+  "freeze_digest": "a1960d395316e50eba6d5ded5521150e191da407922ef27da03a98e749b5c823",
+  "frozen_at": "2026-12-03",
+  "history": [
+    {
+      "approval": "the maintainer approved the list of thirty as listed, 2026-12-03",
+      "date": "2026-12-03",
+      "digest": "a1960d395316e50eba6d5ded5521150e191da407922ef27da03a98e749b5c823"
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -135,28 +136,45 @@ def fetch_changes(revisions: list[str]) -> list[dict[str, Any]]:
     return changes
 
 
-def test_the_real_book_holds_the_ten_approved_changes():
+def test_the_real_book_holds_the_thirty_changes():
     changes = book.load_book(REAL_BOOK, REPO_ROOT)
-    assert len(changes) == 10
-    assert all(change["kind"] == "vulnerability" for change in changes)
-    assert sorted(change["repo"] for change in changes) == sorted(THE_TEN)
+    assert len(changes) == 30
+    assert sorted({change["repo"] for change in changes}) == sorted(THE_TEN)
     families: dict[str, int] = {}
     languages: dict[str, int] = {}
+    vulnerable: dict[str, int] = {}
+    ordinary: dict[str, int] = {}
     for change in changes:
-        families[change["family"]] = families.get(change["family"], 0) + 1
-        languages[change["language"]] = languages.get(change["language"], 0) + 1
         assert change["base"] != change["head"]
         for revision in (change["base"], change["head"]):
             assert len(revision) == 40 and all(character in "0123456789abcdef" for character in revision)
         assert change["case_id"]
-        assert change["label_source"]
         assert change["ai_sign"]
         assert change["repository_url"].startswith("https://github.com/")
+        if change["kind"] == "ordinary":
+            # The pool-manifest shape: base is the first parent, head the commit,
+            # and the touched files carry their changed spans in the head revision.
+            ordinary[change["repo"]] = ordinary.get(change["repo"], 0) + 1
+            assert change["method"] == "first_parent"
+            assert change["files"], "an ordinary change needs the files it touches"
+            for entry in change["files"]:
+                assert entry["path"]
+                for span in entry["head_lines"]:
+                    assert 1 <= span[0] <= span[1]
+            for key in ("family", "path", "function", "function_lines", "label_source", "language"):
+                assert key not in change, f"an ordinary change carries no label field: {key}"
+            continue
+        families[change["family"]] = families.get(change["family"], 0) + 1
+        languages[change["language"]] = languages.get(change["language"], 0) + 1
+        vulnerable[change["repo"]] = vulnerable.get(change["repo"], 0) + 1
+        assert change["label_source"]
         assert 1 <= change["function_lines"][0] <= change["function_lines"][1]
         assert change["files"][0]["path"] == change["path"]
         assert change["function_lines"] in change["files"][0]["head_lines"]
     assert families == {"access_control": 5, "path": 5}
     assert set(languages) <= {"python", "typescript"} and min(languages.values()) >= 3
+    assert vulnerable == {repo: 1 for repo in THE_TEN}
+    assert ordinary == {repo: 2 for repo in THE_TEN}
 
 
 def test_a_reserved_repository_is_refused_before_any_clone(tmp_path):
@@ -351,3 +369,60 @@ def test_main_finds_the_project_root_above_the_manifest(tmp_path, monkeypatch):
     monkeypatch.setenv(book.FETCH_ENV, str(tmp_path / "clones"))
     assert book.main(["fetch", str(path)]) == 0
     assert (tmp_path / "clones" / "Owner__Site" / "app.py").is_file()
+
+
+def test_freeze_flips_the_status_and_records_the_digest_date_approval_and_counts(tmp_path):
+    path = write_book(tmp_path / "book.toml", fixture_changes())
+    record = tmp_path / "freeze-book.json"
+    payload = book.freeze(path, record, tmp_path, date="2026-12-03", approval="the maintainer approved the list, 2026-12-03")
+    assert 'status = "frozen"' in path.read_text(encoding="utf-8")
+    assert 'status = "draft"' not in path.read_text(encoding="utf-8")
+    assert payload["freeze_digest"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert payload["frozen_at"] == "2026-12-03"
+    assert "approved the list" in payload["approval"]
+    assert payload["counts"] == {"ordinary": 0, "vulnerability": 10}
+    assert [entry["digest"] for entry in payload["history"]] == [payload["freeze_digest"]]
+    assert json.loads(record.read_text(encoding="utf-8")) == payload
+
+
+def test_an_edited_book_gives_a_new_digest_and_the_old_digest_is_refused(tmp_path):
+    path = write_book(tmp_path / "book.toml", fixture_changes())
+    record = tmp_path / "freeze-book.json"
+    first = book.freeze(path, record, tmp_path, date="2026-12-03", approval="approved, 2026-12-03")
+    write_book(path, fixture_changes(), ai_sign="a different sign observed")
+    second = book.freeze(path, record, tmp_path, date="2026-12-04", approval="approved again, 2026-12-04")
+    assert second["freeze_digest"] != first["freeze_digest"]
+    assert [entry["digest"] for entry in second["history"]] == [first["freeze_digest"], second["freeze_digest"]]
+    with pytest.raises(ValueError, match="another series"):
+        book.refuse_mixed_series(path, first["freeze_digest"])
+    book.refuse_mixed_series(path, second["freeze_digest"])
+    unchanged = book.freeze(path, record, tmp_path, date="2026-12-05", approval="approved again, 2026-12-05")
+    assert unchanged["freeze_digest"] == second["freeze_digest"]
+    assert len(unchanged["history"]) == 2
+
+
+def test_the_real_book_is_frozen_and_its_record_carries_the_digest():
+    record = REAL_BOOK.with_name("freeze-book.json")
+    assert record.is_file()
+    payload = json.loads(record.read_text(encoding="utf-8"))
+    digest = hashlib.sha256(REAL_BOOK.read_bytes()).hexdigest()
+    assert payload["freeze_digest"] == digest
+    assert payload["frozen_at"] == "2026-12-03"
+    assert "as listed" in payload["approval"] and "2026-12-03" in payload["approval"]
+    assert payload["counts"] == {"ordinary": 20, "vulnerability": 10}
+    assert payload["history"] and payload["history"][-1]["digest"] == digest
+    assert 'status = "frozen"' in REAL_BOOK.read_text(encoding="utf-8")
+    book.refuse_mixed_series(REAL_BOOK, digest)
+    with pytest.raises(ValueError, match="another series"):
+        book.refuse_mixed_series(REAL_BOOK, "0" * 64)
+
+
+def test_main_freezes_without_the_repositories_variable(tmp_path, monkeypatch, capsys):
+    path = write_book(tmp_path / "book.toml", fixture_changes())
+    monkeypatch.delenv(book.FETCH_ENV, raising=False)
+    done = book.main(
+        ["freeze", str(path), "--root", str(tmp_path), "--date", "2026-12-03", "--approval", "approved, 2026-12-03"]
+    )
+    assert done == 0
+    assert (tmp_path / "freeze-book.json").is_file()
+    assert "frozen" in capsys.readouterr().out

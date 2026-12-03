@@ -1,23 +1,32 @@
 """The driver's example book: load it, check it, refuse reserved repositories, fetch its clones.
 
     OUSAST_BOOK_REPOS=/path/to/clones python -m openultrasast.hunt.book fetch [MANIFEST] [--root ROOT]
+    python -m openultrasast.hunt.book freeze [MANIFEST] [--root ROOT] [--date DATE] --approval LINE
 
 MANIFEST defaults to benchmarks/driver/book/book.toml under the working directory. The target
-directory comes from the OUSAST_BOOK_REPOS environment variable. The command reads nothing outside
-this repository: the manifest is the sole fetch input, and the reserved-repository check reads the
-guard's own sources (the pilot pool and the measurement reports) under the project root.
+directory of fetch comes from the OUSAST_BOOK_REPOS environment variable; freeze needs no
+variable. Both commands read nothing outside this repository: the manifest is their sole input,
+and the reserved-repository check reads the guard's own sources (the pilot pool and the
+measurement reports) under the project root.
 
 The manifest uses the shape `ousast-hunt run` already reads: `[[repository]]` rows with an id, a
 repository, a url and a changes array. A change's base is the fixing revision and its head the
 vulnerable revision the driver is asked about, the fix replayed backwards, exactly as the pool
 manifests do. A repository row also carries ai_sign, whether the repository shows a sign of being
 AI-written.
+
+Freezing (requirement 1.6) flips a draft status to frozen, digests the canonical file -- the
+sha256 of its exact bytes -- and writes the dated record `freeze-<stem>.json` beside it, keeping
+every earlier digest as history with the newest last. A record whose digest does not match the
+current book names another series, and comparing results across the two is refused (1.7).
 """
 
 from __future__ import annotations
 
 import argparse
 import contextlib
+import datetime
+import hashlib
 import json
 import os
 import re
@@ -283,18 +292,96 @@ def _project_root(manifest: Path) -> Path:
     raise ValueError(f"no project root with a benchmarks directory above {manifest}; pass --root")
 
 
+def book_digest(path: Path) -> str:
+    """The sha256 of the book's exact bytes: the digest every record carries (requirement 1.6)."""
+    data = Path(path).read_bytes()
+    if not data:
+        raise ValueError(f"{path}: the book is empty")
+    return hashlib.sha256(data).hexdigest()
+
+
+def refuse_mixed_series(path: Path, digest: str) -> None:
+    """Refuse a digest that names another book than the one at path (requirement 1.7).
+
+    A record carrying a different digest belongs to a series the current book is not: results
+    must not be compared across the two. Raises ValueError on a mismatch or an absent digest.
+    """
+    if not digest:
+        raise ValueError("the record carries no book digest")
+    current = book_digest(path)
+    if current != digest:
+        raise ValueError(
+            f"the book at {path} digests to {current}, not the record's {digest}: "
+            "another series (requirement 1.7); results must not be compared across the two"
+        )
+
+
+def freeze_record_path(manifest: Path) -> Path:
+    """The freeze record beside the manifest, named as the pool freezes are: freeze-<stem>.json."""
+    return Path(manifest).with_name(f"freeze-{Path(manifest).stem}.json")
+
+
+def freeze(manifest: Path, record: Path, root: Path, *, date: str, approval: str) -> dict[str, Any]:
+    """Freeze the book: flip a draft status, digest the canonical file, write the dated record.
+
+    The book is loaded and checked (reserved repositories refused) before anything is written.
+    A ``status = "draft"`` line is flipped to frozen, and the digest is the sha256 of the
+    manifest's exact bytes afterwards. The record keeps every earlier digest as history with
+    the newest last and carries the current one under freeze_digest, as the pool freeze
+    records do. Freezing a book whose digest is already the newest history entry changes
+    nothing. Returns the record as written.
+    """
+    changes = load_book(Path(manifest), Path(root))
+    counts = {"ordinary": 0, "vulnerability": 0}
+    for change in changes:
+        counts[change["kind"]] += 1
+    manifest = Path(manifest)
+    text = manifest.read_text(encoding="utf-8")
+    if 'status = "draft"' in text:
+        manifest.write_text(text.replace('status = "draft"', 'status = "frozen"', 1), encoding="utf-8")
+    digest = book_digest(manifest)
+    record = Path(record)
+    payload: dict[str, Any] = {}
+    if record.is_file():
+        payload = dict(json.loads(record.read_text(encoding="utf-8")))
+    history = [dict(entry) for entry in payload.get("history", [])]
+    if history and history[-1].get("digest") == digest:
+        return payload
+    history.append({"approval": approval, "date": date, "digest": digest})
+    payload = {
+        "approval": approval,
+        "counts": counts,
+        "digest_definition": f"sha256 over the exact bytes of {manifest.name}",
+        "freeze_digest": digest,
+        "frozen_at": date,
+        "history": history,
+    }
+    record.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return payload
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     command = commands.add_parser("fetch", help="clone every repository of the book and verify its revisions")
     command.add_argument("manifest", type=Path, nargs="?", default=Path("benchmarks/driver/book/book.toml"))
     command.add_argument("--root", type=Path, default=None, help="project root for the guard (default: found above the manifest)")
+    command = commands.add_parser("freeze", help="freeze the book and write its dated digest record")
+    command.add_argument("manifest", type=Path, nargs="?", default=Path("benchmarks/driver/book/book.toml"))
+    command.add_argument("--root", type=Path, default=None, help="project root for the guard (default: found above the manifest)")
+    command.add_argument("--date", default=None, help="the freeze date as YYYY-MM-DD (default: today)")
+    command.add_argument("--approval", required=True, help="the approval line the record carries")
     args = parser.parse_args(list(argv) if argv is not None else None)
+    root = Path(args.root) if args.root is not None else _project_root(args.manifest)
+    if args.command == "freeze":
+        record = freeze_record_path(args.manifest)
+        payload = freeze(args.manifest, record, root, date=args.date or datetime.date.today().isoformat(), approval=args.approval)
+        print(f"the book is frozen at {payload['freeze_digest']} ({payload['frozen_at']}); the record is {record}")
+        return 0
     target = os.environ.get(FETCH_ENV)
     if not target:
         print(f"{FETCH_ENV} must name the directory the clones go into", file=sys.stderr)
         return 2
-    root = Path(args.root) if args.root is not None else _project_root(args.manifest)
     fetch(args.manifest, Path(target), root)
     return 0
 
