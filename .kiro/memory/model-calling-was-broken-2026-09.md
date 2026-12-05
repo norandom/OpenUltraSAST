@@ -10,7 +10,7 @@ metadata:
 
 Provider roles (maintainer, 2026-09-28): **DeepSeek = LLM (chat), OpenRouter = embeddings only.** Keys live in the
 repo `.env` (DEEPSEEK_API_KEY, OPENROUTER_API_KEY); load it by explicit path in scratch scripts
-(`load_dotenv("/home/mc/Source/OpenUltraSAST/.env")` -- bare `load_dotenv()` asserts in stdin scripts).
+(`load_dotenv("$HOME/Source/OpenUltraSAST/.env")` -- bare `load_dotenv()` asserts in stdin scripts).
 
 From 83ab533 (2026-09-10) to cf57995 (2026-09-28) every model call failed:
 - default model `deepseek-v4.1-flash` is the product name; the API only accepts `deepseek-flash` /

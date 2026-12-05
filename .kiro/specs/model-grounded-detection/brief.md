@@ -41,7 +41,7 @@ wrong architecture.
 
 ## 2. What the successful systems share, and Clearwing is the open one
 
-Big Sleep, Atlantis (AIxCC 1st), Buttercup (2nd), and **Clearwing** (`/home/mc/Source/clearwing`,
+Big Sleep, Atlantis (AIxCC 1st), Buttercup (2nd), and **Clearwing** (`$HOME/Source/clearwing`,
 Lazarus-AI, MIT, an open reproduction of Anthropic's Glasswing) share one shape:
 
 > **The LLM is a judgement layer on top of a deterministic substrate that arbitrates its claims. Truth comes
@@ -288,4 +288,4 @@ arbiter we cannot, when a class demands it.
 Sources: [Big Sleep / SQLite zero-day](https://thehackernews.com/2024/11/googles-ai-tool-big-sleep-finds-zero.html) ·
 [AIxCC finals, Buttercup, 28 vulns / 20 CWEs / non-reasoning LLMs](https://blog.trailofbits.com/2025/08/09/trail-of-bits-buttercup-wins-2nd-place-in-aixcc-challenge/) ·
 [AIxCC results, 18 real 0-days, 43/54 patched](https://semiengineering.com/aixcc-2025-what-it-means-for-device-security/) ·
-[Clearwing](https://github.com/Lazarus-AI/clearwing) · local: `/home/mc/Source/clearwing`, fork `norandom/deepwing`.
+[Clearwing](https://github.com/Lazarus-AI/clearwing) · local: `$HOME/Source/clearwing`, fork `norandom/deepwing`.

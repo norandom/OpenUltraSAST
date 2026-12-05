@@ -54,7 +54,7 @@ This report is the additional documentation file.
 
 ## Fresh validation
 
-`/home/mc/Source/OpenUltraSAST/.venv/bin/pytest -q tests/test_search_*.py tests/test_ax_batch.py tests/test_plane_literals.py tests/test_module_audit.py -rs`
+`$HOME/Source/OpenUltraSAST/.venv/bin/pytest -q tests/test_search_*.py tests/test_ax_batch.py tests/test_plane_literals.py tests/test_module_audit.py -rs`
 
 Result: **171 passed, 3 skipped, exit 0**, in 35.46 seconds.
 The three skips are Chromium isolation/network setup, SSRF localhost sockets and HTTP localhost sockets,

@@ -32,7 +32,7 @@ DECISION: accept HarnessX as optional SHA-pinned extra `openultrasast[harnessx]`
 upstream dependency-extras as the preferred slimming path. See
 `.kiro/specs/.../dependency-audit.md` + `blueprint-alignment.md`.
 
-Blueprint reference: the user's **DocuHarnessX** (/home/mc/Source/DocuHarnessX,
+Blueprint reference: the user's **DocuHarnessX** ($HOME/Source/DocuHarnessX,
 Darwin-Agent/HarnessX direct git dep) is the proven blueprint. It realizes
 "self-improving multi-agent" via an in-product LLM-judge firewall + the
 claude-code/opencode Kiro steering loop, NOT MetaAgent.evolve (Train is future

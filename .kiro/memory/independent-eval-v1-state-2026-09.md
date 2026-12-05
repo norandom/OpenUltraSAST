@@ -67,7 +67,7 @@ result is committed; licences marked "verify" unpublished.
 v2 run PAUSED 2026-09-27 07:45 for a system restart: 27/102 scans done (pgAdmin, qwed, contextforge, lmdeploy
 complete; winml 3/6). Resume (skips finished scans):
   cd ~/Source/OpenUltraSAST && nohup .venv/bin/python benchmarks/independent/evaluate.py run \
-    --population population-v2.toml --source /home/mc/ousast-frozen/frozen-a75b9f6-3370788-0 \
+    --population population-v2.toml --source $HOME/ousast-frozen/frozen-a75b9f6-3370788-0 \
     >> ~/ousast-results/independent-v2/run.log 2>&1 &
 Open issues at pause: (1) home disk 96% full (4.7 GB free, was 12 GB at launch); growth NOT from the run's own
 dirs (<1 GB) -- find it before resuming. (2) lmdeploy: 5 of 6 pins "no question was asked" after retry =

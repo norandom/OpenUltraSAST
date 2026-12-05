@@ -87,7 +87,7 @@ Execution order: 12.5 -> 12.6 -> 13.3 (dev pool only) -> 13.4 admission LAST.
 
 ## Environment notes
 
-- DCP context-pruning plugin configured (`/home/mc/.config/opencode/dcp.jsonc`:
+- DCP context-pruning plugin configured (`$HOME/.config/opencode/dcp.jsonc`:
   maxContextLimit 850000 / minContextLimit 500000) and load verified in the log, but the
   thresholds-in-effect were never printed; a recheck was requested and is still pending.
   A fresh session is the clean behavioral test.
