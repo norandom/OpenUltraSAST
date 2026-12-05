@@ -38,6 +38,29 @@ def _raw(folder: Path) -> list[dict]:
 
 batches = pytest.mark.parametrize("source_id", sorted(BATCHES))
 
+BOOK = ROOT / "benchmarks" / "driver" / "book" / "book.toml"
+
+
+def _book_repositories_not_declared(folder: Path) -> set[str]:
+    """Repositories the driver's example book names without declaring this catalog's pair as their source.
+
+    The book (dspy-driver, frozen 2026-12-03) takes some vulnerable examples from the advisory-fix catalogs. Such a row
+    is a declared slice of the pair, not a second population: its vulnerability change carries the pair's own name as
+    `case_id`. Only that exact match is accepted (maintainer, 2026-12-05); a book repository that repeats a catalog
+    repository under any other case id still counts as a repeat. A declared pair may never feed compilation or case
+    memory of the driver, since the book measures on it.
+    """
+    pairs = {item["name"]: repo_name(item["repo"]) for item in _raw(folder)}
+    rows = tomllib.loads(BOOK.read_text(encoding="utf-8"))["repository"]
+    assert rows, "the example book was read and holds no repository"
+    undeclared: set[str] = set()
+    for row in rows:
+        name = repo_name(row["repository"])
+        cases = [change["case_id"] for change in row["changes"] if change["kind"] == "vulnerability"]
+        if not cases or any(pairs.get(case) != name for case in cases):
+            undeclared.add(name)
+    return undeclared
+
 
 @batches
 def test_every_pair_is_a_real_fix_with_its_function_licence_and_advisory(source_id: str) -> None:
@@ -91,8 +114,11 @@ def test_no_pair_repeats_a_repository_the_benchmarks_already_name(source_id: str
     folder = BATCHES[source_id]
     excluded = load_sources(DEFAULT_SOURCES).excluded
     ours = {repo_name(item["repo"]) for item in _raw(folder)}
-    elsewhere: set[str] = set()
+    elsewhere: set[str] = set(_book_repositories_not_declared(folder))
     for path in (ROOT / "benchmarks").rglob("*"):
+        # The driver's example book is read by `_book_repositories_not_declared`, row by row, not as text.
+        if path == BOOK:
+            continue
         # A vendored dependency tree is not the benchmarks NAMING a repository as a population member: it is a
         # checked-out application's own `node_modules`, where any dependency's README or package.json mentions
         # its upstream repo. benchmarks/search/private/runs/*/checkout/ carries ~49k such files, so grepping
@@ -129,3 +155,16 @@ def test_no_repository_repeats_across_batches() -> None:
     for folder in BATCHES.values():
         seen.update({repo_name(item["repo"]) for item in _raw(folder)})
     assert [repo for repo, n in seen.items() if n > 1] == []
+
+
+def test_the_book_rule_accepts_only_a_pair_named_by_its_case_id() -> None:
+    """The four declared book examples are accepted for their own catalog and for no other; the rest stay named."""
+    declared = {
+        "advisory-fixes": {"dgtlmoon/changedetection.io", "naorsabag/openhop"},
+        "advisory-fixes-2": {"langflow-ai/langflow"},
+        "advisory-fixes-3": {"ulab-uiuc/tiny-scientist"},
+    }
+    book = {repo_name(row["repository"]) for row in tomllib.loads(BOOK.read_text(encoding="utf-8"))["repository"]}
+    assert len(book) == 10
+    for source_id, folder in BATCHES.items():
+        assert book - _book_repositories_not_declared(folder) == declared[source_id], source_id

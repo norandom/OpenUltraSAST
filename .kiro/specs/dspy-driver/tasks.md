@@ -100,3 +100,9 @@ by a green test.
   `OUSAST_ENGINE_IMAGE_DIGEST` and is for task 4.x to enforce.
 - The machine of 2026-12-05: `docker` is rootless podman (set `PODMAN_USERNS=keep-id`), `/tmp` is a 1 GB tmpfs
   (run pytest with `TMPDIR` on disk), and the whole suite takes about 85 minutes.
+- The book and the pair catalogs (maintainer, 2026-12-05): four book examples are advisory-fix pairs by design
+  (`changedetectionio-static-content-9d38b45`, `openhop-filepath-c8190fb`,
+  `langflow-get-flow-by-id-or-endpoint-name-2c9f498`, `tiny-scientist-review-paper-7fd4287`).
+  `tests/test_advisory_fix_pairs.py` accepts a book row only when its case id is a pair name of that catalog.
+  These four pairs may never feed compilation or case memory of the driver; the stage that opens either must
+  enforce it before its first run.
