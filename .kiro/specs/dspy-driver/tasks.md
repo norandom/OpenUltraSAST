@@ -41,12 +41,25 @@ by a green test.
   - `FEATURE_NAMES`, `PRODUCERS` and `INPUTS` gain the two producers; the arms of E1 are masks over one stored table, so every annotated arm reads the same bytes
   - Done when a run with each of the three masks shows the expected inputs present and absent in its record
   - _Requirements: 2.7_
-  - _Depends: 2.1, 2.2_
+  - _Depends: 2.1, 2.2, 2.6_
+- [ ] 2.5 The decisions of 2026-12-05 in the Joern producer
+  - A changed decorator line is asked as the function it decorates; other lines outside every function keep the module-level rule
+  - The closed cause list gains "function not found in graph" and "source could not be read"; the matching reasons map to them
+  - Done when unit tests show both, one in-image case shows a changed auth decorator receiving its function's dominance answer, and no stored entry of an earlier wording is served (the producer version is part of the key)
+  - _Requirements: 2.2, 2.3, 2.5_
+  - _Design: Amendments 3 and 4_
+  - _Depends: 2.3_
+- [ ] 2.6 Split the annotations module
+  - `hunt/annotations.py` becomes the trace producer, the Joern producer and the cache, with no change of behaviour; the tests follow
+  - Done when the whole hunt selection and the in-image tests pass unchanged in their assertions, and the public names other modules import still resolve
+  - _Design: Amendment 6_
+  - _Depends: 2.3, 2.5_
 
 - [ ] 3. Reading a run
 - [ ] 3.1 Three answers and a vote (P)
   - Ask a program three times with distinct sample indices; a location counts on two of three within ten lines; every answer and the agreement share are kept
   - First check in this task: three calls at the fixed temperature return three samples and not one cached answer; if not, use DSPy's rollout id
+  - The stored answer's key is the digest of the rendered inputs the model receives, annotation bytes included, with the sample index and model version (design, Amendment 1)
   - Done when scripted answers give the expected votes, and a live probe of three calls (inside the E1 ceiling) shows three distinct request records
   - _Requirements: 6.3_
   - _Boundary: hunt/sampling.py_
@@ -106,3 +119,8 @@ by a green test.
   `tests/test_advisory_fix_pairs.py` accepts a book row only when its case id is a pair name of that catalog.
   These four pairs may never feed compilation or case memory of the driver; the stage that opens either must
   enforce it before its first run.
+- Maintainer decisions of 2026-12-05 (question menu), recorded in design.md "Amendments": cache deterministic
+  failures; keep the stricter store rule and read its count in E0; the model-answer key covers the rendered
+  inputs (3.1); two new cause statements and decorator lines belong to their function (2.5); call depth stays
+  0 until E0; `annotations.py` is split after 2.3 (2.6). Open point (a) and (c) above are thereby decided,
+  (b) waits for E0.

@@ -271,3 +271,33 @@ The three masks, over the same program:
 | The annotation is right and the driver ignores it | E1 pages: "annotation right and not used" | the next stage is the signature (E4), not more facts |
 | Three samples agree always | E1: agreement is 0 or 1 everywhere | E3 is answered early: sampling adds cost and no signal at these settings |
 | Thirty examples are too few to tell arms apart | E1: paired difference of one example | the mark of Requirement 6.4 is not met; no claim is made |
+
+## Amendments
+
+Decided by the maintainer on 2026-12-05 (question menu), after the reviews of tasks 2.2 and 2.3. Where an
+entry differs from the text above, the entry wins.
+
+1. **Model-answer key (replaces the "Model answer key" line of "Cache").** The key is the digest of the
+   rendered inputs the model receives, annotation bytes included, plus the sample index and the model
+   version. `runner.input_digest` alone covers the change, the program and the mask, so an edited query
+   would leave a stale answer. Built in task 3.1.
+2. **Joern results in the cache (adds to "Cache").** A failure is stored only when every engine call of
+   that row exited 0 with bytes read and its reason is on the producer's closed list of deterministic
+   reasons; a hit returns the same failure. Timeouts, nonzero exits, "engine did not start" and an
+   unreadable source are never stored. The cache is off for a working tree with uncommitted or untracked
+   changes. The implementer's stricter rule (nothing is stored for a revision whose build was retried or
+   lost a file) stays until E0 shows its count of rows "not stored".
+3. **Closed cause list of the `joern` producer (adds to "Producer `joern`").** Two statements are added:
+   "function not found in graph" and "source could not be read". The producer maps the matching reasons to
+   them in place of "engine did not start". Done before the first recorded run, since stored entries
+   carry the statement. Task 2.5.
+4. **Decorator lines (adds to "Producer `joern`").** A changed decorator line belongs to the function it
+   decorates: the question is asked about that function. Other lines outside every function keep the
+   module-level rule (only rows on lines outside every function). Task 2.5.
+5. **Call depth.** The engine is asked at call depth 0: a sink in a callee is not credited to the caller.
+   Kept until E0 is read; E0's coverage of the labelled function is the number that decides.
+6. **File plan (replaces the `annotations.py` line of "File Structure Plan").** `hunt/annotations.py` is
+   split, with no change of behaviour, into the trace producer, the Joern producer and the cache, each
+   under the 400-line cap where the code allows, the tests following. Task 2.6, after task 2.3 is approved
+   and before task 2.4.
+
