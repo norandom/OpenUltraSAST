@@ -9,14 +9,14 @@ object store.
 
 ## Why per-purpose buckets
 
-One shared bucket (`sast-memory`) already bit us: an append-rewritten key on a versioned bucket
+One shared bucket (`<memory-bucket>`) already bit us: an append-rewritten key on a versioned bucket
 with no noncurrent-version expiry ballooned to >10 GB (see the `engine-queue` command-upload fix and
 the lifecycle rules added 2026-10-09). Separate buckets let each kind of artifact carry the
 lifecycle it actually needs, and keep a transient firehose from polluting durable data.
 
 Proposed split (names illustrative; the admin creates them and grants the store key):
 
-- `sast-memory` — the plane memory store (existing): facts, excerpts, embeddings, index. Durable,
+- `<memory-bucket>` — the plane memory store (existing): facts, excerpts, embeddings, index. Durable,
   versioned, with the noncurrent-version lifecycle now in place.
 - `sast-pools` — frozen unseen pools and their provenance: `pool-pN.toml`, `freeze-pN.json`, and the
   draw journal needed to resume/reproduce. Durable, versioned. This is also the "don't redo the
@@ -59,7 +59,7 @@ records — are written to RustFS, not `~/ousast-results` on local disk.
 ## Status (implemented 2026-10-10/11)
 
 Bucket-first persistence is live, not a future spec. The unseen draw streams every stage to the
-`ousast-corpus` bucket (`http://10.0.0.54:9001`, creds in `.env` as `CORPUS_S3_*`; boto3 needs path-style +
+`<corpus-bucket>` bucket (`http://<lan-host>:9001`, creds in `.env` as `CORPUS_S3_*`; boto3 needs path-style +
 SigV4) and resumes from it:
 
 - `unseen/<seed>/decisions/<sha256(repo+fix)>.json` — accept/reject per repository (idempotent; content dedup).

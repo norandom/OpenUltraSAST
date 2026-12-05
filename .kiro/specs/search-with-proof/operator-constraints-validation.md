@@ -92,7 +92,7 @@ Other files already modified/untracked at session start remain uncommitted.
 - No live AX tasks, image builds/pulls, registry installs, or external downloads were
   run. Mocked transport plus local real child processes establish code contracts,
   not deployed cluster readiness. Verifier egress to
-  `files.because-security.com:443` is requested from the operator and still pending.
+  `<store-host>:443` is requested from the operator and still pending.
 - Scratch enforcement is a polling guard, not an instantaneous filesystem quota.
   Programs that hardcode RAM-backed paths can still consume the worker memory limit.
   Archive bounds remain 64 MiB compressed / 256 MiB file contents / 20,000 entries;

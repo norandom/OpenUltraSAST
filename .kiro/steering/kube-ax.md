@@ -20,7 +20,7 @@ Verified by the operator on 2026-10-05. These constraints apply across all workl
   during child execution and checks after exit; it is not an instantaneous filesystem
   quota or a replacement for the worker memory limit.
 - `ousast-engine-search-verify-*` tasks have no egress. The requested exception for
-  `files.because-security.com:443` is **pending**, not operationally verified. They
+  `<store-host>:443` is **pending**, not operationally verified. They
   receive a presigned manifest for a gzip level-6 archive containing `checkout/`,
   `products/`, and `spec.json`, built/exported by an executor. Compressed archives
   retain the 1 GiB cap and travel in parts of at most 90 MB, each digest-checked

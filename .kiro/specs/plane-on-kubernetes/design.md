@@ -83,7 +83,7 @@ flowchart LR
 flowchart LR
     subgraph ci ["k3s profile: laptop or CI job"]
         cli2["ousast plane run|scan --exec remote"]
-        kc["kubeconfig: SA ousast-ci token"]
+        kc["kubeconfig: SA <ci-service-account> token"]
         sec["CI secrets: provider + S3 keys"]
     end
     subgraph k3s ["k3s cluster"]
@@ -131,7 +131,7 @@ file named by `OUSAST_PLANE_PROFILE` (a name resolved under `ops/k8s/profiles/<n
 | `images` | `kind-images.json` | `images.json` (from the release, section 8) | the `image:` literals in `plane/tasks/*.yaml` |
 | `router_url` | `""` (port-forward) | `""` (port-forward) | `OUSAST_ROUTER_URL` stays as the test override |
 | `ax_server` | `""` (ax CLI tunnel) | `""` | `$AX_SERVER` stays as ax's own override |
-| `memory` | `s3://sast-memory` | `s3://sast-memory` | `OUSAST_MEMORY` default `file://` is removed for the plane (no fallback) |
+| `memory` | `s3://<memory-bucket>` | `s3://<memory-bucket>` | `OUSAST_MEMORY` default `file://` is removed for the plane (no fallback) |
 | `atespace` | `default` | `default` | `generate.ATESPACE` |
 | `snapshots_bucket` | `s3://ax-snapshots` | `s3://ax-snapshots` | ax's `gs://dberkov-gke-dev3/ate-env/` (rendered into our ax-server patch) |
 | `pools.default`, `pools.engine` | `{replicas: 2, cpu: 1, memory: 1536Mi}`, `{1, 2, 4Gi}` | documented production values | `workerpool.yaml.tmpl` |
@@ -158,7 +158,7 @@ addressing and principal, and none of it is new client code:
 
 | Call | Through | Principal in `remote` |
 | --- | --- | --- |
-| `ax apply/resume/get/delete` (`reconciler.Ax`) | ax's own tunnel: `kubectl port-forward -n ax-system svc/ax-server` (`tunnel.go:203-238`), context from the profile | kubeconfig for SA `ousast-ci` |
+| `ax apply/resume/get/delete` (`reconciler.Ax`) | ax's own tunnel: `kubectl port-forward -n ax-system svc/ax-server` (`tunnel.go:203-238`), context from the profile | kubeconfig for SA `<ci-service-account>` |
 | `kubectl ate create/get/update egress-policy` (`egress.Egress`) | kubectl-ate's own port-forward to `ate-api-server`, bearer = the SA token (`root.go:59-60`) | same SA; Substrate's authorization of that token for `egress-policy` is an open question (below) |
 | `POST /ousast/v1/start` (`router.open_router`) | `kubectl port-forward svc/atenet-router` in `ate-system`, as today | same SA |
 | artifacts, inputs, state | the S3 store (section 3) | the store's agent key from the CI secrets |
@@ -171,10 +171,10 @@ tunnelling through the Kubernetes API keeps one authenticated, audited door and 
 design, and ax's CLI would still tunnel); a bespoke ax HTTP client (Req boundary: no replacement of the `ax` CLI
 beyond what addressing needs, and the tunnel already handles addressing).
 
-**RBAC (`ops/k8s/base/rbac-ci.yaml`).** ServiceAccount `ousast-ci` in `ax-system`; Role in `ax-system` and in
+**RBAC (`ops/k8s/base/rbac-ci.yaml`).** ServiceAccount `<ci-service-account>` in `ax-system`; Role in `ax-system` and in
 `ate-system`: `pods` get/list, `services` get, `pods/portforward` create; nothing cluster-wide, no verbs on
 Substrate's or ax's CRDs (both are reached through their servers, not through the Kubernetes API). The token is a
-bound TokenRequest (`kubectl create token ousast-ci --duration=...`) stored as the CI secret `KUBECONFIG`. Secrets
+bound TokenRequest (`kubectl create token <ci-service-account> --duration=...`) stored as the CI secret `KUBECONFIG`. Secrets
 for the provider and the store stay where the reconciler runs: `.env` on a laptop, repository secrets in CI,
 Kubernetes Secrets only on the day an in-cluster reconciler exists (2.4). The start-request path is unchanged
 (Req 2.3).
@@ -240,7 +240,7 @@ sorted union of the store endpoint's hostname (`urlsplit(S3_ENDPOINT).hostname`,
 Workspaces' Git hosts (`git_hosts`) and the bound Model's `openultrasast.io/egress-hosts`. A model-free task's
 policy names the store and its Git hosts only. The gateway already passes TLS to the Model host by hostname, so
 the store host is the same mechanism (`egress.py:7-16`). Open question: the store endpoint must be a DNS name
-the gateway resolves; `files.because-security.com` is; an in-cluster RustFS would need a resolvable Service name.
+the gateway resolves; `<store-host>` is; an in-cluster RustFS would need a resolvable Service name.
 
 ### 4. The engine as a plane task (Req 4)
 
@@ -289,7 +289,7 @@ ops/k8s/
     workerpool-default.yaml.tmpl         # replicas, limits, nodeSelector from the profile (render: plane/k8s.py)
     workerpool-engine.yaml.tmpl          # engine-pool, same template, engine values
     ax-server-snapshots.yaml             # a strategic-merge patch setting AX_SNAPSHOTS_BUCKET (applied over ax's deploy)
-    rbac-ci.yaml                         # SA ousast-ci; Roles + RoleBindings in ax-system and ate-system (section 2)
+    rbac-ci.yaml                         # SA <ci-service-account>; Roles + RoleBindings in ax-system and ate-system (section 2)
     secrets.example.env                  # the variable names only: DEEPSEEK_API_KEY, OPENROUTER_API_KEY, S3_*, AWS_*
   k3s/
     imagepullsecret.yaml.tmpl            # ghcr-pull from a GitHub PAT, referenced by the pools' pod template
@@ -412,7 +412,7 @@ from `StartGate.offer`. The engine task fails loudly on an unread input, as `rea
 ## Open Questions
 
 1. Substrate authorization for the CI token. `kubectl-ate` sends a ServiceAccount token; which audience and
-   which Substrate-side grant let `ousast-ci` create `egress-policy` in `default` is not in the checkouts read
+   which Substrate-side grant let `<ci-service-account>` create `egress-policy` in `default` is not in the checkouts read
    here. Proven or refuted in increment 3.
 2. Engine placement. Whether Substrate places a 3 Gi actor only on workers that fit it (section 4). The
    fallback is named.

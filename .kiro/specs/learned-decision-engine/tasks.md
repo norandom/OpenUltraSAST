@@ -145,7 +145,7 @@ rate per push. Within-pair AUC stays a development signal. Tasks 11-14 below fol
     annotation checks / the `experiment-outcome` task are not written) and `exp-002-retrieval-ensemble` (arm A today's
     k = 5 temperature sampling, arm B the retrieval ensemble; primary canary agreement (target 0.90) and within-pair
     AUC, secondary usd per candidate, AUC, ADVISORY recall/precision; families injection and access_control on the
-    slice-2 candidates; ceiling $4: A $1, B $3). Both registered in `s3://sast-memory` at fbc3220
+    slice-2 candidates; ceiling $4: A $1, B $3). Both registered in `s3://<memory-bucket>` at fbc3220
     (`benchmarks/experiments/<id>/registration.json`). exp-002's units are `pending` too: on 2026-10-02 every example
     row in the store carried null plane-only instruments (`agree`, `model_sinks`, `verify`) and `load_examples` raised
     on them, so `ousast learn experiment units` could not freeze the candidates.

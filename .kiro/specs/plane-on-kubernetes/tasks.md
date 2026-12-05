@@ -141,14 +141,14 @@ go-ahead** with a ceiling; steps that need a hand on a cluster that does not exi
 - [ ] 3.1 Execution mode and RBAC manifests
   - `cli.py`: `ousast plane run --exec local|remote` (default `profile.exec`); `reconciler.Ax` passes the
     profile's context to `ax` (its context flag, read from `ax --help` and pinned in a test); `remote` refuses a
-    `file://` store. `ops/k8s/base/rbac-ci.yaml`: SA `ousast-ci` in `ax-system`; Roles and RoleBindings in
+    `file://` store. `ops/k8s/base/rbac-ci.yaml`: SA `<ci-service-account>` in `ax-system`; Roles and RoleBindings in
     `ax-system` and `ate-system` with `pods` get/list, `services` get, `pods/portforward` create, nothing else.
   - `tests/test_plane_rbac.py`: fake `kubectl`, `ax`, `kubectl-ate` record argv over a full fake Run; the
     verbs implied (`port-forward` -> `pods/portforward` create + `pods` get + `services` get) equal the rendered
     Role's rules exactly.
   - _Requirements: 2.1, 2.2_
 - [ ] 3.2 Substrate's authorization of the SA token (open question 1)
-  - `ops/ax/probe-ci-token.sh`: `kubectl create token ousast-ci --duration=2h` into a kubeconfig; `kubectl ate
+  - `ops/ax/probe-ci-token.sh`: `kubectl create token <ci-service-account> --duration=2h` into a kubeconfig; `kubectl ate
     --token-file - get workers` and `create egress-policy` on a throwaway actor with that kubeconfig. If refused,
     read `substrate/docs/api-guide.md` for the grant (atespace role or token audience) and add the manifest to
     `ops/k8s/base/rbac-ci.yaml`; if no grant exists for a non-admin token, record it and the design's remote mode
