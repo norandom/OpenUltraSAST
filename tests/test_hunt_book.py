@@ -420,9 +420,7 @@ def test_the_real_book_is_frozen_and_its_record_carries_the_digest():
 def test_main_freezes_without_the_repositories_variable(tmp_path, monkeypatch, capsys):
     path = write_book(tmp_path / "book.toml", fixture_changes())
     monkeypatch.delenv(book.FETCH_ENV, raising=False)
-    done = book.main(
-        ["freeze", str(path), "--root", str(tmp_path), "--date", "2026-12-03", "--approval", "approved, 2026-12-03"]
-    )
+    done = book.main(["freeze", str(path), "--root", str(tmp_path), "--date", "2026-12-03", "--approval", "approved, 2026-12-03"])
     assert done == 0
     assert (tmp_path / "freeze-book.json").is_file()
     assert "frozen" in capsys.readouterr().out
