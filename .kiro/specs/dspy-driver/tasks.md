@@ -26,7 +26,7 @@ by a green test.
   - Done when a fixture change with a known trace yields nonzero trace bytes with provenance, and each cause has a test that produces it
   - _Requirements: 2.1, 2.3, 2.4, 2.5_
   - _Boundary: hunt/annotations.py_
-- [ ] 2.2 Joern's results as a producer (P)
+- [x] 2.2 Joern's results as a producer (P)
   - `joern` producer: the graph of the head revision once per revision, the `path` taint query and the `access_control` dominance query per changed function, rendered as ordered steps; "no path" is a result, "did not start" and "timed out" are failures
   - The record holds the image digest, the Joern version, the source bytes read, the exit status, start-up seconds and query seconds; the image is rebuilt from HEAD before the first recorded run
   - Done when, in the shipped image, one Python and one TypeScript fixture application with a known path traversal each yield a nonempty flow, and an engine made to exit nonzero yields a failed annotation
@@ -86,3 +86,17 @@ by a green test.
   - The E1 result and its pages go to the maintainer. If a family met the mark, the next stage is opened by a dated amendment of the requirements that cites this result. If none did, the strategy experiments stop and the miss causes are the result
   - Done when the maintainer's decision is recorded in the requirements
   - _Requirements: 6.5, 7.2, 7.3, 7.5_
+
+## Implementation Notes
+
+- 2.2 (2026-12-05): the engine scripts answer about a superset of the question (`filename.endsWith(file)`, any
+  method of that name, the whole file when the name is empty). A producer must check each returned row's own
+  file and line against the asked span; checking the shape of the answer is not enough. Three reviews were
+  rejected on this before a debug pass named it.
+- 2.2, open for the maintainer: (a) a changed line outside every function, decorator lines included, takes only
+  module-level rows, so a changed auth decorator reads "no source-to-sink path" and an empty dominance answer;
+  (b) a sink in a callee is not credited to the caller (`callDepth` 0); (c) unresolved function and unreadable
+  source both map to the cause "engine did not start"; (d) the image digest is read from
+  `OUSAST_ENGINE_IMAGE_DIGEST` and is for task 4.x to enforce.
+- The machine of 2026-12-05: `docker` is rootless podman (set `PODMAN_USERNS=keep-id`), `/tmp` is a 1 GB tmpfs
+  (run pytest with `TMPDIR` on disk), and the whole suite takes about 85 minutes.

@@ -20,17 +20,69 @@ an invented mapping.
 The joern producer's causes, and what each one means:
 
 * "no source-to-sink path" is the RESULT of a taint query that ran. It is only ever recorded over
-  a graph whose own census lists the location's file, so a query about an input the engine never
-  opened cannot read as a clean result.
+  a graph whose own census lists the location's file, for a function the graph holds (see below),
+  and from a taint answer that is a list closed by the engine's `operation_inventory_complete`
+  marker, so a query about an input the engine never opened, or about a function it never
+  resolved, cannot read as a clean result.
 * "language not supported" is a failure: the file's language has no `path` taint spec and no
   `access_control` dominance spec, so there is no question to ask.
 * "engine did not start" is the statement for every OTHER engine-side failure to deliver a usable
   run over the input: an engine that is not installed, one that exits nonzero, one whose census
   cannot be read, a graph that holds no file at all (zero source bytes), a graph whose census does
-  not list the location's file. The closed list has one statement for all of them and
-  `provenance.joern.reason` names which one it was ("engine_did_not_start", "engine_exit_1",
-  "no_source_bytes", "source_file_absent_from_graph", "engine_failure").
+  not list the location's file, a build the backend refused by name, a source tree that could not
+  be read, a function the graph does not hold, and an answer that cannot be read as one. The
+  closed list has one statement for all of them and `provenance.joern.reason` names which one it
+  was ("engine_did_not_start", "engine_exit_1", "no_source_bytes", "source_file_absent_from_graph",
+  "engine_build_refused: <the backend's own words>", "source_unreadable: <what failed>",
+  "taint_answer_not_a_list", "taint_inventory_missing", "taint_row_unlocated",
+  "dominance_answer_not_a_list", "dominance_context_missing", "dominance_scope_empty",
+  "dominance_function_unresolved", "dominance_row_unlocated", "engine_failure"). The two
+  `_row_unlocated` reasons are a row in the asked file whose own line is missing or -1, so it
+  cannot be placed inside or outside the asked span.
+
+The contract: a row counts only if its own file and line lie in the asked span. Both scripts
+answer about a superset of the question -- `filename.endsWith(file)` admits a twin file with the
+same tail (`packages/x/src/index.ts` for `src/index.ts`, `webapp.py` for `app.py`), a name matches
+every method of that name in the file, and an empty name asks about the whole file -- so the
+producer never takes an answer as being about its question. The asked subject (`_Asked`) is the
+innermost `function` or `anonymous` source span holding the location; the name sent to both
+queries is that span's name for a `function` and empty for an `anonymous` one (a class method or
+an arrow in TypeScript). One validator (`_about`) decides for both columns: the row's file must be
+the asked file exactly (after `./` normalisation) and its line must lie in the span. A flow is
+placed by its sink (`sinkFile`, `sinkLine`); a dominance row by its carrier call (`viaFile`,
+`viaLine`) when `dominance.sc` filled them -- an operation of another module carried here by a
+call the asked function writes -- and by the operation (`opFile`, `opLine`) otherwise. The census
+is matched the same way: a file is in the graph only under its own path. Engine and source line
+spans differ at the end (pysrc gave `get` 5-8 for a source span of 5-6), so spans are compared by
+overlap or containment, never equality.
+
+OPEN MAINTAINER QUESTION: the scope of a module-level location (no function or anonymous span
+holds it). The interim rule is conservative: the subject is the file's lines outside every
+function and anonymous span, so a module-level location takes only rows whose line lies there and
+can never be credited with a function's flow. Whether a module-level change should instead own the
+flows of the functions it defines or calls is for the maintainer to decide.
+
+Whether the asked subject is in the graph is read from the dominance answer, which is asked
+first and with `contextEvidence=true`: `dominance.sc` then appends a `context_summary` row and one
+`context_method` row per method of each file it matched (or a `context_scope_empty` boundary),
+after its operation rows, which the flag does not change. A dominance answer without the summary
+row is unreadable. The subject is resolved (`_resolved`) only by a `context_method` row with the
+asked file's exact path whose lines overlap the span: for a named span its `function` must be the
+name, for an anonymous span its `startLine` must lie inside the span, and at module level any
+method of the file will do. An operation row's `opMethod` is the script's attribution and resolves
+nothing. An unresolved subject fails both columns. The taint flow query cannot say this itself: its
+context rows exist only in the evidence-only mode (`taint.sc`, `evidenceS == "true"`), never in the
+`trace` flow mode this producer asks, and its single-request form does not even declare the
+`contextEvidence` parameter, so the backend drops it. Its own guard is the inventory marker the flow
+mode always closes with; an answer without it was cut short.
 * "engine timed out" is reserved for a timeout the instrument observed.
+
+The reason names the failure that produced the row: the instrument keeps every invocation's
+outcome in order, and a row is failed by the last failed invocation of its own work (the session's
+build for a build failure, this row's two questions otherwise), never by an earlier row's. Any
+outcome other than "ok" among this row's own invocations fails it, even when the backend still
+handed back rows: a graph split into shards answers from the shards that ran, and an answer from
+half a graph is not an answer about the subject.
 
 The instrument (Requirement 2.4, 2.5, 2.6): every engine invocation goes through one metered
 runner between `JoernBackend` and the process boundary, so the record holds the engine's exit
@@ -43,28 +95,47 @@ are the ones that refuse a Joern result carrying no digest. Zero source bytes or
 exit marks the annotation failed and puts the cause statement in place of the result, never an
 empty column.
 
-Two known gaps, reported rather than papered over. The closed list has no statement for "the
-dominance query ran and found no obligated operation in this function" -- the analogue of "no
-source-to-sink path" for the dominance column -- so that column carries an empty list, a clean
-answer, and the flows column still states its own cause. And the metered runner is the backend's
-injected-runner path, which passes the process environment through unchanged: the `-J` heap flag
-still travels on the command line, but `JAVA_TOOL_OPTIONS` is not added the way the uninstrumented
-path adds it.
+The metered runner is the backend's injected-runner path, which on its own neither isolates the
+process group nor sets the JVM environment. So `_engine_call` is the real process edge and does
+both itself, as the backend's uninstrumented path does: each command starts in its own process
+group with the backend's own environment (`JAVA_TOOL_OPTIONS` carrying the heap, read by the
+forked worker JVM that the `-J` flag never reaches), and on a timeout the whole group is killed
+before the timeout is re-raised, so no JVM outlives the row that gave up on it. The kill is the
+backend's SIGTERM-then-SIGKILL, followed by an unconditional SIGKILL to the group: the backend's
+helper stops once the leader is reaped, and a child that ignores SIGTERM would outlive it.
+
+This couples the module to two private names of `cpg/backend.py`, used as they are rather than
+copied: `_terminate_group` (the group kill) and `JoernBackend._jvm_env` (the JVM environment). A
+change to either there changes this producer's process edge; renaming either breaks the import or
+the attribute lookup at once, which the unit tests of the process edge exercise.
+
+Known gaps outside this task, reported rather than papered over:
+
+* The closed list has no statement for "the dominance query ran and found no obligated operation
+  in this function" -- the analogue of "no source-to-sink path" for the dominance column -- so that
+  column carries an empty list, a clean answer, and the flows column still states its own cause.
+* A flow's step text carries only the file's basename (`taint.sc`, `traced`), so a step of
+  `packages/x/src/index.ts` reads `index.ts:main:4`. The producer places a flow by its sink's full
+  path; the steps between source and sink are rendered as the engine printed them.
+
+Every reason above maps to an existing statement of the closed list; none adds one.
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
+import signal
 import subprocess
 import time
 import weakref
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from .. import source
-from ..cpg.backend import CpgResult, JoernBackend, joern_version
+from ..cpg.backend import CpgResult, JoernBackend, _terminate_group, joern_version
 from ..model.dominance import request_params as dominance_params
 from ..model.specs import TaintSpec, dominance_specs, taint_specs
 from ..model.taint import request_params as taint_params
@@ -250,34 +321,69 @@ TRACE = _trace_producer()
 
 
 def _engine_call(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-    """The process edge: the one place a JVM is started. Tests replace it with a scripted engine."""
-    return subprocess.run(command, **kwargs)
+    """The process edge: the one place a JVM is started. Tests replace it with a scripted engine.
+
+    `joern` and `joern-parse` are shell scripts that start a JVM, and `joern --script` forks a second
+    one; killing the script alone leaves both running with their heap. So the command gets its own
+    process group, and on a timeout (or any interruption) the whole group is killed -- with the
+    backend's own `_terminate_group` -- before the exception goes on. Reads `timeout`, `cwd` and
+    `env` from the keyword arguments the backend's runner call passes; output is always captured
+    as text.
+    """
+    process = subprocess.Popen(  # noqa: S603 -- the command is built by the backend, never from user input
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=kwargs.get("cwd"),
+        env=kwargs.get("env"),
+        start_new_session=True,  # its own process group, so the JVMs die with the script
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=kwargs.get("timeout"))
+    except BaseException:
+        _terminate_group(process)
+        # `_terminate_group` returns once the leader is reaped, which can leave a child that
+        # ignored SIGTERM running; the group id outlives its leader while any member lives.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        raise
+    finally:
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 class _EngineMeter:
-    """Every engine invocation's exit status and wall time, classified as start-up or query.
+    """Every engine invocation's outcome and wall time, classified as start-up or query.
 
     The meter is the runner handed to `JoernBackend`, so it sits between the backend and the
     process boundary: the backend calls `runner(command, ...)`, the meter delegates to
-    `_engine_call` and records what came back. A timeout is recorded and re-raised -- the backend
-    turns it into no result, and the meter's flag is what tells the producer which failure that
-    was. Start-up is the once-per-revision work (the frontend build, the overlays, the census that
-    proves the graph); query is the per-function taint and dominance work.
+    `_engine_call` with the backend's JVM environment and records what came back. The outcomes
+    are kept in order ("ok", "exit_<status>", "timeout"), so a row's failure is read from its own
+    invocations, never from an earlier row's. A timeout is recorded and re-raised -- the backend
+    turns it into no result, and the recorded outcome is what tells the producer which failure
+    that was. Start-up is the once-per-revision work (the frontend build, the overlays, the census
+    that proves the graph); query is the per-function taint and dominance work.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, environment: Callable[[], dict[str, str]] | None = None) -> None:
+        self.environment = environment
         self.exit_status: int | None = None
-        self.nonzero_exit: int | None = None
-        self.timed_out = False
+        self.outcomes: list[str] = []
         self.startup_seconds = 0.0
         self.query_seconds = 0.0
 
     def runner(self, command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if self.environment is not None and "env" not in kwargs:
+            kwargs["env"] = self.environment()
         started = time.perf_counter()
         try:
             completed = _engine_call(command, **kwargs)
         except subprocess.TimeoutExpired:
-            self.timed_out = True
+            self.outcomes.append("timeout")
             raise
         finally:
             seconds = time.perf_counter() - started
@@ -285,8 +391,7 @@ class _EngineMeter:
                 self.query_seconds += seconds
             else:
                 self.startup_seconds += seconds
-        if completed.returncode != 0 and self.nonzero_exit is None:
-            self.nonzero_exit = completed.returncode
+        self.outcomes.append("ok" if completed.returncode == 0 else f"exit_{completed.returncode}")
         self.exit_status = completed.returncode
         return completed
 
@@ -296,13 +401,22 @@ def _is_query(command: Sequence[str]) -> bool:
     return any(str(part).rsplit("/", 1)[-1] in _QUERY_SCRIPTS for part in command)
 
 
-def _failure_reason(meter: _EngineMeter) -> str:
-    """Why the engine delivered nothing, from the instrument's own account of its invocations."""
-    if meter.timed_out:
+def _failure_reason(meter: _EngineMeter, since: int = 0, refused: str = "") -> str:
+    """Why the engine delivered nothing, from the instrument's account of the invocations since `since`.
+
+    The last failed invocation of this piece of work decides: a timeout is named as one; a build
+    the backend refused by name keeps the backend's own words (an interpreter that cannot read the
+    tree exits nonzero, and "engine_exit_3" would hide what it said); otherwise the exit status.
+    """
+    failures = [outcome for outcome in meter.outcomes[since:] if outcome != "ok"]
+    last = failures[-1] if failures else None
+    if last == "timeout":
         return "engine_timeout"
-    if meter.nonzero_exit is not None:
-        return f"engine_exit_{meter.nonzero_exit}"
-    if meter.exit_status is None:
+    if refused:
+        return f"engine_build_refused: {refused}"
+    if last is not None:
+        return f"engine_{last}"
+    if not meter.outcomes:
         return "engine_did_not_start"
     return "engine_failure"
 
@@ -360,14 +474,25 @@ def _graph_files(census: object) -> tuple[str, ...]:
     return tuple(str(name) for name in names)
 
 
-def _same_file(graph_name: str, path: str) -> bool:
-    left = graph_name.removeprefix("./")
-    right = path.removeprefix("./")
-    return left == right or left.endswith("/" + right) or right.endswith("/" + left)
+def _same_file(graph_name: str, path: str, root: Path) -> bool:
+    """Is the census name this very file? Exact equality after `./` normalisation, never a shared tail.
+
+    `src/index.ts` is not `packages/x/src/index.ts`, and `app.py` is not `webapp.py`. An absolute census
+    name counts only when it lies under `root` and is then the same relative path.
+    """
+    name = graph_name.removeprefix("./")
+    wanted = path.removeprefix("./")
+    candidate = Path(name)
+    if candidate.is_absolute():
+        for base in (root, root.resolve()):
+            with contextlib.suppress(ValueError):
+                return candidate.relative_to(base).as_posix() == wanted
+        return False
+    return name == wanted
 
 
-def _file_in_graph(path: str, files: Sequence[str]) -> bool:
-    return any(_same_file(name, path) for name in files)
+def _file_in_graph(path: str, files: Sequence[str], root: Path) -> bool:
+    return any(_same_file(name, path, root) for name in files)
 
 
 def _source_bytes(root: Path, files: Sequence[str]) -> int:
@@ -403,12 +528,15 @@ def _build_session(root: Path, ctx: Context) -> _EngineSession:
         graph_files=(),
     )
     backend = JoernBackend(runner=meter.runner)
+    # The injected runner skips the backend's own environment, so the meter hands it on: the heap
+    # in `JAVA_TOOL_OPTIONS` reaches the forked worker JVM that the `-J` flag does not.
+    meter.environment = backend._jvm_env
     if not backend.available():
         session.reason = "engine_did_not_start"
         return session
     result = backend.build(root, language=_dominant_language(ctx))
     if result is None:
-        session.reason = _failure_reason(meter)
+        session.reason = _failure_reason(meter, refused=backend.last_failure)
         return session
     census = result.run("census", {})
     if census is None:
@@ -439,24 +567,127 @@ def _engine_session(root: Path, ctx: Context) -> _EngineSession:
     return session
 
 
-def _answer_rows(rows: object) -> list[Mapping[str, object]]:
-    """The query's answer rows: a non-list (an upstream engine failure) holds none, and a row that
-    names a `kind` is a separate export -- the operation inventory -- never a flow or an answer."""
-    if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes)):
-        return []
-    return [row for row in rows if isinstance(row, Mapping) and "kind" not in row]
+_INVENTORY_DONE = "operation_inventory_complete"
+_SCOPED_KINDS = ("function", "anonymous")
 
 
-def _in_scope(row: Mapping[str, object], function: str) -> bool:
-    """Is this sink inside the asked-about function, counting closures nested within it?
+@dataclass(frozen=True)
+class _Asked:
+    """The subject of one row's two questions: a file, and the span of the changed code in it.
 
-    The query decides containment by line range and reports it; a row that carries no flag falls
-    back to the method-name comparison, the rule `model.taint` applies to the same rows.
+    `start` and `end` are the innermost `function` or `anonymous` source span holding the location;
+    `name` is that span's name for a `function` and empty otherwise, and it is what both queries are
+    sent. With no such span the location is module-level: `start` and `end` are None and `spans`
+    lists every function and anonymous span of the file, whose lines are then outside the subject.
     """
-    flag = row.get("inLabeledScope")
-    if isinstance(flag, bool):
-        return flag
-    return str(row.get("sinkMethod", "")) == function
+
+    path: str
+    name: str
+    start: int | None
+    end: int | None
+    spans: tuple[tuple[int, int], ...] = ()
+
+
+def _asked(path: str, line: int, ctx: Context) -> _Asked:
+    """The asked subject of `path:line`, from the source's own ranges (the producer's question, not the engine's)."""
+    scoped = [span for span in ctx.ranges(path) if span.kind in _SCOPED_KINDS]
+    spans = tuple((span.start, span.end) for span in scoped)
+    holding = [span for span in scoped if span.start <= line <= span.end]
+    normalised = path.removeprefix("./")
+    if not holding:
+        return _Asked(normalised, "", None, None, spans)
+    span = min(holding, key=lambda candidate: candidate.end - candidate.start)
+    return _Asked(normalised, span.name if span.kind == "function" else "", span.start, span.end, spans)
+
+
+def _line(value: object) -> int | None:
+    """A row's line as an integer, or None when it carries none (missing, empty, unparsable or -1)."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = int(str(value).strip())
+    except ValueError:
+        return None
+    return number if number >= 0 else None
+
+
+def _about(asked: _Asked, file: object, line: object, column: str) -> bool:
+    """Is this row about the asked subject? Its own file must be the asked file, its own line in the span.
+
+    Both scripts answer about a superset of the question (`filename.endsWith(file)`, every method of
+    the name, the whole file for an empty name), so every row is checked against the subject here. A
+    row in the asked file that carries no line cannot be placed, and fails the row as `<column>_row_unlocated`.
+    """
+    if str(file or "").removeprefix("./") != asked.path:
+        return False
+    number = _line(line)
+    if number is None:
+        raise _Absent(f"{column}_row_unlocated")
+    if asked.start is None or asked.end is None:
+        return not any(start <= number <= end for start, end in asked.spans)
+    return asked.start <= number <= asked.end
+
+
+def _listed(rows: object, query: str) -> Sequence[object]:
+    if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes)):
+        raise _Absent(f"{query}_answer_not_a_list")
+    return rows
+
+
+def _taint_rows(rows: object) -> list[Mapping[str, object]]:
+    """The taint answer's flow rows, or a failure when the payload is not a whole answer.
+
+    The flow mode always closes its answer with the `operation_inventory_complete` marker, even
+    when it enumerated nothing; an answer without it was cut short and cannot mean "no path". A row
+    that names a `kind` is a separate export -- the operation inventory -- never a flow.
+    """
+    listed = _listed(rows, "taint")
+    if not any(isinstance(row, Mapping) and row.get("kind") == _INVENTORY_DONE for row in listed):
+        raise _Absent("taint_inventory_missing")
+    return [row for row in listed if isinstance(row, Mapping) and "kind" not in row]
+
+
+def _resolved(asked: _Asked, rows: Sequence[Mapping[str, object]]) -> None:
+    """Fail unless the engine's context rows show the graph holds the asked subject, in the asked file.
+
+    A `context_method` row counts only with the asked file's exact path and a `[startLine, endLine]`
+    that overlaps the asked span (engine and source end lines differ, so never equality). For a named
+    span its `function` must be the name; for an anonymous span its `startLine` must lie inside the
+    span. At module level any method of the exact file will do. An operation row's `opMethod` is the
+    script's attribution, not the graph's account of what it holds, and does not resolve anything.
+    """
+    methods = [row for row in rows if row.get("kind") == "context_method" and str(row.get("path", "")).removeprefix("./") == asked.path]
+    if asked.start is None or asked.end is None:
+        if methods:
+            return
+        raise _Absent("dominance_function_unresolved")
+    for row in methods:
+        start, end = _line(row.get("startLine")), _line(row.get("endLine"))
+        if start is None or end is None or start > asked.end or end < asked.start:
+            continue
+        if asked.name and str(row.get("function", "")) == asked.name:
+            return
+        if not asked.name and asked.start <= start <= asked.end:
+            return
+    raise _Absent("dominance_function_unresolved")
+
+
+def _dominance_rows(rows: object, asked: _Asked) -> list[Mapping[str, object]]:
+    """The dominance answer's operation rows, or a failure when it does not answer about the asked subject.
+
+    Asked with `contextEvidence=true`, the answer carries a `context_summary` row and one
+    `context_method` row per method of the files the script matched; without the summary it cannot say
+    whether the function was there. A `context_scope_empty` boundary says the file holds no method, and
+    a subject no context row of its own file places (`_resolved`) is one the graph does not hold.
+    """
+    listed = _listed(rows, "dominance")
+    mapped = [row for row in listed if isinstance(row, Mapping)]
+    if not any(row.get("kind") == "context_summary" for row in mapped):
+        raise _Absent("dominance_context_missing")
+    if any(row.get("kind") == "context_boundary" and str(row.get("reason", "")).startswith("context_scope_empty") for row in mapped):
+        raise _Absent("dominance_scope_empty")
+    _resolved(asked, mapped)
+    return [row for row in mapped if "kind" not in row]
 
 
 def _texts(value: object) -> list[str]:
@@ -504,19 +735,38 @@ def _render_dominance(row: Mapping[str, object]) -> str:
     return "\n".join(lines)
 
 
-def _flows(rows: object, spec: TaintSpec, function: str) -> list[str] | str:
-    """The changed function's rendered flows, or the no-path statement when the query found none."""
-    kept = [row for row in _answer_rows(rows) if not function or _in_scope(row, function)]
+def _flows(rows: object, spec: TaintSpec, asked: _Asked) -> list[str] | str:
+    """The asked subject's rendered flows: those whose sink lies in it, or the no-path statement."""
+    kept = [row for row in _taint_rows(rows) if _about(asked, row.get("sinkFile"), row.get("sinkLine"), "taint")]
     if not kept:
-        # A RESULT of a query that ran, over a graph whose census lists this location's file.
+        # A RESULT of a query that ran for a subject the graph resolved, over a graph whose census
+        # lists this location's file, and answered with a list.
         return JOERN_CAUSES[0]
     return [_render_flow(row, spec) for row in kept]
 
 
-def _dominance(rows: object, function: str) -> list[str]:
-    """The changed function's dominance answers; an empty list is a clean answer, not a failure."""
-    kept = [row for row in _answer_rows(rows) if not function or str(row.get("opMethod", "")) == function]
+def _dominance_site(row: Mapping[str, object]) -> tuple[object, object]:
+    """Where a dominance row sits in the asked file: its carrier call when it has one, else the operation.
+
+    `dominance.sc` (`rowFor`) fills `viaFile`/`viaLine` with the call that carried an operation of
+    another module here, and leaves them empty for an operation the region's own file holds.
+    """
+    if str(row.get("viaLine") or "").strip():
+        return row.get("viaFile"), row.get("viaLine")
+    return row.get("opFile"), row.get("opLine")
+
+
+def _dominance(rows: object, asked: _Asked) -> list[str]:
+    """The asked subject's dominance answers; an empty list is a clean answer, not a failure."""
+    kept = [row for row in _dominance_rows(rows, asked) if _about(asked, *_dominance_site(row), "dominance")]
     return [_render_dominance(row) for row in kept]
+
+
+def _own_failure(meter: _EngineMeter, since: int) -> str | None:
+    """The reason this row's own invocations failed, or None when every one of them came back "ok"."""
+    if any(outcome != "ok" for outcome in meter.outcomes[since:]):
+        return _failure_reason(meter, since)
+    return None
 
 
 def _joern(root: Path, change: Change, path: str, line: int, ctx: Context) -> dict[str, object]:
@@ -529,20 +779,30 @@ def _joern(root: Path, change: Change, path: str, line: int, ctx: Context) -> di
     session = _engine_session(root, ctx)
     if session.result is None:
         raise _Absent(session.reason or "engine_did_not_start")
-    if not _file_in_graph(path, session.graph_files):
+    if session.source_bytes == 0:
+        # Requirement 2.5, checked before anything else is believed: a graph whose own file names read
+        # back as zero bytes is one the instrument cannot show was built from this tree.
+        raise _Absent("no_source_bytes")
+    if not _file_in_graph(path, session.graph_files, root):
         # The engine's own census says the graph never read this file, so no query about it can
         # mean anything; "no path" would read as a clean result over an input nobody opened.
         raise _Absent("source_file_absent_from_graph")
-    span = _changed_function(path, line, ctx)
-    function = span.name if span is not None else ""
-    rows = session.result.run("taint", taint_params(taint_spec, function=function, file=path, trace=True))
-    if rows is None:
-        raise _Absent(_failure_reason(session.meter))
-    flows = _flows(rows, taint_spec, function)
-    answers = session.result.run("dominance", dominance_params(dominance_spec, function=function, file=path))
-    if answers is None:
-        raise _Absent(_failure_reason(session.meter))
-    return {"flows": flows, "dominance": _dominance(answers, function)}
+    asked = _asked(path, line, ctx)
+    # Dominance first: its context rows are the engine's own account of whether the graph holds the
+    # asked subject, and the taint flow query has no such account (module docstring).
+    since = len(session.meter.outcomes)
+    params = {**dominance_params(dominance_spec, function=asked.name, file=asked.path), "contextEvidence": "true"}
+    answers = session.result.run("dominance", params)
+    failed = _own_failure(session.meter, since)
+    if answers is None or failed is not None:
+        raise _Absent(failed or _failure_reason(session.meter, since))
+    dominance = _dominance(answers, asked)
+    since = len(session.meter.outcomes)
+    rows = session.result.run("taint", taint_params(taint_spec, function=asked.name, file=asked.path, trace=True))
+    failed = _own_failure(session.meter, since)
+    if rows is None or failed is not None:
+        raise _Absent(failed or _failure_reason(session.meter, since))
+    return {"flows": _flows(rows, taint_spec, asked), "dominance": dominance}
 
 
 def _joern_producer() -> Producer:
@@ -575,6 +835,10 @@ def _joern_producer() -> Producer:
             if set(values) != set(JOERN_COLUMNS):
                 raise ValueError("producer output does not match its columns")
             result.update({f"feature.joern.{key}": value for key, value in values.items()})
+        except (subprocess.CalledProcessError, OSError) as error:
+            # The checkout could not be read (git failing on the tree is the shape a mount the
+            # container user cannot open takes): say so, not the exception's class name.
+            reason = _unreadable_source(error)
         except Exception as error:
             reason = error.reason if isinstance(error, _Absent) else type(error).__name__
         session = ctx.__dict__.get(_ENGINE_KEY)
@@ -583,8 +847,9 @@ def _joern_producer() -> Producer:
         if reason is None and bytes_read == 0:
             # Requirement 2.5: zero source bytes read is a failure, never an empty annotation.
             reason = "no_source_bytes"
-        if reason is not None and result["feature.joern.flows"] is None:
-            # The cause statement stands in place of the result; a failed annotation is never empty.
+        if reason is not None:
+            # The cause statement stands in place of the result in both columns: a failed annotation
+            # is never empty, and never carries a result computed over an input it did not read.
             statement = _cause_statement(reason)
             result["feature.joern.flows"] = statement
             result["feature.joern.dominance"] = statement
@@ -604,6 +869,18 @@ def _joern_producer() -> Producer:
         return result
 
     return Producer("joern", JOERN_VERSION, columns + provenance, guarded)
+
+
+def _unreadable_source(error: subprocess.CalledProcessError | OSError) -> str:
+    """The reason for a source tree the producer could not read, with what failed in its own words."""
+    if isinstance(error, subprocess.CalledProcessError):
+        stderr = error.stderr.decode("utf-8", "replace") if isinstance(error.stderr, bytes) else str(error.stderr or "")
+        said = next((line.strip() for line in stderr.splitlines() if line.strip()), "")
+        command = " ".join(str(part) for part in error.cmd[:1]) if isinstance(error.cmd, list) else str(error.cmd)
+        detail = f"{command} exited {error.returncode}" + (f": {said[:160]}" if said else "")
+    else:
+        detail = f"{type(error).__name__}: {error}"[:200]
+    return f"source_unreadable: {detail}"
 
 
 def _query_seconds(ctx: Context) -> float:
