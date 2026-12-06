@@ -42,7 +42,7 @@ by a green test.
   - Done when a run with each of the three masks shows the expected inputs present and absent in its record
   - _Requirements: 2.7_
   - _Depends: 2.1, 2.2, 2.6_
-- [ ] 2.5 The decisions of 2026-12-05 in the Joern producer
+- [x] 2.5 The decisions of 2026-12-05 in the Joern producer
   - A changed decorator line is asked as the function it decorates; other lines outside every function keep the module-level rule
   - The closed cause list gains "function not found in graph" and "source could not be read"; the matching reasons map to them
   - Done when unit tests show both, one in-image case shows a changed auth decorator receiving its function's dominance answer, and no stored entry of an earlier wording is served (the producer version is part of the key)
@@ -54,6 +54,11 @@ by a green test.
   - Done when the whole hunt selection and the in-image tests pass unchanged in their assertions, and the public names other modules import still resolve
   - _Design: Amendment 6_
   - _Depends: 2.3, 2.5_
+- [ ] 2.7 The declared language reaches the frontend
+  - `cpg/backend.py` passes the declared language to `joern-parse`, so the frontend is no longer chosen by the commit's majority language; this is the one change this spec makes to the backend, by the maintainer's word of 2026-12-06
+  - Done when an in-image test on a mixed repository (a Python file among a JS/TS majority) receives the Python function's flow, the open-notebook book example 89eac04c no longer fails `source_file_absent_from_graph`, and the engine's own tests still pass
+  - _Design: Amendment 9_
+  - _Depends: 2.4_
 
 - [ ] 3. Reading a run
 - [ ] 3.1 Three answers and a vote (P)
@@ -144,3 +149,16 @@ by a green test.
   not from the constructed HOME, so "an empty HOME holds nothing to read" is true only in the image; the
   `joern --help` availability probe runs with the outer environment outside the meter (its yes or no cannot
   reach a stored row); the export time is in no row column.
+- 2.5 (2026-12-06): approved on the second review. The first was rejected on a decorated TypeScript method:
+  Joern starts such a method at its first decorator line, a Python function at its `def`. Lesson: a rule
+  about lines must be checked against what the engine reports for each language, in the image.
+- 2.5, open for the maintainer: (a) the dominance answer does not credit an auth decorator: a changed
+  `@login_required` line reads "guard dominates no", so an added and a removed decorator read the same
+  (needs `dominance.sc`, outside this spec; it bears on the access-control family in E0); (b) a TypeScript
+  setter that shares its getter's name, and every repeated method name, is `value1`, `find2` in Joern and
+  `value`, `find` in the source ranges, so the name match misses and a false "function not found in graph"
+  is stored (rule of task 2.2); (c) E0's cause table must split "function not found in graph" by
+  `provenance.joern.reason`; (d) a parse failure, `empty_source` and `head_mismatch` still read "engine did
+  not start", and a Python-side OSError inside `backend.build` reads "source could not be read"; (e) the old
+  cause list still stands in requirements.md 2.3, design.md "Producer `joern`" and brief.md; (f) a changed
+  line inside an arrow written in a decorator's arguments is asked as the decorated function.

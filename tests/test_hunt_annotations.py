@@ -1,6 +1,7 @@
 """The trace producer and the joern producer: ordered text, or one cause from a closed list."""
 
 import dataclasses
+import errno
 import gc
 import hashlib
 import json
@@ -407,7 +408,15 @@ def _joern_row(tmp_path, monkeypatch, engine, text=PY_APP, name="app.py", line=4
 
 
 def test_joern_closed_cause_list_matches_the_design():
-    assert JOERN_CAUSES == ("no source-to-sink path", "language not supported", "engine did not start", "engine timed out")
+    # design.md, Amendment 3 (maintainer, 2026-12-05): two statements added to the four of "Producer `joern`".
+    assert JOERN_CAUSES == (
+        "no source-to-sink path",
+        "language not supported",
+        "engine did not start",
+        "engine timed out",
+        "function not found in graph",
+        "source could not be read",
+    )
 
 
 @pytest.mark.parametrize(
@@ -417,21 +426,33 @@ def test_joern_closed_cause_list_matches_the_design():
         ("engine_timeout", "engine timed out"),
         ("engine_did_not_start", "engine did not start"),
         ("engine_exit_1", "engine did not start"),
+        ("engine_undecodable", "engine did not start"),
         ("no_source_bytes", "engine did not start"),
-        ("source_file_absent_from_graph", "engine did not start"),
         ("engine_failure", "engine did not start"),
         ("engine_build_refused: the php interpreter cannot read /case/a.php", "engine did not start"),
-        ("source_unreadable: git exited 128: fatal: not a git repository", "engine did not start"),
         ("taint_answer_not_a_list", "engine did not start"),
         ("taint_inventory_missing", "engine did not start"),
+        ("taint_row_unlocated", "engine did not start"),
         ("dominance_answer_not_a_list", "engine did not start"),
         ("dominance_context_missing", "engine did not start"),
-        ("dominance_function_unresolved", "engine did not start"),
-        ("dominance_scope_empty", "engine did not start"),
+        ("dominance_row_unlocated", "engine did not start"),
+        # The engine ran and its own account says the graph does not hold the asked subject: the function is not
+        # among the file's methods, the file has no method at all, or the census does not list the file.
+        ("dominance_function_unresolved", "function not found in graph"),
+        ("dominance_scope_empty", "function not found in graph"),
+        ("source_file_absent_from_graph", "function not found in graph"),
+        # The producer could not read the checkout, or could not write the keyed commit out for the engine.
+        ("source_unreadable: git exited 128: fatal: not a git repository", "source could not be read"),
+        ("source_unreadable: OSError: [Errno 13] Permission denied: '/case/app.py'", "source could not be read"),
+        ("source_unreadable: the export needs 9000 bytes and /small has 4096 free", "source could not be read"),
+        # A reason that only resembles one of the new ones keeps the general statement.
+        ("dominance_function_unresolved: and more", "engine did not start"),
+        ("source_unreadable_elsewhere", "engine did not start"),
     ],
 )
 def test_failure_reasons_map_to_the_closed_list(reason, statement):
     assert module._cause_statement(reason) == statement
+    assert statement in JOERN_CAUSES
 
 
 def test_a_flow_is_rendered_as_ordered_steps(tmp_path, monkeypatch):
@@ -535,7 +556,8 @@ def test_a_graph_that_never_read_the_location_is_a_failure(tmp_path, monkeypatch
     row = JOERN.compute(root, change, "app.py", 4, Context(root, change))
     assert row["provenance.joern.ok"] is False
     assert row["provenance.joern.reason"] == "source_file_absent_from_graph"
-    assert row["feature.joern.flows"] == "engine did not start"
+    assert row["feature.joern.flows"] == "function not found in graph"
+    assert row["feature.joern.dominance"] == "function not found in graph"
     assert row["provenance.joern.bytes_read"] > 0
 
 
@@ -545,7 +567,8 @@ def test_the_record_holds_the_instrument_fields(tmp_path, monkeypatch):
     row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(taint=[_FLOW]))
     assert row["provenance.joern.ok"] is True
     assert row["provenance.joern.reason"] is None
-    assert row["provenance.joern.version"] == "1"
+    # Version 2 (task 2.5): the statements of a failure and the subject of a decorator line changed.
+    assert row["provenance.joern.version"] == "2"
     assert row["provenance.joern.bytes_read"] == len(PY_APP.encode("utf-8"))
     assert row["provenance.joern.image_digest"] == digest
     assert row["provenance.joern.exit_status"] == 0
@@ -904,7 +927,8 @@ def test_context_rows_of_a_twin_file_do_not_resolve_the_asked_function(tmp_path,
     (row,) = _ask(tmp_path, monkeypatch, files, [("src/index.ts", 2)], taint=_TWIN_TAINT, dominance=_TWIN_CONTEXT[:3])
     assert row["provenance.joern.ok"] is False, row
     assert row["provenance.joern.reason"] == "dominance_function_unresolved"
-    assert row["feature.joern.flows"] == "engine did not start"
+    assert row["feature.joern.flows"] == "function not found in graph"
+    assert row["feature.joern.dominance"] == "function not found in graph"
 
 
 def test_a_file_wide_question_does_not_take_a_twin_files_flow(tmp_path, monkeypatch):
@@ -1110,6 +1134,284 @@ def test_a_module_level_location_needs_a_method_of_its_own_file(tmp_path, monkey
     assert row["provenance.joern.reason"] == "dominance_function_unresolved"
 
 
+# ---- a changed decorator line belongs to the function it decorates (design.md, Amendment 4) ----
+#
+# A source span starts at the `def` or at the method's name, never at its decorators: Python's tree puts the
+# decorators beside the function in a `decorated_definition`, TypeScript's beside the method in the class body.
+# Before task 2.5 a changed decorator line was a module-level location, so a changed auth decorator read "no
+# source-to-sink path" and an empty dominance answer while its function held both.
+
+_DECORATOR_LINE = "@login_required\n"
+
+PY_DECORATED = """import os
+
+from flask import Flask, request, send_file
+
+from auth import login_required
+
+app = Flask(__name__)
+
+
+@app.route("/download")
+@login_required
+def download():
+    name = request.args.get("name")
+    return send_file(os.path.join("/var/files", name))
+"""
+
+PY_DECORATORS = """import functools
+
+
+def outer(request):
+    @functools.wraps(request)
+    def inner():
+        return 1
+    return inner
+
+
+class Views:
+    @staticmethod
+    # a note between two decorators
+    @permission_required(
+        "files.read",
+    )
+    def read(request):
+        return request
+
+
+@app.route("/x")
+def plain():
+    return 2
+
+
+value = 3
+"""
+
+TS_DECORATED = """import { Controller, Get, UseGuards } from "@nestjs/common";
+
+@Controller("files")
+export class FilesController {
+  @Get(":name")
+  @UseGuards(
+    AuthGuard,
+  )
+  read(@Param("name") name: string): string {
+    return fs.readFileSync("/var/files/" + name, "utf8");
+  }
+}
+"""
+
+
+def _decorator_change(tmp_path):
+    """A change whose only changed line is `@login_required` (line 11): the base holds the function without it."""
+    root, base = repository(tmp_path, PY_DECORATED.replace(_DECORATOR_LINE, ""), name="app.py")
+    (root / "app.py").write_text(PY_DECORATED)
+    _git_in(root, "commit", "-qam", "decorator")
+    head = _git_in(root, "rev-parse", "HEAD")
+    # The instrument: the change is one added line, the decorator, and nothing else.
+    assert _git_in(root, "diff", "--numstat", base["head"], head) == "1\t0\tapp.py"
+    assert PY_DECORATED.splitlines()[10] == _DECORATOR_LINE.strip()
+    change = {**base, "base": base["head"], "head": head, "files": [{"path": "app.py", "head_lines": [[11, 11]]}]}
+    return root, change
+
+
+@pytest.mark.parametrize(
+    ("text", "name", "line", "subject"),
+    [
+        # Two decorators, the changed one second: both belong to `download` (12-14), whose text starts at line 10.
+        (PY_DECORATED, "app.py", 10, ("download", 12, 14, 10)),
+        (PY_DECORATED, "app.py", 11, ("download", 12, 14, 10)),
+        (PY_DECORATED, "app.py", 13, ("download", 12, 14, 10)),
+        # A line outside every function and every decorator keeps the module-level rule.
+        (PY_DECORATED, "app.py", 7, ("", None, None, None)),
+        # A decorator of a nested function belongs to it, not to the function holding it.
+        (PY_DECORATORS, "views.py", 5, ("inner", 6, 7, 5)),
+        (PY_DECORATORS, "views.py", 4, ("outer", 4, 8, 4)),
+        # A method's decorators, a comment between them, and a decorator written over three lines.
+        (PY_DECORATORS, "views.py", 12, ("read", 17, 18, 12)),
+        (PY_DECORATORS, "views.py", 13, ("read", 17, 18, 12)),
+        (PY_DECORATORS, "views.py", 15, ("read", 17, 18, 12)),
+        (PY_DECORATORS, "views.py", 16, ("read", 17, 18, 12)),
+        (PY_DECORATORS, "views.py", 11, ("", None, None, None)),
+        (PY_DECORATORS, "views.py", 21, ("plain", 22, 23, 21)),
+        (PY_DECORATORS, "views.py", 26, ("", None, None, None)),
+        # A TypeScript method is an anonymous span: the name sent is empty, the span is the method's.
+        (TS_DECORATED, "files.ts", 5, ("", 9, 11, 5)),
+        (TS_DECORATED, "files.ts", 7, ("", 9, 11, 5)),
+        (TS_DECORATED, "files.ts", 10, ("", 9, 11, 5)),
+        # A class decorator decorates no function: module level.
+        (TS_DECORATED, "files.ts", 3, ("", None, None, None)),
+    ],
+    ids=[
+        "py-first-decorator",
+        "py-changed-decorator",
+        "py-body",
+        "py-module-line",
+        "py-nested-decorator",
+        "py-outer-def",
+        "py-method-decorator",
+        "py-comment-between-decorators",
+        "py-multiline-decorator-argument",
+        "py-multiline-decorator-close",
+        "py-class-line",
+        "py-route-decorator",
+        "py-module-value",
+        "ts-method-decorator",
+        "ts-multiline-decorator-argument",
+        "ts-method-body",
+        "ts-class-decorator",
+    ],
+)
+def test_a_decorator_line_is_asked_as_the_function_it_decorates(tmp_path, text, name, line, subject):
+    root, change = repository(tmp_path, text, name=name)
+    ctx = Context(root, change)
+    asked = module._asked(name, line, ctx)
+    assert (asked.name, asked.start, asked.end) == subject[:3]
+    # Where the subject's text starts: its first decorator, or its own first line when it has none.
+    assert asked.head == subject[3]
+    # The decorators are a question's anchor, not rows of the module: the file's spans are unchanged by them.
+    assert asked.spans == tuple((span.start, span.end) for span in ctx.ranges(name) if span.kind in ("function", "anonymous"))
+
+
+def test_a_changed_decorator_line_receives_its_functions_flow_and_dominance_answer(tmp_path, monkeypatch):
+    root, change = _decorator_change(tmp_path)
+    operation = {**_DOMINANCE_ROWS[0], "operation": 'send_file(os.path.join("/var/files", name))', "opLine": "14", "opMethod": "download"}
+    module_call = {**_DOMINANCE_ROWS[1], "operation": "login_required(download)", "opLine": "11", "opMethod": "<module>"}
+    context = [{"kind": "context_summary"}, _method("app.py", "<module>", 1, 14), _method("app.py", "download", 12, 14)]
+    engine = _CountingAnswers(taint=_taint_answer(_flow_at("app.py", 14, "download")), dominance=[operation, module_call, *context])
+    monkeypatch.setattr(module, "_engine_call", engine)
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    ctx = Context(root, change)
+    decorator = JOERN.compute(root, change, "app.py", 11, ctx)
+    body = JOERN.compute(root, change, "app.py", 13, ctx)
+    # The instrument: one build, both questions asked for each row, and the rows read the file.
+    assert engine.builds == 1 and engine.queries == ["dominance", "taint", "dominance", "taint"]
+    assert decorator["provenance.joern.ok"] is True, decorator
+    assert decorator["provenance.joern.bytes_read"] > 0
+    flows, answers = decorator["feature.joern.flows"], decorator["feature.joern.dominance"]
+    assert isinstance(flows, list) and len(flows) == 1, flows
+    assert isinstance(answers, list) and len(answers) == 1, answers
+    ((flow,), (answer,)) = flows, answers
+    assert "file app.py line 14 method download" in flow
+    assert "operation send_file(" in answer and "file app.py line 14 method download" in answer
+    # The module's own row at the decorator line is not the function's answer.
+    assert "login_required(download)" not in answer
+    # Both questions were asked about the function, by its name.
+    asked = [command for command in engine.commands if any(part.endswith(("taint.sc", "dominance.sc")) for part in command)]
+    assert len(asked) == 4 and all("function=download" in command for command in asked), asked
+    # A decorator line and a body line of one function are one subject: one answer.
+    assert _features(decorator) == _features(body)
+
+
+def test_a_decorator_line_and_a_body_line_share_one_key_and_the_decorators_are_in_its_content(tmp_path, monkeypatch):
+    root, change = _decorator_change(tmp_path)
+    ctx = Context(root, change)
+    identity = ("example.invalid/fixture/app", change["head"])
+    decorator = module._joern_key_parts("app.py", 11, ctx, "cd" * 32, identity)
+    body = module._joern_key_parts("app.py", 13, ctx, "cd" * 32, identity)
+    assert decorator == body
+    assert decorator["subject"] == {"name": "download", "start": 12, "end": 14, "spans": [[12, 14]]}
+    # The subject's content is the function with its decorators: lines 10 to 14.
+    lines = PY_DECORATED.splitlines()
+    assert decorator["content"] == hashlib.sha256("\n".join(lines[9:14]).encode("utf-8")).hexdigest()
+    # The same function under another decorator is other content, at the same span.
+    other = tmp_path / "other"
+    other.mkdir()
+    other_root, other_change = repository(other, PY_DECORATED.replace(_DECORATOR_LINE, "@public_route\n"), name="app.py")
+    other_ctx = Context(other_root, other_change)
+    other_asked = module._asked("app.py", 11, other_ctx)
+    assert (other_asked.name, other_asked.start, other_asked.end) == ("download", 12, 14)
+    assert module._subject_digest(other_asked, other_ctx.read("app.py")) != decorator["content"]
+
+
+# Joern starts a decorated TypeScript method or accessor at its first decorator, where the source span starts at the
+# method's name. Measured in the shipped image on 2026-12-06: `read` of TS_DECORATED is `startLine` 5 `endLine` 11,
+# and the arrow written inside a decorator's arguments is a method of its own (`<lambda>N`) on its own lines. A field
+# that holds a function, and a Python function, start at the function itself (`<lambda>0` 17-19, `download` at the
+# `def`), so their spans already resolve.
+_TS_DECORATED_CONTEXT = [
+    {"kind": "context_summary"},
+    _method("files.ts", ":program", 1, 13, "guard"),
+    _method("files.ts", "<init>", 3, 12, "guard"),
+]
+
+TS_DECORATOR_ARROW = """import { Controller, Get, UseGuards } from "@nestjs/common";
+
+@Controller("files")
+export class FilesController {
+  @Get(":name")
+  @UseGuards(
+    (req: any) => req.user !== undefined,
+  )
+  read(@Param("name") name: string): string {
+    return fs.readFileSync("/var/files/" + name, "utf8");
+  }
+}
+"""
+
+
+def _ts_subject(tmp_path, text):
+    """The asked subject of the decorator line 5 and of the body line 10 of a decorated method in `files.ts`."""
+    where = tmp_path / "asked"
+    where.mkdir()
+    root, change = repository(where, text, name="files.ts")
+    ctx = Context(root, change)
+    return [module._asked("files.ts", line, ctx) for line in (5, 10)]
+
+
+def test_a_decorated_typescript_method_resolves_where_the_engine_starts_it_at_its_decorator(tmp_path, monkeypatch):
+    # The instrument: both lines ask the method (lines 9-11, its decorators from line 5), by an empty name.
+    for asked in _ts_subject(tmp_path, TS_DECORATED):
+        assert (asked.name, asked.start, asked.end, asked.head) == ("", 9, 11, 5)
+    operation = {
+        **_DOMINANCE_ROWS[0],
+        "operation": 'fs.readFileSync("/var/files/" + name, "utf8")',
+        "opFile": "files.ts",
+        "opLine": "10",
+        "opMethod": "read",
+    }
+    context = [*_TS_DECORATED_CONTEXT, _method("files.ts", "read", 5, 11)]
+    decorator, body = _ask(
+        tmp_path,
+        monkeypatch,
+        {"files.ts": TS_DECORATED},
+        [("files.ts", 5), ("files.ts", 10)],
+        taint=_taint_answer(_flow_at("files.ts", 10, "read")),
+        dominance=[operation, *context],
+    )
+    for row in (decorator, body):
+        assert row["provenance.joern.ok"] is True, row
+        assert row["provenance.joern.bytes_read"] > 0, row
+    (flow,) = decorator["feature.joern.flows"]
+    assert "file files.ts line 10 method read" in flow
+    (answer,) = decorator["feature.joern.dominance"]
+    assert "operation fs.readFileSync(" in answer and "file files.ts line 10 method read" in answer
+    # A decorator line and a body line of one method are one subject: one answer.
+    assert _features(decorator) == _features(body)
+
+
+def test_an_arrow_inside_the_decorator_arguments_does_not_resolve_the_method(tmp_path, monkeypatch):
+    # The instrument: the arrow on line 7 lies inside the decorators of `read`, so both lines ask the method.
+    for asked in _ts_subject(tmp_path, TS_DECORATOR_ARROW):
+        assert (asked.name, asked.start, asked.end, asked.head) == ("", 9, 11, 5)
+    # The engine's account holds the arrow (it starts among the decorators and ends before the method does) and the
+    # class around the method, but not the method: a row's own lines are checked against the asked span (task 2.2).
+    context = [*_TS_DECORATED_CONTEXT, _method("files.ts", "<lambda>0", 7, 7)]
+    rows = _ask(
+        tmp_path,
+        monkeypatch,
+        {"files.ts": TS_DECORATOR_ARROW},
+        [("files.ts", 5), ("files.ts", 10)],
+        taint=_taint_answer(_flow_at("files.ts", 10, "read")),
+        dominance=context,
+    )
+    for row in rows:
+        assert row["provenance.joern.ok"] is False, row
+        assert row["provenance.joern.reason"] == "dominance_function_unresolved"
+        assert row["feature.joern.flows"] == "function not found in graph"
+        assert row["feature.joern.dominance"] == "function not found in graph"
+
+
 # ---- a failed row never carries a result ----
 
 
@@ -1154,7 +1456,33 @@ def test_an_unreadable_source_tree_says_the_source_could_not_be_read(tmp_path, m
         (root / ".git").chmod(0o755)
     assert row["provenance.joern.ok"] is False
     assert row["provenance.joern.reason"].startswith("source_unreadable"), row["provenance.joern.reason"]
+    assert row["feature.joern.flows"] == "source could not be read"
+    assert row["feature.joern.dominance"] == "source could not be read"
+
+
+def test_no_home_directory_for_the_engine_is_not_an_unreadable_source(tmp_path, monkeypatch):
+    # The checkout reads and its commit is written out; what fails is the engine's own HOME under TMPDIR.
+    real = tempfile.mkdtemp
+    homes = []
+
+    def mkdtemp(*args, **kwargs):
+        if kwargs.get("prefix") == "ousast-home-":
+            homes.append(kwargs)
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module.tempfile, "mkdtemp", mkdtemp)
+    engine = _ScriptedEngine(taint=[_FLOW])
+    row = _joern_row(tmp_path, monkeypatch, engine)
+    # The instrument: the HOME was asked for and refused, and no engine process was started without one.
+    assert len(homes) == 1 and engine.builds == 0 and engine.queries == []
+    assert row["provenance.joern.ok"] is False, row
+    reason = row["provenance.joern.reason"]
+    assert reason.startswith("engine_did_not_start: no home directory for the engine (OSError: "), reason
+    assert "No space left on device" in reason
     assert row["feature.joern.flows"] == "engine did not start"
+    assert row["feature.joern.dominance"] == "engine did not start"
+    assert reason not in module.JOERN_STORED_FAILURES
 
 
 def test_a_build_the_backend_refused_by_name_keeps_the_backends_reason(tmp_path, monkeypatch):
@@ -1280,8 +1608,13 @@ def test_the_stored_failures_are_a_closed_list():
     )
     # Every listed reason has its own stored-and-read-back case below, and states a failure, never "no path".
     assert set(_STORED_FAILURES) == set(module.JOERN_STORED_FAILURES)
+    not_in_graph = {"dominance_function_unresolved", "source_file_absent_from_graph", "dominance_scope_empty"}
     for reason in module.JOERN_STORED_FAILURES:
-        assert module._cause_statement(reason) == "engine did not start", reason
+        expected = "function not found in graph" if reason in not_in_graph else "engine did not start"
+        assert module._cause_statement(reason) == expected, reason
+    # "source could not be read" is never stored: whether a checkout can be read or written out is the machine's
+    # state (permissions, a mount, free space), not the key's (design.md, Amendment 2).
+    assert not any(module._cause_statement(reason) == "source could not be read" for reason in module.JOERN_STORED_FAILURES)
 
 
 def test_a_second_run_on_unchanged_input_starts_no_engine_and_returns_the_same_bytes(tmp_path, monkeypatch):
@@ -1466,7 +1799,7 @@ def _other_joern_version(tmp_path, monkeypatch, root, change):
 
 
 def _other_producer_version(tmp_path, monkeypatch, root, change):
-    monkeypatch.setattr(module, "JOERN_VERSION", "2")
+    monkeypatch.setattr(module, "JOERN_VERSION", module.JOERN_VERSION + "-next")
     return change, "app.py"
 
 
@@ -1878,6 +2211,36 @@ def test_a_second_run_on_an_unresolved_function_starts_no_engine_and_returns_the
     assert second["provenance.joern.startup_seconds"] == 0.0 and second["provenance.joern.query_seconds"] == 0.0
 
 
+def test_an_entry_stored_in_the_wording_before_task_2_5_is_never_served(tmp_path, monkeypatch):
+    # The producer of version 1 stated an unresolved function as "engine did not start", and stored it so.
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    real = module._cause_statement
+    with monkeypatch.context() as earlier:
+        earlier.setattr(module, "JOERN_VERSION", "1")
+        earlier.setattr(
+            module,
+            "_cause_statement",
+            lambda reason: real(reason) if reason in ("language_unsupported", "engine_timeout") else "engine did not start",
+        )
+        (old,) = _run(monkeypatch, store, root, change, [("app.py", 4)], _Counting(taint=[_FLOW], methods=("other",)))
+    assert old["provenance.joern.cache"] == "stored", old
+    assert old["provenance.joern.reason"] == "dominance_function_unresolved"
+    assert old["feature.joern.flows"] == "engine did not start"
+    engine = _Counting(taint=[_FLOW], methods=("other",))
+    (new,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations > 0, "an entry of the earlier wording stood in for the engine's answer"
+    # A miss under another key, not an unreadable entry under the same one: the producer version is in the key.
+    assert new["provenance.joern.cache"] == "stored", new
+    assert new["provenance.joern.cache_key"] != old["provenance.joern.cache_key"]
+    assert new["feature.joern.flows"] == "function not found in graph"
+    assert new["feature.joern.dominance"] == "function not found in graph"
+    assert sorted(store.blob_names(module.JOERN_CACHE_PREFIX)) == sorted(
+        [old["provenance.joern.cache_key"], new["provenance.joern.cache_key"]]
+    )
+
+
 @pytest.mark.parametrize(
     ("make_engine", "reason"),
     [
@@ -2068,7 +2431,7 @@ _CORRUPTIONS = {
         entry,
         outcome="failure",
         reason="dominance_function_unresolved",
-        columns={"flows": "engine did not start", "dominance": "engine did not start"},
+        columns={"flows": "function not found in graph", "dominance": "function not found in graph"},
         engine={**entry["engine"], "exit_status": 1},
     ),
 }
@@ -2972,7 +3335,7 @@ def test_an_export_that_fails_fails_the_row_and_is_never_stored(tmp_path, monkey
     assert engine.invocations == 0, "no engine is pointed at an export that failed"
     assert row["provenance.joern.ok"] is False, row
     assert row["provenance.joern.reason"].startswith("source_unreadable: "), row["provenance.joern.reason"]
-    assert row["feature.joern.flows"] == "engine did not start" and row["feature.joern.dominance"] == "engine did not start"
+    assert row["feature.joern.flows"] == "source could not be read" and row["feature.joern.dominance"] == "source could not be read"
     assert row["provenance.joern.bytes_read"] == 0
     assert row["provenance.joern.cache"] == "not_stored"
     assert store.blob_names(module.JOERN_CACHE_PREFIX) == []
@@ -3144,9 +3507,12 @@ def _shipped_image():
     return IMAGE, done.stdout.strip()
 
 
-def _row_from_image(image, digest, root, change, path, line, mode, env=()):
-    """Run the joern producer inside the shipped image against the fixture mounted at /case; return its row."""
-    extra = [part for item in env for part in ("-e", item)]
+def _row_from_image(image, digest, root, change, path, line, mode, env=(), options=()):
+    """Run the joern producer inside the shipped image against the fixture mounted at /case; return its row.
+
+    `env` items are `NAME=value` set in the container, after the defaults; `options` are more `docker run` options.
+    """
+    extra = [*options, *(part for item in env for part in ("-e", item))]
     command = [
         "docker",
         "run",
@@ -3240,7 +3606,8 @@ def test_the_real_engine_asked_about_an_absent_function_fails_the_annotation(tmp
     row = _row_from_image(image, digest, root, change, "app.py", 4, "unresolved")
     assert row["provenance.joern.ok"] is False, row
     assert row["provenance.joern.reason"].endswith("_function_unresolved"), row["provenance.joern.reason"]
-    assert row["feature.joern.flows"] == "engine did not start"
+    assert row["feature.joern.flows"] == "function not found in graph"
+    assert row["feature.joern.dominance"] == "function not found in graph"
     assert row["provenance.joern.bytes_read"] > 0
 
 
@@ -3258,6 +3625,116 @@ def test_the_real_engine_reads_a_clean_resolved_function_as_no_path(tmp_path):
     assert row["feature.joern.flows"] == "no source-to-sink path"
     assert row["feature.joern.dominance"] == []
     assert row["provenance.joern.bytes_read"] > 0
+
+
+def _image_rows(image, digest, root, change, asks, **kwargs):
+    """The rows of `asks` from one run of the shipped image, after proving the image holds the producer on disk."""
+    answer = _row_from_image(image, digest, root, change, json.dumps(asks), 0, "rows", **kwargs)
+    on_disk = hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
+    assert answer["_module_sha256"] == on_disk, "the image holds an older producer: rebuild it from HEAD"
+    assert len(answer["rows"]) == len(asks)
+    return answer["rows"]
+
+
+@pytest.mark.docker
+def test_a_changed_auth_decorator_receives_its_functions_answers_in_the_image(tmp_path):
+    image, digest = _shipped_image()
+    root, change = _decorator_change(tmp_path)
+    assert (root / "app.py").stat().st_size == len(PY_DECORATED.encode("utf-8"))
+    decorator, body = _image_rows(image, digest, root, change, [["app.py", 11], ["app.py", 13]])
+    # The instrument: the real engine started (a JVM takes seconds), read the tree, and exited 0 for each row.
+    for row in (decorator, body):
+        assert row["provenance.joern.ok"] is True, row
+        assert row["provenance.joern.exit_status"] == 0, row
+        assert row["provenance.joern.bytes_read"] > 0, row
+        assert row["provenance.joern.startup_seconds"] > 1.0, "a JVM takes seconds to start: this was no launch"
+        assert row["provenance.joern.query_seconds"] > 1.0, row
+    # The changed `@login_required` line is handed the flow of `download`, its source and its sink at line 14.
+    flows = decorator["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, decorator
+    assert all(" file app.py line 14 method download" in flow for flow in flows), flows
+    assert any("request.args" in flow and "send_file(" in flow for flow in flows), flows
+    # ... and the dominance answer of `download`: the file operation, its guards, and whether one dominates.
+    answers = decorator["feature.joern.dominance"]
+    assert isinstance(answers, list) and answers, decorator
+    assert any(answer.startswith("operation send_file(") and " file app.py line 14 method download" in answer for answer in answers)
+    assert all(answer.splitlines()[-1] in ("guard dominates yes", "guard dominates no") for answer in answers), answers
+    # A decorator line and a body line of one function are one subject.
+    assert _features(decorator) == _features(body)
+
+
+TS_NEST = """import * as fs from "fs";
+
+@Controller("files")
+export class FilesController {
+  @Get(":name")
+  @UseGuards(
+    AuthGuard,
+  )
+  read(@Param("name") name: string, @Req() req: any): string {
+    return fs.readFileSync("/var/files/" + req.query.name, "utf8");
+  }
+
+  @Get("raw")
+  @UseGuards(
+    (req: any) => fs.readFileSync("/etc/" + req.query.probe, "utf8"),
+  )
+  raw = (req: any): string => {
+    return fs.readFileSync("/var/raw/" + req.query.path, "utf8");
+  };
+}
+"""
+
+
+@pytest.mark.docker
+def test_a_decorated_typescript_method_and_field_receive_their_flows_in_the_image(tmp_path):
+    image, digest = _shipped_image()
+    root, change = repository(tmp_path, TS_NEST, lines=[[5, 5]], name="files.ts")
+    assert (root / "files.ts").stat().st_size == len(TS_NEST.encode("utf-8"))
+    # The method `read` (9-11, decorators from line 5) and the field `raw` whose value is an arrow (17-19, decorators
+    # from line 13, one of them holding an arrow of its own on line 15): a decorator line and a body line of each.
+    asks = [["files.ts", 5], ["files.ts", 10], ["files.ts", 13], ["files.ts", 18]]
+    method_decorator, method_body, field_decorator, field_body = rows = _image_rows(image, digest, root, change, asks)
+    # The instrument: the real engine started (a JVM takes seconds), read the tree, and exited 0 for each row.
+    for row in rows:
+        assert row["provenance.joern.ok"] is True, row
+        assert row["provenance.joern.exit_status"] == 0, row
+        assert row["provenance.joern.bytes_read"] > 0, row
+        assert row["provenance.joern.startup_seconds"] > 1.0, "a JVM takes seconds to start: this was no launch"
+        assert row["provenance.joern.query_seconds"] > 1.0, row
+        assert isinstance(row["feature.joern.dominance"], list), row
+    # The changed `@Get` line of the method is handed the method's flow: `req.query.name` into `readFileSync` on line 10.
+    flows = method_decorator["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, method_decorator
+    assert all(" file files.ts line 10 method read" in flow for flow in flows), flows
+    assert any("source req.query.name" in flow and "readFileSync(" in flow for flow in flows), flows
+    assert _features(method_decorator) == _features(method_body)
+    # The field's arrow gets its own flow on line 18, never the flow of the arrow inside its decorator (line 15).
+    flows = field_decorator["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, field_decorator
+    assert all(" file files.ts line 18 " in flow for flow in flows), flows
+    assert any("source req.query.path" in flow for flow in flows), flows
+    assert not any("req.query.probe" in flow for flow in flows), flows
+    assert _features(field_decorator) == _features(field_body)
+
+
+@pytest.mark.docker
+def test_a_commit_that_cannot_be_written_out_says_the_source_could_not_be_read_in_the_image(tmp_path):
+    image, digest = _shipped_image()
+    root, change = repository(tmp_path, PY_APP, extra={"data/blob.txt": "x" * 200_000}, lines=[[4, 4]], name="app.py")
+    # The instrument: the tree is there and readable; what fails is writing the commit out on a TMPDIR of 64 KiB.
+    assert (root / "app.py").stat().st_size > 0 and (root / "data" / "blob.txt").stat().st_size == 200_000
+    (row,) = _image_rows(
+        image, digest, root, change, [["app.py", 4]], env=("TMPDIR=/small",), options=("--tmpfs", "/small:rw,size=64k,mode=1777")
+    )
+    reason = row["provenance.joern.reason"]
+    assert row["provenance.joern.ok"] is False, row
+    assert reason.startswith("source_unreadable: the export needs ") and " and /small has " in reason, reason
+    assert row["feature.joern.flows"] == "source could not be read"
+    assert row["feature.joern.dominance"] == "source could not be read"
+    # No engine was pointed at an export that failed, and nothing was read into a graph.
+    assert row["provenance.joern.exit_status"] is None and row["provenance.joern.bytes_read"] == 0
+    assert row["provenance.joern.image_digest"] == digest
 
 
 PY_WEBAPP = """import os

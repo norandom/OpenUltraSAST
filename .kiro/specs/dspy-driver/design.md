@@ -314,4 +314,8 @@ Decided by the maintainer on 2026-12-06 (question menu), after the debug pass an
 8. **Image digest.** `OUSAST_ENGINE_IMAGE_DIGEST` is an assertion by whoever runs the producer. Task 4.1
    enforces it before E0: the image carries a stamp written at build time and the run refuses on a
    mismatch.
-
+9. **The frontend (changes "Boundary Commitments" for one task).** `joern-parse` picks the frontend by the
+   commit's majority language, so a Python file in a JS/TS-majority repository gets a JavaScript graph; in
+   the book this hits open-notebook (89eac04c and f0ca1382) and no other example. Task 2.7 passes the
+   declared language to `joern-parse` in `cpg/backend.py`, after task 2.4 and before E0. The backend's
+   digest is a key part, so the stored wrong-frontend failures are voided by the change.

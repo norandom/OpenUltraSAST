@@ -26,18 +26,24 @@ The joern producer's causes, and what each one means:
   resolved, cannot read as a clean result.
 * "language not supported" is a failure: the file's language has no `path` taint spec and no
   `access_control` dominance spec, so there is no question to ask.
+* "function not found in graph" is a failure (design.md, Amendment 3): the engine ran, exited 0
+  over a graph of nonzero bytes, and its own account says the graph does not hold the asked
+  subject. `provenance.joern.reason` names which account: "dominance_function_unresolved" (no
+  method of the asked file is the subject), "dominance_scope_empty" (the graph holds no method of
+  the file at all), "source_file_absent_from_graph" (the census does not list the file).
+* "source could not be read" is a failure (Amendment 3): the producer could not read the checkout,
+  or could not write its commit out for the engine; the reason is "source_unreadable: <what
+  failed>" (git or the file system in its own words, or the export's refusal).
 * "engine did not start" is the statement for every OTHER engine-side failure to deliver a usable
   run over the input: an engine that is not installed, one that exits nonzero, one whose census
-  cannot be read, a graph that holds no file at all (zero source bytes), a graph whose census does
-  not list the location's file, a build the backend refused by name, a source tree that could not
-  be read, a function the graph does not hold, and an answer that cannot be read as one. The
-  closed list has one statement for all of them and `provenance.joern.reason` names which one it
-  was ("engine_did_not_start", "engine_exit_1", "engine_undecodable" (output that is not UTF-8),
-  "no_source_bytes", "source_file_absent_from_graph", "engine_build_refused: <the backend's own words>",
-  "source_unreadable: <what failed>" (the checkout, or the export of its commit),
-  "taint_answer_not_a_list", "taint_inventory_missing", "taint_row_unlocated",
-  "dominance_answer_not_a_list", "dominance_context_missing", "dominance_scope_empty",
-  "dominance_function_unresolved", "dominance_row_unlocated", "engine_failure"). The two
+  cannot be read, a graph that holds no file at all (zero source bytes), a build the backend
+  refused by name, and an answer that cannot be read as one. The closed list has one statement for
+  all of them and `provenance.joern.reason` names which one it was ("engine_did_not_start",
+  "engine_did_not_start: no home directory for the engine (<the error>)" (TMPDIR refused the engine's
+  HOME; the checkout itself was read), "engine_exit_1", "engine_undecodable" (output that is not
+  UTF-8), "no_source_bytes", "engine_build_refused: <the backend's own words>", "taint_answer_not_a_list",
+  "taint_inventory_missing", "taint_row_unlocated", "dominance_answer_not_a_list",
+  "dominance_context_missing", "dominance_row_unlocated", "engine_failure"). The two
   `_row_unlocated` reasons are a row in the asked file whose own line is missing or -1, so it
   cannot be placed inside or outside the asked span.
 
@@ -46,22 +52,34 @@ answer about a superset of the question -- `filename.endsWith(file)` admits a tw
 same tail (`packages/x/src/index.ts` for `src/index.ts`, `webapp.py` for `app.py`), a name matches
 every method of that name in the file, and an empty name asks about the whole file -- so the
 producer never takes an answer as being about its question. The asked subject (`_Asked`) is the
-innermost `function` or `anonymous` source span holding the location; the name sent to both
-queries is that span's name for a `function` and empty for an `anonymous` one (a class method or
-an arrow in TypeScript). One validator (`_about`) decides for both columns: the row's file must be
-the asked file exactly (after `./` normalisation) and its line must lie in the span. A flow is
-placed by its sink (`sinkFile`, `sinkLine`); a dominance row by its carrier call (`viaFile`,
-`viaLine`) when `dominance.sc` filled them -- an operation of another module carried here by a
-call the asked function writes -- and by the operation (`opFile`, `opLine`) otherwise. The census
-is matched the same way: a file is in the graph only under its own path. Engine and source line
-spans differ at the end (pysrc gave `get` 5-8 for a source span of 5-6), so spans are compared by
-overlap or containment, never equality.
+`function` or `anonymous` source span of the function whose decorators hold the location, else the
+innermost such span holding it; the name sent to both queries is that span's name for a `function`
+and empty for an `anonymous` one (a class method or an arrow in TypeScript). One validator
+(`_about`) decides for both columns: the row's file must be the asked file exactly (after `./`
+normalisation) and its line must lie in the span. A flow is placed by its sink (`sinkFile`,
+`sinkLine`); a dominance row by its carrier call (`viaFile`, `viaLine`) when `dominance.sc` filled
+them -- an operation of another module carried here by a call the asked function writes -- and by
+the operation (`opFile`, `opLine`) otherwise. The census is matched the same way: a file is in the
+graph only under its own path. Engine and source line spans differ at the end (pysrc gave `get` 5-8
+for a source span of 5-6), so spans are compared by overlap or containment, never equality.
 
-OPEN MAINTAINER QUESTION: the scope of a module-level location (no function or anonymous span
-holds it). The interim rule is conservative: the subject is the file's lines outside every
-function and anonymous span, so a module-level location takes only rows whose line lies there and
-can never be credited with a function's flow. Whether a module-level change should instead own the
-flows of the functions it defines or calls is for the maintainer to decide.
+Decorator lines and module-level lines (design.md, Amendment 4, decided 2026-12-05). A source span
+starts at the `def` or at the method's name, never at the decorators written above it, so before
+task 2.5 a changed `@login_required` was a module-level location and read "no source-to-sink path"
+with an empty dominance answer while its function held both. A changed decorator line now belongs
+to the function it decorates: the subject is that function, asked by its name and span exactly as
+a line of its body is, so the two share one key; the decorators are part of the subject's content
+(`_subject_digest`), and rows are still placed by the function's own lines. The decorators are read
+from the same parser as the spans (`_decorated`): Python's `decorated_definition`, the decorators
+before a TypeScript method in its class body, and those of a TypeScript class field whose value is
+the function. Joern starts a decorated TypeScript method or accessor at its first decorator, not at its
+name, so `_resolved` also takes a method of the graph that starts among the subject's decorators and runs
+into its lines; a field that holds a function and a Python function start where the source span does
+(measured in the image, 2026-12-06). A class decorator decorates no function. Every other line outside every function and
+anonymous span keeps the module-level rule: the subject is the file's lines outside every such span,
+so a module-level location takes only rows whose line lies there and can never be credited with a
+function's flow. A row whose own line is a decorator line is such a row: the decorator call runs in
+the module, when the function is defined.
 
 Whether the asked subject is in the graph is read from the dominance answer, which is asked
 first and with `contextEvidence=true`: `dominance.sc` then appends a `context_summary` row and one
@@ -151,8 +169,8 @@ store is handed in, never opened here, and the module's `JOERN` has none, so it 
 A row's key is the sha256 over the closed input set and the question, read when the row is asked: the
 repository (the origin remote, as `memory.repo_key` names it) and the commit checked out, which names
 the export; the asked subject -- path, name, span and the file's spans -- with the digest of its content
-(the span's lines, or the whole file for a module-level subject, which the file's span structure
-decides); the asked file's language; what the graph is built from besides the tree, which a change, not
+(the span's lines with the decorators written above them, or the whole file for a module-level subject,
+which the file's span structure decides); the asked file's language; what the graph is built from besides the tree, which a change, not
 the tree, decides -- the language handed to `backend.build` (the changed files' dominant one, so one head
 is built by jssrc2cpg for one change and by joern-parse for another), the installed engine
 (`engine_runtime_identity`: every frontend for a build that can go through joern-parse, the declared one
@@ -161,10 +179,12 @@ setting; the constructed engine environment but for HOME and TMPDIR; per questio
 digests of the `.sc` file the backend runs, of the spec and of the parameters it is sent (`_requests`:
 `callDepth`, `parameterSources`, `contextEvidence` and the rest); the start-up scripts that shape the
 graph (`census.sc`, `overlay.sc`); the digests of this module and of `cpg/backend.py`, which build,
-render, send and read the questions; the image digest and the Joern version; the producer version.
-Any changed part is a miss; there is no other pruning. Two subjects of
-one file differ at least in their span, so they never share a key; two module-level locations of one
-file are one subject and share one. The engine's own graph cache is used as it is. The key names a
+render, send and read the questions; the image digest and the Joern version; the producer version
+(version 2 since task 2.5, whose statements and decorator subjects differ from version 1's for the same
+input, so no entry of version 1 is served). Any changed part is a miss; there is no other pruning. Two
+subjects of one file differ at least in their span, so they never share a key; two module-level
+locations of one file are one subject and share one, and so are a decorator line and a body line of one
+function. The engine's own graph cache is used as it is. The key names a
 commit, so a checkout that differs from it -- a modified tracked file, an untracked file, or a git
 that cannot say (`git status --porcelain --untracked-files=all`) -- turns the cache off for the
 change: "off_dirty_tree", nothing read and nothing written.
@@ -176,7 +196,11 @@ never in the row), and counts as bytes read the asked file it read to key the ro
 stored. A result: an ok row, rendered flows or "no source-to-sink path" with rendered dominance
 answers. A deterministic failure: a reason of `JOERN_STORED_FAILURES` -- the engine's own whole answer
 about the subject, given again for the same key -- with its cause statement in both columns, read back
-as the same failure (ok false, the stored reason, state "hit"). Either is stored only from clean
+as the same failure (ok false, the stored reason, state "hit"). The three reasons stated as "function
+not found in graph" are on that list: each is the engine's own account of a graph built from the keyed
+commit. No reason stated as "source could not be read" is: whether a checkout can be read, or its commit
+written out under TMPDIR, is the machine's state (permissions, a mount, free space), which no key part
+names (Amendment 2). Either is stored only from clean
 engine work: every invocation the row stands on (the revision's start-up and the row's own questions)
 came back "ok", over a graph of nonzero source bytes that the frontend dropped no file from. Any other
 failure, and any row over work that was not clean, is computed again on every run. Without a content
@@ -199,12 +223,13 @@ Known gaps outside this task, reported rather than papered over:
   path; the steps between source and sink are rendered as the engine printed them.
 * KNOWN GAP of task 2.2: `joern-parse` picks its frontend by the tree's majority language, not by the
   language it is handed, so a Python file of a repository whose committed files are mostly JavaScript or
-  TypeScript is graphed as JavaScript and its row fails "source_file_absent_from_graph" (stored: the same
-  commit gives it again). The export removes ignored and untracked files from that count, not committed
-  ones. Forcing the frontend needs `cpg/backend.py` (`joern-parse --language`, or the frontend directly)
-  and is the maintainer's decision.
+  TypeScript is graphed as JavaScript and its row fails "source_file_absent_from_graph", stated "function
+  not found in graph" (stored: the same commit gives it again). The export removes ignored and untracked
+  files from that count, not committed ones. Forcing the frontend needs `cpg/backend.py` (`joern-parse
+  --language`, or the frontend directly) and is the maintainer's decision.
 
-Every reason above maps to an existing statement of the closed list; none adds one.
+Every reason above maps to one statement of the closed list (`_cause_statement`). The list is the four
+statements of design.md "Producer `joern`" and the two of Amendment 3 (task 2.5).
 """
 
 from __future__ import annotations
@@ -239,6 +264,7 @@ from ..model.dominance import request_params as dominance_params
 from ..model.specs import DominanceSpec, TaintSpec, dominance_specs, taint_specs
 from ..model.taint import request_params as taint_params
 from ..preprocess import detect_language
+from ..semantic.cst import parse_function_nodes
 from .producers import Change, Context, Producer, _Absent
 from .prover import ProverResult, prove_change
 
@@ -255,9 +281,19 @@ _CAUSE_BY_REASON = {
 }
 _PROVER_RESULT_KEY = "prover_result"
 
-JOERN_VERSION = "1"
+# Version 2 (task 2.5): a failure to find the asked subject in the graph and an unreadable source have statements of
+# their own, and a changed decorator line is asked as the function it decorates. Rows and stored entries of version 1
+# say otherwise for the same input; the version is a key part, so none of them is served.
+JOERN_VERSION = "2"
 JOERN_COLUMNS = ("flows", "dominance")
-JOERN_CAUSES = ("no source-to-sink path", "language not supported", "engine did not start", "engine timed out")
+JOERN_CAUSES = (
+    "no source-to-sink path",
+    "language not supported",
+    "engine did not start",
+    "engine timed out",
+    "function not found in graph",
+    "source could not be read",
+)
 JOERN_IMAGE_ENV = "OUSAST_ENGINE_IMAGE_DIGEST"
 _ENGINE_KEY = "joern_engine"
 _QUERY_SCRIPTS = frozenset({"taint.sc", "dominance.sc"})
@@ -551,18 +587,32 @@ def _failure_reason(meter: _EngineMeter, since: int = 0, refused: str = "") -> s
     return "engine_failure"
 
 
+# The reasons stated as "function not found in graph": the engine ran over a graph of nonzero bytes, and its own
+# account says the graph does not hold the asked subject -- no method of the file is it, the file has no method at
+# all, or the census does not list the file.
+_NOT_IN_GRAPH = frozenset({"dominance_function_unresolved", "dominance_scope_empty", "source_file_absent_from_graph"})
+# The reason stated as "source could not be read", with what failed after the colon: the checkout (git, the file
+# system) or the export of its commit.
+_SOURCE_UNREADABLE = "source_unreadable"
+
+
 def _cause_statement(reason: str) -> str:
     """The closed-list statement a failure hands the driver in place of a result.
 
-    Every engine-side failure to deliver a usable run over the input is stated as "engine did not
-    start" -- the closed list has one statement for all of them -- and `provenance.joern.reason`
-    names which one it was. Timeouts are the one engine failure the list names separately.
+    A timeout, an unsupported language, a subject the graph does not hold (`_NOT_IN_GRAPH`) and a source the
+    producer could not read (`source_unreadable: ...`) each have their own statement. Every other failure to
+    deliver a usable run over the input is stated as "engine did not start", and `provenance.joern.reason`
+    names which one it was.
     """
     if reason == "language_unsupported":
-        return "language not supported"
+        return JOERN_CAUSES[1]
     if reason == "engine_timeout":
-        return "engine timed out"
-    return "engine did not start"
+        return JOERN_CAUSES[3]
+    if reason in _NOT_IN_GRAPH:
+        return JOERN_CAUSES[4]
+    if reason.startswith(f"{_SOURCE_UNREADABLE}: "):
+        return JOERN_CAUSES[5]
+    return JOERN_CAUSES[2]
 
 
 def _version_text() -> str | None:
@@ -729,12 +779,17 @@ def _build_session(root: Path, ctx: Context) -> _EngineSession:
     try:
         root = session.build_root = _build_root(root, ctx)
     except _ExportRefused as error:
-        session.reason = f"source_unreadable: {error}"
+        session.reason = f"{_SOURCE_UNREADABLE}: {error}"
         return session
     # The injected runner skips the backend's own environment, so the meter hands on the constructed one: the
     # heap in `JAVA_TOOL_OPTIONS` reaches the forked worker JVM that the `-J` flag does not, and nothing else
     # of this process reaches any engine process.
-    meter.environment = _session_environment(backend, ctx)
+    try:
+        meter.environment = _session_environment(backend, ctx)
+    except OSError as error:
+        # The checkout was read; what failed is the engine's HOME under TMPDIR, so no engine process is started.
+        session.reason = f"engine_did_not_start: no home directory for the engine ({type(error).__name__}: {error})"[:240]
+        return session
     result = backend.build(root, language=_build_language(ctx))
     if result is None:
         session.reason = _failure_reason(meter, refused=backend.last_failure)
@@ -777,10 +832,13 @@ _SCOPED_KINDS = ("function", "anonymous")
 class _Asked:
     """The subject of one row's two questions: a file, and the span of the changed code in it.
 
-    `start` and `end` are the innermost `function` or `anonymous` source span holding the location;
-    `name` is that span's name for a `function` and empty otherwise, and it is what both queries are
-    sent. With no such span the location is module-level: `start` and `end` are None and `spans`
-    lists every function and anonymous span of the file, whose lines are then outside the subject.
+    `start` and `end` are the `function` or `anonymous` source span of the function whose decorators
+    hold the location (design.md, Amendment 4), else the innermost such span holding it; `name` is that
+    span's name for a `function` and empty otherwise, and it is what both queries are sent. `head` is
+    where the subject's text starts: its first decorator line, or `start` when none is written above it.
+    Rows are still placed by `start` and `end`, the function's own lines. With no such span the location
+    is module-level: `start`, `end` and `head` are None and `spans` lists every function and anonymous
+    span of the file, whose lines are then outside the subject.
     """
 
     path: str
@@ -788,18 +846,90 @@ class _Asked:
     start: int | None
     end: int | None
     spans: tuple[tuple[int, int], ...] = ()
+    head: int | None = None
+
+
+# Decorators (design.md, Amendment 4). A source span starts at the `def` or at the method's name, never at the
+# decorators written above it: Python's tree holds them beside the function in a `decorated_definition`, TypeScript's
+# beside the method in the class body, and a TypeScript class field holds those of the arrow function that is its
+# value. A JavaScript method holds its own, so its span already starts at them.
+_DECORATOR = "decorator"
+_DECORATED_HOLDERS = frozenset({"decorated_definition", "public_field_definition", "field_definition"})
+_DECORATORS_KEY = "joern_decorators"
+
+
+@dataclass(frozen=True)
+class _Decorated:
+    """A function with decorators written above it: the first decorator line, and the function's own first and last."""
+
+    first: int
+    start: int
+    end: int
+
+
+def _decorators_above(node: Any) -> int | None:
+    """The first line of the decorators written above a function's syntax node, or None when none is.
+
+    They are the decorators of the node itself, of the node that holds it with them (`_DECORATED_HOLDERS`), and the
+    decorators directly before that holder among its siblings, comments between them allowed.
+    """
+    holder = node.parent if node.parent is not None and node.parent.type in _DECORATED_HOLDERS else node
+    owners = (node,) if holder is node else (holder, node)
+    found = [child for owner in owners for child in owner.named_children if child.type == _DECORATOR]
+    sibling = holder.prev_named_sibling
+    while sibling is not None and sibling.type in (_DECORATOR, "comment"):
+        if sibling.type == _DECORATOR:
+            found.append(sibling)
+        sibling = sibling.prev_named_sibling
+    start = int(node.start_point[0]) + 1
+    first = min((int(decorator.start_point[0]) + 1 for decorator in found), default=start)
+    return first if first < start else None
+
+
+def _decorated(path: str, ctx: Context) -> tuple[_Decorated, ...]:
+    """The functions of `path` with decorators written above them, once per file and change.
+
+    Read from the same parser as the source spans (`semantic.cst`); a file without a grammar, or one the parser
+    rejects, has none, and its decorator lines keep the module-level rule.
+    """
+    found: dict[str, tuple[_Decorated, ...]] = ctx.__dict__.setdefault(_DECORATORS_KEY, {})
+    if path not in found:
+        language = source.canonical_language(detect_language(ctx.root / path))
+        decorated = []
+        for node in parse_function_nodes(path, ctx.read(path), language):
+            first = _decorators_above(node)
+            if first is not None:
+                decorated.append(_Decorated(first, int(node.start_point[0]) + 1, int(node.end_point[0]) + 1))
+        found[path] = tuple(decorated)
+    return found[path]
+
+
+def _innermost(spans: Sequence[source.FunctionRange]) -> source.FunctionRange | None:
+    return min(spans, key=lambda candidate: candidate.end - candidate.start) if spans else None
+
+
+def _subject_span(line: int, scoped: Sequence[source.FunctionRange], decorated: Sequence[_Decorated]) -> source.FunctionRange | None:
+    """The span the question is about: the function whose decorators hold `line`, else the innermost span holding it.
+
+    A decorator line belongs to the function it decorates (Amendment 4), even when another function's span holds it
+    (a decorated function nested in another, an arrow written inside a decorator's arguments).
+    """
+    owners = {(item.start, item.end) for item in decorated if item.first <= line < item.start}
+    by_decorator = _innermost([span for span in scoped if (span.start, span.end) in owners])
+    return by_decorator or _innermost([span for span in scoped if span.start <= line <= span.end])
 
 
 def _asked(path: str, line: int, ctx: Context) -> _Asked:
     """The asked subject of `path:line`, from the source's own ranges (the producer's question, not the engine's)."""
     scoped = [span for span in ctx.ranges(path) if span.kind in _SCOPED_KINDS]
     spans = tuple((span.start, span.end) for span in scoped)
-    holding = [span for span in scoped if span.start <= line <= span.end]
+    decorated = _decorated(path, ctx)
     normalised = path.removeprefix("./")
-    if not holding:
+    span = _subject_span(line, scoped, decorated)
+    if span is None:
         return _Asked(normalised, "", None, None, spans)
-    span = min(holding, key=lambda candidate: candidate.end - candidate.start)
-    return _Asked(normalised, span.name if span.kind == "function" else "", span.start, span.end, spans)
+    head = min((item.first for item in decorated if (item.start, item.end) == (span.start, span.end)), default=span.start)
+    return _Asked(normalised, span.name if span.kind == "function" else "", span.start, span.end, spans, head)
 
 
 def _line(value: object) -> int | None:
@@ -860,7 +990,11 @@ def _resolved(asked: _Asked, rows: Sequence[Mapping[str, object]]) -> None:
     A `context_method` row counts only with the asked file's exact path and a `[startLine, endLine]`
     that overlaps the asked span (engine and source end lines differ, so never equality). For a named
     span its `function` must be the name; for an anonymous span its `startLine` must lie inside the
-    span. At module level any method of the exact file will do. An operation row's `opMethod` is the
+    span, or among the subject's decorators (`[head, start)`): Joern starts a decorated TypeScript
+    method or accessor at its first decorator (measured in the image, 2026-12-06: `read` 5-11 for a
+    method named on line 9). The overlap still holds such a row to the method's own lines, so an arrow
+    written inside a decorator's arguments, which ends before the method starts, never resolves it.
+    At module level any method of the exact file will do. An operation row's `opMethod` is the
     script's attribution, not the graph's account of what it holds, and does not resolve anything.
     """
     methods = [row for row in rows if row.get("kind") == "context_method" and str(row.get("path", "")).removeprefix("./") == asked.path]
@@ -868,13 +1002,14 @@ def _resolved(asked: _Asked, rows: Sequence[Mapping[str, object]]) -> None:
         if methods:
             return
         raise _Absent("dominance_function_unresolved")
+    first = asked.start if asked.head is None else min(asked.head, asked.start)
     for row in methods:
         start, end = _line(row.get("startLine")), _line(row.get("endLine"))
         if start is None or end is None or start > asked.end or end < asked.start:
             continue
         if asked.name and str(row.get("function", "")) == asked.name:
             return
-        if not asked.name and asked.start <= start <= asked.end:
+        if not asked.name and first <= start <= asked.end:
             return
     raise _Absent("dominance_function_unresolved")
 
@@ -1390,14 +1525,17 @@ def _build_root(root: Path, ctx: Context) -> Path:
 
 
 def _subject_digest(asked: _Asked, text: str) -> str:
-    """The digest of the asked subject's own source: its span's lines, or the whole file at module level.
+    """The digest of the asked subject's own source: its lines with the decorators written above them, or the whole
+    file at module level.
 
-    A module-level subject is the file's lines outside every function and anonymous span, so the file's
-    whole span structure decides it, and its digest is the whole file's.
+    A function's decorators are part of the question about it (Amendment 4): an edited `@login_required` over the same
+    span is other content. A module-level subject is the file's lines outside every function and anonymous span, so
+    the file's whole span structure decides it, and its digest is the whole file's.
     """
     if asked.start is None or asked.end is None:
         return _sha256(text.encode("utf-8"))
-    return _sha256("\n".join(text.splitlines()[asked.start - 1 : asked.end]).encode("utf-8"))
+    first = asked.start if asked.head is None else asked.head
+    return _sha256("\n".join(text.splitlines()[first - 1 : asked.end]).encode("utf-8"))
 
 
 def _question(family: str, query: str, spec: object, params: Mapping[str, object], queries: Path) -> dict[str, object]:
@@ -1752,7 +1890,7 @@ def _unreadable_source(error: subprocess.CalledProcessError | OSError) -> str:
         detail = f"{command} exited {error.returncode}" + (f": {said[:160]}" if said else "")
     else:
         detail = f"{type(error).__name__}: {error}"[:200]
-    return f"source_unreadable: {detail}"
+    return f"{_SOURCE_UNREADABLE}: {detail}"
 
 
 def _query_seconds(ctx: Context) -> float:
