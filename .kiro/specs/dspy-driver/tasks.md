@@ -49,7 +49,7 @@ by a green test.
   - _Requirements: 2.2, 2.3, 2.5_
   - _Design: Amendments 3 and 4_
   - _Depends: 2.3_
-- [ ] 2.6 Split the annotations module
+- [x] 2.6 Split the annotations module
   - `hunt/annotations.py` becomes the trace producer, the Joern producer and the cache, with no change of behaviour; the tests follow
   - Done when the whole hunt selection and the in-image tests pass unchanged in their assertions, and the public names other modules import still resolve
   - _Design: Amendment 6_
@@ -169,3 +169,13 @@ by a green test.
   not start", and a Python-side OSError inside `backend.build` reads "source could not be read"; (e) the old
   cause list still stands in requirements.md 2.3, design.md "Producer `joern`" and brief.md; (f) a changed
   line inside an arrow written in a decorator's arguments is asked as the decorated function.
+- 2.6 (2026-12-06): approved on the first review. `hunt/annotations.py` is the package `hunt/annotations/`
+  (trace_producer, shared, engine_edge, commit_export, engine_session, asked_subject, engine_answers,
+  engine_row, cache_key, cache), tests in `tests/test_hunt_annotations_*.py` with
+  `tests/hunt_annotations_fixtures.py`. The one change of behaviour: the cache key gains the part `modules`,
+  the digest of every module of the package, listed by the package itself. Names several parts read are
+  read as `shared.NAME`; a test patches `shared`, never the copies the package re-exports.
+- 2.6, open: `test_a_changed_key_part_is_a_miss[language]` and `[family]` do not isolate their key part
+  (so before the split too); `cpg/session.py`, `cpg/artifact.py` and `hunt/producers.py` are on the Joern
+  path and not in the key (so before the split too; for the maintainer); the "File Structure Plan" of
+  design.md still names the single file.

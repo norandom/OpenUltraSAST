@@ -1,0 +1,690 @@
+"""The joern producer in the shipped image: the real engine, the cache, the process edge."""
+
+import hashlib
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+from hunt_annotations_fixtures import (
+    PY_APP,
+    PY_DECORATED,
+    PY_VIEWS,
+    TS_CLEAN_MAIN,
+    TS_DUP,
+    TS_VULN_MAIN,
+    _cached_tree,
+    _decorator_change,
+    _features,
+    _ignored_checkout,
+    repository,
+)
+
+from openultrasast.hunt import annotations as module
+
+TS_APP = """import * as fs from "fs";
+
+export function readConfig(req: any, res: any): void {
+  const name: string = req.query.name;
+  const data: string = fs.readFileSync("/var/config/" + name, "utf8");
+  res.send(data);
+}
+"""
+
+
+PY_CLEAN_DOWNLOAD = """def download(request):
+    return "hello"
+"""
+
+
+# ---- the engine tests: the shipped image ----
+
+IMAGE = "openultrasast:dev"
+
+
+_ROW_BEGIN = "---JOERN-ROW-BEGIN---"
+
+
+_ROW_END = "---JOERN-ROW-END---"
+
+
+_IMAGE_DRIVER = """import json
+import os
+import sys
+import time
+from pathlib import Path
+
+from openultrasast.hunt.annotations import JOERN
+from openultrasast.hunt.producers import Context
+
+mode = sys.argv[4]
+if mode == "unresolved":
+    # Ask the real engine about a function name the graph does not hold.
+    # The span stays the real one, so only the name is wrong; it is what both queries are sent.
+    import dataclasses
+
+    from openultrasast.hunt.annotations import asked_subject
+
+    # The row and the cache key both read the subject through `asked_subject`, so this replaces it for both.
+    real_asked = asked_subject._asked
+    asked_subject._asked = lambda path, line, ctx: dataclasses.replace(real_asked(path, line, ctx), name="no_such_function")
+if mode == "fail":
+    shim = Path("/tmp/failing-engine")
+    shim.mkdir()
+    for name in ("joern", "joern-parse", "pysrc2cpg", "jssrc2cpg"):
+        binary = shim / name
+        binary.write_text(
+            "#!/bin/sh\\n"
+            'for argument in "$@"; do\\n'
+            '  if [ "$argument" = "--help" ]; then\\n'
+            "    exit 0\\n"
+            "  fi\\n"
+            "done\\n"
+            "exit 1\\n"
+        )
+        binary.chmod(0o755)
+    os.environ["PATH"] = str(shim) + ":" + os.environ["PATH"]
+
+change = json.loads(sys.argv[1])
+root = Path("/case")
+if mode == "rows":
+    # Several locations over one graph: one shared Context, so the head revision is built once.
+    import hashlib
+
+    from openultrasast.hunt import annotations
+
+    context = Context(root, change)
+    row = {
+        "rows": [JOERN.compute(root, change, path, int(line), context) for path, line in json.loads(sys.argv[2])],
+        # The code that ran: an image built before the edit would answer with the old producer. Every module of
+        # the producer's package, by file name, so a stale copy of any one of them is seen.
+        "_module_sha256": {
+            path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(Path(annotations.__file__).parent.glob("*.py"))
+        },
+    }
+else:
+    row = JOERN.compute(root, change, sys.argv[2], int(sys.argv[3]), Context(root, change))
+if mode == "timeout":
+    # Every live process whose command line names java, after a grace long enough for a SIGKILL to
+    # land and short enough to see a leak: a leaked census JVM measured on 2026-12-05 lived on for
+    # about seven seconds after the row, a leaked query JVM for as long as its query runs.
+    def javas():
+        found = []
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit() or int(entry.name) == os.getpid():
+                continue
+            try:
+                state = (entry / "stat").read_text().rsplit(")", 1)[1].split()[0]
+                argv = (entry / "cmdline").read_bytes().replace(b"\\0", b" ").decode(errors="replace")
+            except (OSError, IndexError):
+                continue
+            if state != "Z" and "java" in argv:
+                found.append(entry.name + " " + argv[:200])
+        return found
+    deadline = time.monotonic() + 2
+    while javas() and time.monotonic() < deadline:
+        time.sleep(0.5)
+    row["_java_processes"] = javas()
+print("---JOERN-ROW-BEGIN---")
+print(json.dumps(row, sort_keys=True))
+print("---JOERN-ROW-END---")
+"""
+
+
+def _package_sha256():
+    """Every module of the producer's package on disk by file name, with its sha256: what the image must hold."""
+    package = Path(module.__file__).parent
+    return {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(package.glob("*.py"))}
+
+
+def _shipped_image():
+    """The shipped image and its digest, or a skip naming the cause when there is no image to run."""
+    try:
+        done = subprocess.run(
+            ["docker", "image", "inspect", "--format", "{{.Id}}", IMAGE], capture_output=True, text=True, timeout=60, check=False
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        pytest.skip(f"no docker daemon to run the shipped image: {error}")
+    if done.returncode != 0:
+        pytest.skip(f"the {IMAGE} image is absent: {(done.stderr or '').strip()[:160]}")
+    return IMAGE, done.stdout.strip()
+
+
+def _row_from_image(image, digest, root, change, path, line, mode, env=(), options=()):
+    """Run the joern producer inside the shipped image against the fixture mounted at /case; return its row.
+
+    `env` items are `NAME=value` set in the container, after the defaults; `options` are more `docker run` options.
+    """
+    extra = [*options, *(part for item in env for part in ("-e", item))]
+    command = [
+        "docker",
+        "run",
+        "--rm",
+        "-i",
+        "--init",
+        "--network",
+        "none",
+        "--memory",
+        "4g",
+        "--entrypoint",
+        "python",
+        "-v",
+        f"{root}:/case:ro",
+        "-e",
+        f"OUSAST_ENGINE_IMAGE_DIGEST={digest}",
+        "-e",
+        "TMPDIR=/tmp",
+        *extra,
+        image,
+        "-",
+        json.dumps(change),
+        path,
+        str(line),
+        mode,
+    ]
+    done = subprocess.run(command, input=_IMAGE_DRIVER, capture_output=True, text=True, timeout=2400, check=False)
+    tail = ((done.stdout or "") + (done.stderr or ""))[-2000:]
+    assert done.returncode == 0, f"the in-image producer run exited {done.returncode}:\n{tail}"
+    assert _ROW_BEGIN in (done.stdout or "") and _ROW_END in (done.stdout or ""), tail
+    payload = done.stdout.split(_ROW_BEGIN, 1)[1].split(_ROW_END, 1)[0].strip()
+    return json.loads(payload)
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize(
+    ("name", "path", "line", "source_text", "sink_text"),
+    [
+        ("python", "app.py", 4, "request.args", "open("),
+        ("typescript", "handler.ts", 3, "req.query", "readFileSync("),
+    ],
+)
+def test_the_shipped_image_yields_a_nonempty_flow(name, path, line, source_text, sink_text, tmp_path):
+    image, digest = _shipped_image()
+    root, change = repository(tmp_path, PY_APP if name == "python" else TS_APP, lines=[[line, line]], name=path)
+    row = _row_from_image(image, digest, root, change, path, line, "run")
+    flows = row["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, row
+    assert source_text in flows[0] and sink_text in flows[0]
+    assert "sanitized no" in flows[0]
+    assert row["provenance.joern.ok"] is True
+    assert row["provenance.joern.image_digest"] == digest
+    assert row["provenance.joern.bytes_read"] > 0
+    assert row["provenance.joern.exit_status"] == 0
+    # A JVM takes seconds to start: a time under one second is a failed launch, not a fast one.
+    assert row["provenance.joern.startup_seconds"] > 1.0
+    assert row["provenance.joern.query_seconds"] > 1.0
+    assert isinstance(row["provenance.joern.joern_version"], str) and row["provenance.joern.joern_version"]
+    assert isinstance(row["feature.joern.dominance"], list)
+
+
+@pytest.mark.docker
+def test_an_engine_made_to_exit_nonzero_fails_the_annotation_in_the_image(tmp_path):
+    image, digest = _shipped_image()
+    root, change = repository(tmp_path, PY_APP, lines=[[4, 4]], name="app.py")
+    row = _row_from_image(image, digest, root, change, "app.py", 4, "fail")
+    assert row["provenance.joern.ok"] is False
+    assert row["provenance.joern.reason"] == "engine_exit_1"
+    assert row["provenance.joern.exit_status"] == 1
+    assert row["feature.joern.flows"] == "engine did not start"
+    assert row["feature.joern.dominance"] == "engine did not start"
+    assert row["provenance.joern.image_digest"] == digest
+
+
+@pytest.mark.docker
+def test_a_timed_out_engine_leaves_no_jvm_running_in_the_image(tmp_path):
+    image, digest = _shipped_image()
+    root, change = repository(tmp_path, PY_APP, lines=[[4, 4]], name="app.py")
+    row = _row_from_image(image, digest, root, change, "app.py", 4, "timeout", env=("OPENULTRASAST_CPG_QUERY_TIMEOUT=3",))
+    assert row["provenance.joern.ok"] is False
+    assert row["provenance.joern.reason"] == "engine_timeout"
+    assert row["feature.joern.flows"] == "engine timed out"
+    assert row["feature.joern.dominance"] == "engine timed out"
+    assert row["_java_processes"] == [], "a JVM survived the timeout"
+
+
+@pytest.mark.docker
+def test_the_real_engine_asked_about_an_absent_function_fails_the_annotation(tmp_path):
+    image, digest = _shipped_image()
+    root, change = repository(tmp_path, PY_APP, lines=[[4, 4]], name="app.py")
+    row = _row_from_image(image, digest, root, change, "app.py", 4, "unresolved")
+    assert row["provenance.joern.ok"] is False, row
+    assert row["provenance.joern.reason"].endswith("_function_unresolved"), row["provenance.joern.reason"]
+    assert row["feature.joern.flows"] == "function not found in graph"
+    assert row["feature.joern.dominance"] == "function not found in graph"
+    assert row["provenance.joern.bytes_read"] > 0
+
+
+CLEAN_APP = """def greet(request):
+    return "hello"
+"""
+
+
+@pytest.mark.docker
+def test_the_real_engine_reads_a_clean_resolved_function_as_no_path(tmp_path):
+    image, digest = _shipped_image()
+    root, change = repository(tmp_path, CLEAN_APP, lines=[[2, 2]], name="app.py")
+    row = _row_from_image(image, digest, root, change, "app.py", 2, "run")
+    assert row["provenance.joern.ok"] is True, row
+    assert row["feature.joern.flows"] == "no source-to-sink path"
+    assert row["feature.joern.dominance"] == []
+    assert row["provenance.joern.bytes_read"] > 0
+
+
+def _image_rows(image, digest, root, change, asks, **kwargs):
+    """The rows of `asks` from one run of the shipped image, after proving the image holds the producer on disk."""
+    answer = _row_from_image(image, digest, root, change, json.dumps(asks), 0, "rows", **kwargs)
+    on_disk = _package_sha256()
+    assert answer["_module_sha256"] == on_disk, "the image holds an older producer: rebuild it from HEAD"
+    assert len(answer["rows"]) == len(asks)
+    return answer["rows"]
+
+
+@pytest.mark.docker
+def test_a_changed_auth_decorator_receives_its_functions_answers_in_the_image(tmp_path):
+    image, digest = _shipped_image()
+    root, change = _decorator_change(tmp_path)
+    assert (root / "app.py").stat().st_size == len(PY_DECORATED.encode("utf-8"))
+    decorator, body = _image_rows(image, digest, root, change, [["app.py", 11], ["app.py", 13]])
+    # The instrument: the real engine started (a JVM takes seconds), read the tree, and exited 0 for each row.
+    for row in (decorator, body):
+        assert row["provenance.joern.ok"] is True, row
+        assert row["provenance.joern.exit_status"] == 0, row
+        assert row["provenance.joern.bytes_read"] > 0, row
+        assert row["provenance.joern.startup_seconds"] > 1.0, "a JVM takes seconds to start: this was no launch"
+        assert row["provenance.joern.query_seconds"] > 1.0, row
+    # The changed `@login_required` line is handed the flow of `download`, its source and its sink at line 14.
+    flows = decorator["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, decorator
+    assert all(" file app.py line 14 method download" in flow for flow in flows), flows
+    assert any("request.args" in flow and "send_file(" in flow for flow in flows), flows
+    # ... and the dominance answer of `download`: the file operation, its guards, and whether one dominates.
+    answers = decorator["feature.joern.dominance"]
+    assert isinstance(answers, list) and answers, decorator
+    assert any(answer.startswith("operation send_file(") and " file app.py line 14 method download" in answer for answer in answers)
+    assert all(answer.splitlines()[-1] in ("guard dominates yes", "guard dominates no") for answer in answers), answers
+    # A decorator line and a body line of one function are one subject.
+    assert _features(decorator) == _features(body)
+
+
+TS_NEST = """import * as fs from "fs";
+
+@Controller("files")
+export class FilesController {
+  @Get(":name")
+  @UseGuards(
+    AuthGuard,
+  )
+  read(@Param("name") name: string, @Req() req: any): string {
+    return fs.readFileSync("/var/files/" + req.query.name, "utf8");
+  }
+
+  @Get("raw")
+  @UseGuards(
+    (req: any) => fs.readFileSync("/etc/" + req.query.probe, "utf8"),
+  )
+  raw = (req: any): string => {
+    return fs.readFileSync("/var/raw/" + req.query.path, "utf8");
+  };
+}
+"""
+
+
+@pytest.mark.docker
+def test_a_decorated_typescript_method_and_field_receive_their_flows_in_the_image(tmp_path):
+    image, digest = _shipped_image()
+    root, change = repository(tmp_path, TS_NEST, lines=[[5, 5]], name="files.ts")
+    assert (root / "files.ts").stat().st_size == len(TS_NEST.encode("utf-8"))
+    # The method `read` (9-11, decorators from line 5) and the field `raw` whose value is an arrow (17-19, decorators
+    # from line 13, one of them holding an arrow of its own on line 15): a decorator line and a body line of each.
+    asks = [["files.ts", 5], ["files.ts", 10], ["files.ts", 13], ["files.ts", 18]]
+    method_decorator, method_body, field_decorator, field_body = rows = _image_rows(image, digest, root, change, asks)
+    # The instrument: the real engine started (a JVM takes seconds), read the tree, and exited 0 for each row.
+    for row in rows:
+        assert row["provenance.joern.ok"] is True, row
+        assert row["provenance.joern.exit_status"] == 0, row
+        assert row["provenance.joern.bytes_read"] > 0, row
+        assert row["provenance.joern.startup_seconds"] > 1.0, "a JVM takes seconds to start: this was no launch"
+        assert row["provenance.joern.query_seconds"] > 1.0, row
+        assert isinstance(row["feature.joern.dominance"], list), row
+    # The changed `@Get` line of the method is handed the method's flow: `req.query.name` into `readFileSync` on line 10.
+    flows = method_decorator["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, method_decorator
+    assert all(" file files.ts line 10 method read" in flow for flow in flows), flows
+    assert any("source req.query.name" in flow and "readFileSync(" in flow for flow in flows), flows
+    assert _features(method_decorator) == _features(method_body)
+    # The field's arrow gets its own flow on line 18, never the flow of the arrow inside its decorator (line 15).
+    flows = field_decorator["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, field_decorator
+    assert all(" file files.ts line 18 " in flow for flow in flows), flows
+    assert any("source req.query.path" in flow for flow in flows), flows
+    assert not any("req.query.probe" in flow for flow in flows), flows
+    assert _features(field_decorator) == _features(field_body)
+
+
+@pytest.mark.docker
+def test_a_commit_that_cannot_be_written_out_says_the_source_could_not_be_read_in_the_image(tmp_path):
+    image, digest = _shipped_image()
+    root, change = repository(tmp_path, PY_APP, extra={"data/blob.txt": "x" * 200_000}, lines=[[4, 4]], name="app.py")
+    # The instrument: the tree is there and readable; what fails is writing the commit out on a TMPDIR of 64 KiB.
+    assert (root / "app.py").stat().st_size > 0 and (root / "data" / "blob.txt").stat().st_size == 200_000
+    (row,) = _image_rows(
+        image, digest, root, change, [["app.py", 4]], env=("TMPDIR=/small",), options=("--tmpfs", "/small:rw,size=64k,mode=1777")
+    )
+    reason = row["provenance.joern.reason"]
+    assert row["provenance.joern.ok"] is False, row
+    assert reason.startswith("source_unreadable: the export needs ") and " and /small has " in reason, reason
+    assert row["feature.joern.flows"] == "source could not be read"
+    assert row["feature.joern.dominance"] == "source could not be read"
+    # No engine was pointed at an export that failed, and nothing was read into a graph.
+    assert row["provenance.joern.exit_status"] is None and row["provenance.joern.bytes_read"] == 0
+    assert row["provenance.joern.image_digest"] == digest
+
+
+PY_WEBAPP = """import os
+
+
+def download(request):
+    name = request.args.get("name")
+    return open(os.path.join("/var/files", name)).read()
+"""
+
+
+def _rows_from_image(tmp_path, files, asks):
+    """The joern producer's rows for several locations of one tree, from one run of the shipped image."""
+    image, digest = _shipped_image()
+    (first, text), *rest = files.items()
+    (tmp_path / first).parent.mkdir(parents=True, exist_ok=True)
+    root, change = repository(tmp_path, text, extra=dict(rest), name=first)
+    change["files"] = [{"path": path, "head_lines": [[1, len(body.splitlines())]]} for path, body in files.items()]
+    # Prove the instrument reads its input: every asked file is on disk, nonempty, before the image runs.
+    for path, _ in asks:
+        assert (root / path).stat().st_size > 0, path
+    answer = _row_from_image(image, digest, root, change, json.dumps(asks), 0, "rows")
+    on_disk = _package_sha256()
+    assert answer["_module_sha256"] == on_disk, "the image holds an older producer: rebuild it from HEAD"
+    rows = answer["rows"]
+    assert len(rows) == len(asks)
+    for row in rows:
+        assert row["provenance.joern.bytes_read"] > 0, row
+        assert row["provenance.joern.exit_status"] == 0, row
+    return rows
+
+
+@pytest.mark.docker
+def test_the_real_engine_keeps_twin_files_and_anonymous_spans_apart(tmp_path):
+    files = {"dup.ts": TS_DUP, "src/index.ts": TS_CLEAN_MAIN, "packages/x/src/index.ts": TS_VULN_MAIN}
+    twin, first, vulnerable = _rows_from_image(tmp_path, files, [["src/index.ts", 2], ["dup.ts", 5], ["dup.ts", 11]])
+    assert twin["provenance.joern.ok"] is True, twin
+    assert twin["feature.joern.flows"] == "no source-to-sink path"
+    assert first["provenance.joern.ok"] is True, first
+    assert first["feature.joern.flows"] == "no source-to-sink path"
+    assert vulnerable["provenance.joern.ok"] is True, vulnerable
+    flows = vulnerable["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, vulnerable
+    assert all(" file dup.ts line 12 " in flow for flow in flows), flows
+
+
+@pytest.mark.docker
+def test_the_real_engine_keeps_same_tail_files_and_same_names_apart(tmp_path):
+    files = {"app.py": PY_CLEAN_DOWNLOAD, "webapp.py": PY_WEBAPP, "views.py": PY_VIEWS}
+    clean, first, vulnerable = _rows_from_image(tmp_path, files, [["app.py", 2], ["views.py", 6], ["views.py", 11]])
+    assert clean["provenance.joern.ok"] is True, clean
+    assert clean["feature.joern.flows"] == "no source-to-sink path"
+    assert first["provenance.joern.ok"] is True, first
+    assert first["feature.joern.flows"] == "no source-to-sink path"
+    assert vulnerable["provenance.joern.ok"] is True, vulnerable
+    flows = vulnerable["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, vulnerable
+    assert all(" file views.py line 12 " in flow for flow in flows), flows
+
+
+# The cached producer in the image, over a store mounted at /store. Every process the producer starts is
+# recorded at `subprocess.Popen`, which both the engine's process edge and `subprocess.run` go through: its name,
+# and for a process handed an environment of its own, that environment's names and its LC_ALL. The process edge
+# hands Popen its arguments and environment as bytes, so both are decoded here before they are named.
+_CACHE_DRIVER = """import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+launched = []
+environments = []
+
+
+class _Recording(subprocess.Popen):
+    def __init__(self, args, *rest, **kwargs):
+        argv = args if isinstance(args, (list, tuple)) else [args]
+        launched.append([os.fsdecode(part) if isinstance(part, bytes) else str(part) for part in argv])
+        env = kwargs.get("env")
+        if env is not None:
+            named = {os.fsdecode(name): os.fsdecode(value) for name, value in env.items()}
+            environments.append({"name": Path(launched[-1][0]).name, "LC_ALL": named.get("LC_ALL"), "names": sorted(named)})
+        super().__init__(args, *rest, **kwargs)
+
+
+subprocess.Popen = _Recording
+
+from openultrasast.hunt import annotations
+from openultrasast.hunt.annotations import asked_subject
+from openultrasast.hunt.producers import Context
+from openultrasast.memory import FileStore
+
+mode, runs = sys.argv[4], int(sys.argv[5])
+if mode == "unresolved":
+    # Ask the real engine about a function name the graph does not hold; the span stays the real one.
+    import dataclasses
+
+    # The row and the cache key both read the subject through `asked_subject`, so this replaces it for both.
+    real_asked = asked_subject._asked
+    asked_subject._asked = lambda path, line, ctx: dataclasses.replace(real_asked(path, line, ctx), name="no_such_function")
+
+change = json.loads(sys.argv[1])
+root = Path("/case")
+producer = annotations.joern_producer(FileStore(Path("/store")))
+rows = []
+for _ in range(runs):
+    # One producer run each: a fresh Context, so nothing of the run before is reused but the store.
+    launched.clear()
+    environments.clear()
+    row = producer.compute(root, change, sys.argv[2], int(sys.argv[3]), Context(root, change))
+    row["_launched"] = [Path(argv[0]).name for argv in launched]
+    row["_engine_environments"] = list(environments)
+    row["_outer"] = {name: os.environ.get(name) for name in ("LC_ALL", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "JAVA_OPTS")}
+    row["_store_files"] = sorted(str(entry.relative_to("/store")) for entry in Path("/store").rglob("*") if entry.is_file())
+    rows.append(row)
+# Every module of the producer's package, by file name: a stale copy of any one of them is seen.
+package = Path(annotations.__file__).parent
+digests = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(package.glob("*.py"))}
+payload = {"rows": rows, "_module_sha256": digests}
+print("---JOERN-ROW-BEGIN---")
+print(json.dumps(payload, sort_keys=True))
+print("---JOERN-ROW-END---")
+"""
+
+
+def _cached_rows_from_image(image, digest, root, store, change, path, line, mode="plain", runs=1, env=()):
+    """`runs` runs of the cached joern producer in one container of the shipped image: the fixture at /case, the store at
+    /store, and `env` (`NAME=value` items) set in the container."""
+    extra = [part for item in env for part in ("-e", item)]
+    command = [
+        "docker",
+        "run",
+        "--rm",
+        "-i",
+        "--init",
+        "--network",
+        "none",
+        "--memory",
+        "4g",
+        "--entrypoint",
+        "python",
+        "-v",
+        f"{root}:/case:ro",
+        "-v",
+        f"{store}:/store",
+        "-e",
+        f"OUSAST_ENGINE_IMAGE_DIGEST={digest}",
+        "-e",
+        "TMPDIR=/tmp",
+        *extra,
+        image,
+        "-",
+        json.dumps(change),
+        path,
+        str(line),
+        mode,
+        str(runs),
+    ]
+    done = subprocess.run(command, input=_CACHE_DRIVER, capture_output=True, text=True, timeout=2400, check=False)
+    tail = ((done.stdout or "") + (done.stderr or ""))[-2000:]
+    assert done.returncode == 0, f"the in-image producer run exited {done.returncode}:\n{tail}"
+    assert _ROW_BEGIN in (done.stdout or "") and _ROW_END in (done.stdout or ""), tail
+    payload = json.loads(done.stdout.split(_ROW_BEGIN, 1)[1].split(_ROW_END, 1)[0].strip())
+    on_disk = _package_sha256()
+    assert payload["_module_sha256"] == on_disk, "the image holds an older producer: rebuild it from HEAD"
+    assert len(payload["rows"]) == runs
+    return payload["rows"]
+
+
+@pytest.mark.docker
+def test_a_second_run_in_the_image_starts_no_engine_and_returns_the_same_bytes(tmp_path):
+    image, digest = _shipped_image()
+    root, change = _cached_tree(tmp_path)
+    store = tmp_path / "store"
+    store.mkdir()
+    assert (root / "app.py").stat().st_size > 0
+    (first,) = _cached_rows_from_image(image, digest, root, store, change, "app.py", 4)
+    # The instrument: the first run started the real engine, read the tree and delivered a flow.
+    assert "joern" in first["_launched"], first["_launched"]
+    assert first["provenance.joern.ok"] is True, first
+    assert first["provenance.joern.exit_status"] == 0
+    assert first["provenance.joern.bytes_read"] > 0
+    assert first["provenance.joern.startup_seconds"] > 1.0, "a JVM takes seconds to start: this was no launch"
+    assert isinstance(first["feature.joern.flows"], list) and first["feature.joern.flows"], first
+    assert first["provenance.joern.cache"] == "stored"
+    key = first["provenance.joern.cache_key"]
+    assert first["_store_files"] == [f"{module.JOERN_CACHE_PREFIX}/{key}.json"]
+
+    (second,) = _cached_rows_from_image(image, digest, root, store, change, "app.py", 4)
+    assert set(second["_launched"]) <= {"git"}, f"the second run started more than git: {second['_launched']}"
+    assert second["provenance.joern.cache"] == "hit", second
+    assert second["provenance.joern.cache_key"] == key
+    assert _features(second) == _features(first)
+    assert second["provenance.joern.exit_status"] is None
+    assert second["provenance.joern.startup_seconds"] == 0.0 and second["provenance.joern.query_seconds"] == 0.0
+    assert second["provenance.joern.bytes_read"] == (root / "app.py").stat().st_size
+    assert second["_store_files"] == first["_store_files"]
+
+
+@pytest.mark.docker
+def test_an_absent_function_asked_twice_in_the_image_is_stored_once_and_starts_no_engine_again(tmp_path):
+    # Both producer runs in one container: the second has a fresh Context, so only the store carries over.
+    image, digest = _shipped_image()
+    root, change = _cached_tree(tmp_path)
+    store = tmp_path / "store"
+    store.mkdir()
+    first, second = _cached_rows_from_image(image, digest, root, store, change, "app.py", 4, mode="unresolved", runs=2)
+    # The instrument: the first run started the real engine, read the tree, and the graph lacked the function.
+    assert "joern" in first["_launched"], first["_launched"]
+    assert first["provenance.joern.ok"] is False, first
+    assert first["provenance.joern.reason"] == "dominance_function_unresolved"
+    assert first["provenance.joern.exit_status"] == 0
+    assert first["provenance.joern.bytes_read"] > 0
+    assert first["provenance.joern.startup_seconds"] > 1.0, "a JVM takes seconds to start: this was no launch"
+    assert first["provenance.joern.cache"] == "stored"
+    key = first["provenance.joern.cache_key"]
+    assert first["_store_files"] == [f"{module.JOERN_CACHE_PREFIX}/{key}.json"]
+
+    assert set(second["_launched"]) <= {"git"}, f"the second run started more than git: {second['_launched']}"
+    assert second["provenance.joern.cache"] == "hit", second
+    assert second["provenance.joern.cache_key"] == key
+    assert _features(second) == _features(first)
+    assert second["provenance.joern.ok"] is False
+    assert second["provenance.joern.reason"] == "dominance_function_unresolved"
+    assert second["provenance.joern.exit_status"] is None
+    assert second["provenance.joern.startup_seconds"] == 0.0 and second["provenance.joern.query_seconds"] == 0.0
+    assert second["_store_files"] == first["_store_files"]
+
+
+# A function name and a string literal with a non-ASCII letter: under `LC_ALL=C` the JVM read them as ASCII and the
+# graph held no `t?l?charger` (debugger, 2026-12-05, run R1: `dominance_function_unresolved`, stored).
+PY_ACCENTED = (
+    "import os\n\n\n"
+    "def t\u00e9l\u00e9charger(request):\n"
+    '    name = request.args.get("name")\n'
+    '    return open(os.path.join("/var/fichiers-\u00e9", name)).read()\n'
+)
+
+
+_JVM_NOISE = ("_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "JAVA_OPTS")
+
+
+def _the_engine_ran(row):
+    """The run that used the engine: it exited 0, read bytes, and took a JVM's seconds to start."""
+    assert "joern" in row["_launched"], row["_launched"]
+    assert row["provenance.joern.exit_status"] == 0, row
+    assert row["provenance.joern.bytes_read"] > 0, row
+    assert row["provenance.joern.startup_seconds"] > 1.0, "a JVM takes seconds to start: this was no launch"
+
+
+def _no_engine_ran(row, first):
+    """The run that read the store: it started nothing but git and returned the stored row byte for byte."""
+    assert set(row["_launched"]) <= {"git"}, f"the second run started more than git: {row['_launched']}"
+    assert row["provenance.joern.cache"] == "hit", row
+    assert row["provenance.joern.cache_key"] == first["provenance.joern.cache_key"]
+    assert _features(row) == _features(first)
+    assert row["provenance.joern.exit_status"] is None
+    assert row["_store_files"] == first["_store_files"]
+
+
+@pytest.mark.docker
+def test_a_foreign_locale_and_jvm_options_cannot_change_a_stored_answer_in_the_image(tmp_path):
+    image, digest = _shipped_image()
+    root, change = _cached_tree(tmp_path, text=PY_ACCENTED)
+    store = tmp_path / "store"
+    store.mkdir()
+    assert "t\u00e9l\u00e9charger" in (root / "app.py").read_text(encoding="utf-8")
+    noise = ("LC_ALL=C", "_JAVA_OPTIONS=-Dousast.leak=1", "JDK_JAVA_OPTIONS=-Dousast.leak=2", "JAVA_OPTS=-Dousast.leak=3")
+    (first,) = _cached_rows_from_image(image, digest, root, store, change, "app.py", 4, env=noise)
+    # The instrument: the noise reached the producer's process, and no engine process was handed any of it.
+    assert first["_outer"] == {
+        "LC_ALL": "C",
+        "_JAVA_OPTIONS": "-Dousast.leak=1",
+        "JDK_JAVA_OPTIONS": "-Dousast.leak=2",
+        "JAVA_OPTS": "-Dousast.leak=3",
+    }
+    engines = [launch for launch in first["_engine_environments"] if launch["name"] != "git"]
+    assert engines, first["_engine_environments"]
+    assert all(launch["LC_ALL"] == "C.UTF-8" and not set(_JVM_NOISE) & set(launch["names"]) for launch in engines), engines
+    _the_engine_ran(first)
+    assert first["provenance.joern.ok"] is True, first
+    flows = first["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, first
+    assert any("t\u00e9l\u00e9charger" in flow for flow in flows) and any("/var/fichiers-\u00e9" in flow for flow in flows), flows
+    assert first["provenance.joern.cache"] == "stored"
+
+    (second,) = _cached_rows_from_image(image, digest, root, store, change, "app.py", 4)
+    assert second["_outer"]["LC_ALL"] is None and second["_outer"]["_JAVA_OPTIONS"] is None
+    _no_engine_ran(second, first)
+
+
+@pytest.mark.docker
+def test_ignored_files_in_one_checkout_cannot_change_a_stored_answer_in_the_image(tmp_path):
+    image, digest = _shipped_image()
+    clean, change = _cached_tree(tmp_path)
+    ignored = _ignored_checkout(clean, tmp_path / "ignored")
+    store = tmp_path / "store"
+    store.mkdir()
+    # The instrument: the second checkout's working tree is three JavaScript files to one Python file.
+    assert len(list((ignored / "gen").glob("*.js"))) == 3 and (ignored / "app.py").stat().st_size > 0
+    (first,) = _cached_rows_from_image(image, digest, ignored, store, change, "app.py", 4)
+    assert "joern-parse" in first["_launched"], first["_launched"]
+    _the_engine_ran(first)
+    assert first["provenance.joern.ok"] is True, first
+    assert isinstance(first["feature.joern.flows"], list) and first["feature.joern.flows"], first
+    assert first["provenance.joern.cache"] == "stored"
+
+    (second,) = _cached_rows_from_image(image, digest, clean, store, change, "app.py", 4)
+    _no_engine_ran(second, first)

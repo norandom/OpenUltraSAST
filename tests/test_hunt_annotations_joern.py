@@ -1,0 +1,308 @@
+"""The joern producer: its closed cause list, its rendering, its failures and its instrument record."""
+
+import errno
+import os
+import tempfile
+
+import pytest
+from hunt_annotations_fixtures import (
+    _CENSUS,
+    _DOMINANCE_ROWS,
+    _FLOW,
+    _INVENTORY,
+    GO_APP,
+    PY_APP,
+    TWO_HANDLERS,
+    _joern_row,
+    _ScriptedEngine,
+    _SequencedEngine,
+    repository,
+)
+
+from openultrasast.hunt import annotations as module
+from openultrasast.hunt.annotations import JOERN, JOERN_CAUSES, engine_edge, engine_session, shared
+from openultrasast.hunt.producers import Context
+
+_SANITIZED_FLOW = {
+    **_FLOW,
+    "sanitized": True,
+    "trace": [
+        'app.py:download:5 [call] request.args.get("name")',
+        "app.py:download:5 [call] ast.literal_eval(name)",
+        'app.py:download:6 [call] open(os.path.join("/var/files", name))',
+    ],
+}
+
+
+def test_joern_closed_cause_list_matches_the_design():
+    # design.md, Amendment 3 (maintainer, 2026-12-05): two statements added to the four of "Producer `joern`".
+    assert JOERN_CAUSES == (
+        "no source-to-sink path",
+        "language not supported",
+        "engine did not start",
+        "engine timed out",
+        "function not found in graph",
+        "source could not be read",
+    )
+
+
+@pytest.mark.parametrize(
+    ("reason", "statement"),
+    [
+        ("language_unsupported", "language not supported"),
+        ("engine_timeout", "engine timed out"),
+        ("engine_did_not_start", "engine did not start"),
+        ("engine_exit_1", "engine did not start"),
+        ("engine_undecodable", "engine did not start"),
+        ("no_source_bytes", "engine did not start"),
+        ("engine_failure", "engine did not start"),
+        ("engine_build_refused: the php interpreter cannot read /case/a.php", "engine did not start"),
+        ("taint_answer_not_a_list", "engine did not start"),
+        ("taint_inventory_missing", "engine did not start"),
+        ("taint_row_unlocated", "engine did not start"),
+        ("dominance_answer_not_a_list", "engine did not start"),
+        ("dominance_context_missing", "engine did not start"),
+        ("dominance_row_unlocated", "engine did not start"),
+        # The engine ran and its own account says the graph does not hold the asked subject: the function is not
+        # among the file's methods, the file has no method at all, or the census does not list the file.
+        ("dominance_function_unresolved", "function not found in graph"),
+        ("dominance_scope_empty", "function not found in graph"),
+        ("source_file_absent_from_graph", "function not found in graph"),
+        # The producer could not read the checkout, or could not write the keyed commit out for the engine.
+        ("source_unreadable: git exited 128: fatal: not a git repository", "source could not be read"),
+        ("source_unreadable: OSError: [Errno 13] Permission denied: '/case/app.py'", "source could not be read"),
+        ("source_unreadable: the export needs 9000 bytes and /small has 4096 free", "source could not be read"),
+        # A reason that only resembles one of the new ones keeps the general statement.
+        ("dominance_function_unresolved: and more", "engine did not start"),
+        ("source_unreadable_elsewhere", "engine did not start"),
+    ],
+)
+def test_failure_reasons_map_to_the_closed_list(reason, statement):
+    assert shared._cause_statement(reason) == statement
+    assert statement in JOERN_CAUSES
+
+
+def test_a_flow_is_rendered_as_ordered_steps(tmp_path, monkeypatch):
+    row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(taint=[_FLOW], dominance=_DOMINANCE_ROWS))
+    (flow,) = row["feature.joern.flows"]
+    lines = flow.splitlines()
+    assert 'source request.args.get("name") kind framework' in lines
+    assert 'step 1 app.py:download:5 [call] request.args.get("name")' in lines
+    assert "step 2 app.py:download:5 [identifier] name" in lines
+    assert 'sink open(os.path.join("/var/files", name)) file app.py line 6 method download' in lines
+    assert "sanitizers none" in lines
+    assert "sanitized no" in lines
+    positions = [
+        lines.index('source request.args.get("name") kind framework'),
+        lines.index('step 1 app.py:download:5 [call] request.args.get("name")'),
+        lines.index('sink open(os.path.join("/var/files", name)) file app.py line 6 method download'),
+        lines.index("sanitizers none"),
+    ]
+    assert positions == sorted(positions)
+
+
+def test_sanitizers_on_the_path_are_named(tmp_path, monkeypatch):
+    row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(taint=[_SANITIZED_FLOW]))
+    (flow,) = row["feature.joern.flows"]
+    assert "sanitizers ast.literal_eval" in flow.splitlines()
+    assert "sanitized yes" in flow.splitlines()
+
+
+def test_the_dominance_answer_names_operation_guard_and_dominance(tmp_path, monkeypatch):
+    row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(taint=[_FLOW], dominance=_DOMINANCE_ROWS))
+    answers = row["feature.joern.dominance"]
+    assert len(answers) == 1, "a row of another function is not this location's answer"
+    lines = answers[0].splitlines()
+    assert 'operation db.execute("SELECT * FROM files WHERE id = " + name) file app.py line 6 method download' in lines
+    assert "guard assert_owner(request.user)" in lines
+    assert "guard dominates yes" in lines
+
+
+def test_no_path_is_a_result_of_a_query_that_ran(tmp_path, monkeypatch):
+    row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(taint=[_INVENTORY]))
+    assert row["feature.joern.flows"] == "no source-to-sink path"
+    assert row["feature.joern.dominance"] == []
+    assert row["provenance.joern.ok"] is True
+    assert row["provenance.joern.bytes_read"] > 0
+
+
+def test_a_language_without_specs_is_a_failure(tmp_path, monkeypatch):
+    row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(), text=GO_APP, name="tool.go", line=1)
+    assert row["feature.joern.flows"] == "language not supported"
+    assert row["feature.joern.dominance"] == "language not supported"
+    assert row["provenance.joern.ok"] is False
+    assert row["provenance.joern.reason"] == "language_unsupported"
+    assert row["provenance.joern.bytes_read"] == 0
+
+
+def test_an_absent_engine_is_a_failure(tmp_path, monkeypatch):
+    root, change = repository(tmp_path, PY_APP, lines=[[4, 4]], name="app.py")
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "off")
+    row = JOERN.compute(root, change, "app.py", 4, Context(root, change))
+    assert row["feature.joern.flows"] == "engine did not start"
+    assert row["feature.joern.dominance"] == "engine did not start"
+    assert row["provenance.joern.ok"] is False
+    assert row["provenance.joern.reason"] == "engine_did_not_start"
+    assert row["provenance.joern.exit_status"] is None
+
+
+def test_a_timed_out_engine_is_a_failure(tmp_path, monkeypatch):
+    row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(timeout=True))
+    assert row["feature.joern.flows"] == "engine timed out"
+    assert row["feature.joern.dominance"] == "engine timed out"
+    assert row["provenance.joern.ok"] is False
+    assert row["provenance.joern.reason"] == "engine_timeout"
+    assert row["provenance.joern.startup_seconds"] >= 0
+
+
+def test_a_nonzero_engine_exit_is_a_failure(tmp_path, monkeypatch):
+    row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(exit_code=1))
+    assert row["feature.joern.flows"] == "engine did not start"
+    assert row["feature.joern.dominance"] == "engine did not start"
+    assert row["provenance.joern.ok"] is False
+    assert row["provenance.joern.reason"] == "engine_exit_1"
+    assert row["provenance.joern.exit_status"] == 1
+    assert row["provenance.joern.bytes_read"] == 0
+
+
+def test_a_graph_without_source_bytes_is_a_failure(tmp_path, monkeypatch):
+    census = {"files": "0", "methods": "0", "file_names": [], "overlays": "", "maxHeapMB": "2048"}
+    row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(census=census))
+    assert row["provenance.joern.ok"] is False
+    assert row["provenance.joern.reason"] == "no_source_bytes"
+    assert row["feature.joern.flows"] == "engine did not start"
+    assert row["provenance.joern.bytes_read"] == 0
+
+
+def test_a_graph_that_never_read_the_location_is_a_failure(tmp_path, monkeypatch):
+    census = {"files": "1", "methods": "1", "file_names": ["other.py"], "overlays": "dataflowOss", "maxHeapMB": "2048"}
+    # The graph read a real file -- nonzero bytes -- just not this one, so the census is the only failure.
+    root, change = repository(tmp_path, PY_APP, extra={"other.py": "x = 1\n"}, lines=[[4, 4]], name="app.py")
+    monkeypatch.setattr(engine_edge, "_engine_call", _ScriptedEngine(census=census, taint=[_FLOW]))
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    row = JOERN.compute(root, change, "app.py", 4, Context(root, change))
+    assert row["provenance.joern.ok"] is False
+    assert row["provenance.joern.reason"] == "source_file_absent_from_graph"
+    assert row["feature.joern.flows"] == "function not found in graph"
+    assert row["feature.joern.dominance"] == "function not found in graph"
+    assert row["provenance.joern.bytes_read"] > 0
+
+
+def test_the_record_holds_the_instrument_fields(tmp_path, monkeypatch):
+    digest = "sha256:" + "ab" * 32
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, digest)
+    row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(taint=[_FLOW]))
+    assert row["provenance.joern.ok"] is True
+    assert row["provenance.joern.reason"] is None
+    # Version 2 (task 2.5): the statements of a failure and the subject of a decorator line changed.
+    assert row["provenance.joern.version"] == "2"
+    assert row["provenance.joern.bytes_read"] == len(PY_APP.encode("utf-8"))
+    assert row["provenance.joern.image_digest"] == digest
+    assert row["provenance.joern.exit_status"] == 0
+    assert row["provenance.joern.startup_seconds"] >= 0
+    assert row["provenance.joern.query_seconds"] >= 0
+    assert "provenance.joern.joern_version" in row
+
+
+def test_the_engine_builds_once_per_revision(tmp_path, monkeypatch):
+    root, change = repository(tmp_path, TWO_HANDLERS, lines=[[1, 3], [6, 8]], name="app.py")
+    # The sink of `download` in TWO_HANDLERS is line 3; `remove` (lines 6-8) holds none of it.
+    engine = _ScriptedEngine(taint=[{**_FLOW, "sinkLine": "3"}])
+    monkeypatch.setattr(engine_edge, "_engine_call", engine)
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    ctx = Context(root, change)
+    first = JOERN.compute(root, change, "app.py", 1, ctx)
+    second = JOERN.compute(root, change, "app.py", 6, ctx)
+    assert engine.builds == 1
+    assert engine.queries.count("taint") == 2 and engine.queries.count("dominance") == 2
+    assert isinstance(first["feature.joern.flows"], list)
+    assert second["feature.joern.flows"] == "no source-to-sink path"
+    assert first["provenance.joern.ok"] is True and second["provenance.joern.ok"] is True
+
+
+# ---- a failed row never carries a result ----
+
+
+def test_a_failed_row_carries_the_cause_in_both_columns(tmp_path, monkeypatch):
+    census = {**_CENSUS, "file_names": ["/elsewhere/app.py"]}
+    row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(census=census, taint=[_FLOW], dominance=_DOMINANCE_ROWS))
+    assert row["provenance.joern.ok"] is False
+    assert row["provenance.joern.reason"] == "no_source_bytes"
+    assert row["provenance.joern.bytes_read"] == 0
+    assert row["feature.joern.flows"] == "engine did not start"
+    assert row["feature.joern.dominance"] == "engine did not start"
+
+
+# ---- the reason names the failure that produced this row ----
+
+
+def test_the_reason_names_this_rows_failure_not_an_earlier_one(tmp_path, monkeypatch):
+    root, change = repository(tmp_path, TWO_HANDLERS, lines=[[1, 3], [6, 8]], name="app.py")
+    engine = _SequencedEngine(taint_answers=["timeout", 1])
+    monkeypatch.setattr(engine_edge, "_engine_call", engine)
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    ctx = Context(root, change)
+    first = JOERN.compute(root, change, "app.py", 1, ctx)
+    second = JOERN.compute(root, change, "app.py", 6, ctx)
+    assert first["provenance.joern.reason"] == "engine_timeout"
+    assert first["feature.joern.flows"] == "engine timed out"
+    assert second["provenance.joern.reason"] == "engine_exit_1"
+    assert second["feature.joern.flows"] == "engine did not start"
+
+
+def test_an_unreadable_source_tree_says_the_source_could_not_be_read(tmp_path, monkeypatch):
+    root, change = repository(tmp_path, PY_APP, lines=[[4, 4]], name="app.py")
+    monkeypatch.setattr(engine_edge, "_engine_call", _ScriptedEngine(taint=[_FLOW]))
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    if os.geteuid() == 0:
+        pytest.skip("root reads a directory whatever its mode, so this cannot make the tree unreadable")
+    # A tree git cannot read: the shape a mount the container user cannot open takes.
+    (root / ".git").chmod(0)
+    try:
+        row = JOERN.compute(root, change, "app.py", 4, Context(root, change))
+    finally:
+        (root / ".git").chmod(0o755)
+    assert row["provenance.joern.ok"] is False
+    assert row["provenance.joern.reason"].startswith("source_unreadable"), row["provenance.joern.reason"]
+    assert row["feature.joern.flows"] == "source could not be read"
+    assert row["feature.joern.dominance"] == "source could not be read"
+
+
+def test_no_home_directory_for_the_engine_is_not_an_unreadable_source(tmp_path, monkeypatch):
+    # The checkout reads and its commit is written out; what fails is the engine's own HOME under TMPDIR.
+    real = tempfile.mkdtemp
+    homes = []
+
+    def mkdtemp(*args, **kwargs):
+        if kwargs.get("prefix") == "ousast-home-":
+            homes.append(kwargs)
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(engine_session.tempfile, "mkdtemp", mkdtemp)
+    engine = _ScriptedEngine(taint=[_FLOW])
+    row = _joern_row(tmp_path, monkeypatch, engine)
+    # The instrument: the HOME was asked for and refused, and no engine process was started without one.
+    assert len(homes) == 1 and engine.builds == 0 and engine.queries == []
+    assert row["provenance.joern.ok"] is False, row
+    reason = row["provenance.joern.reason"]
+    assert reason.startswith("engine_did_not_start: no home directory for the engine (OSError: "), reason
+    assert "No space left on device" in reason
+    assert row["feature.joern.flows"] == "engine did not start"
+    assert row["feature.joern.dominance"] == "engine did not start"
+    assert reason not in module.JOERN_STORED_FAILURES
+
+
+def test_a_build_the_backend_refused_by_name_keeps_the_backends_reason(tmp_path, monkeypatch):
+    why = "the php interpreter cannot read /case/index.php, so the frontend would parse nothing"
+
+    class _Refusing(engine_session.JoernBackend):
+        def build(self, root, **kwargs):
+            self.last_failure = why
+            return None
+
+    monkeypatch.setattr(engine_session, "JoernBackend", _Refusing)
+    row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(taint=[_FLOW]))
+    assert row["provenance.joern.ok"] is False
+    assert row["provenance.joern.reason"] == f"engine_build_refused: {why}"
+    assert row["feature.joern.flows"] == "engine did not start"

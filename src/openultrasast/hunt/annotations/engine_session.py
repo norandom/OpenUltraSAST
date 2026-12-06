@@ -1,0 +1,259 @@
+"""The head revision's engine session: one graph per revision, built from the closed input set with the instrument on.
+
+The closed input set (task 2.3, after a debug pass of 2026-12-05). An engine handed this process's
+environment and the working tree reads two open sets that no key can list: the environment (a run with
+`LC_ALL=C` read a function named with a non-ASCII letter as ASCII, answered "dominance_function_unresolved"
+with exit 0, and stored it for every later run) and the working tree (git-ignored `.js` files made
+joern-parse graph a Python checkout as JavaScript, and "source_file_absent_from_graph" was stored under the
+clean checkout's key). So the engine reads exactly three things:
+
+* the export of the keyed commit (`_build_root`, `commit_export`, whose docstring states how it is written and
+  what a dirty checkout gets instead);
+* the asserted image (`OUSAST_ENGINE_IMAGE_DIGEST`), whose installation is also keyed by its bytes;
+* the constructed engine environment (`_engine_environment`), keyed but for two unstable entries: from the
+  backend's JVM environment only `PATH`, `JAVA_HOME`, `JAVA_TOOL_OPTIONS` (the operator's options, then the
+  backend's heap, then `-Dfile.encoding`, `-Dstdout.encoding` and `-Dstderr.encoding` as UTF-8, last so that
+  they win), `OUSAST_INCLUDE_TESTS` and `OUSAST_INCLUDE_BUILD_CONFIGS`; pinned `LANG` and `LC_ALL` to
+  C.UTF-8 and `TZ` to UTC. The unstable pair is `HOME`, a new empty directory per session, and `TMPDIR`. Neither
+  can change an answer in the shipped image: an empty HOME holds nothing to read, and the scratch path reaches no
+  column, since a row counts only under the asked file's repository-relative path. The HOME half holds only in the
+  image: the JVM takes its `user.home` from the password file, not from the HOME it is handed, so outside the image
+  the engine's JVMs see the running user's own home directory, which no key part names. A C library without
+  C.UTF-8 would leave the pinned locale unmet, so the cache is then off ("off_no_utf8_locale", asked once per
+  process in-process, never by a JVM).
+
+One engine process starts outside this set: the availability probe (`backend.available()`, which runs `joern
+--help` unless `OPENULTRASAST_JOERN_PROBE` decides without it) runs with this process's environment, before the
+meter and outside it. Its yes or no cannot reach a stored row: a no is "engine_did_not_start", which is never
+stored, and a yes only lets the metered work begin, whose answers make the row.
+
+What the operator loses: `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS` and `JAVA_OPTS`, any locale or time zone
+setting, `NODE_OPTIONS` (astgen), `PHPRC` (php2cpg's interpreter), a HOME of their own, and every other
+variable, reach no engine process. JVM options go through `JAVA_TOOL_OPTIONS`, which is keyed; a variable
+the backend adds to its JVM environment later is dropped until it is passed on and keyed here (a unit
+test fails on it).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import shutil
+import tempfile
+import weakref
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from ...cpg.backend import CpgResult, JoernBackend
+from ..producers import Context
+from . import shared
+from .commit_export import _build_root, _ExportRefused
+from .engine_edge import _EngineMeter, _failure_reason
+
+
+@dataclass
+class _EngineSession:
+    """One revision's engine work: the graph's query handle beside the instrument record."""
+
+    result: CpgResult | None
+    meter: _EngineMeter
+    image_digest: str | None
+    engine_version: str | None
+    source_bytes: int
+    graph_files: tuple[str, ...]
+    reason: str | None = None
+    # How many of the meter's outcomes are the start-up's (build, overlays, census): every row stands on them.
+    startup_outcomes: int = 0
+    # The tree the graph was built from (`_build_root`): the export of the keyed commit, or the working tree.
+    build_root: Path | None = None
+
+
+def _dominant_language(ctx: Context) -> str:
+    """The build's declared language: the changed files' dominant one, as the model layer picks it."""
+    counts: dict[str, int] = {}
+    for path in (*ctx.hunks, *ctx.deletions):
+        language = shared.detect_language(ctx.root / path)
+        if language != "unknown":
+            counts[language] = counts.get(language, 0) + 1
+    return max(counts, key=lambda name: (counts[name], name)) if counts else ""
+
+
+# The frontend input policy every build of this producer uses (`JoernBackend.include_tests` and
+# `include_build_configs`, handed to the frontends as `OUSAST_INCLUDE_TESTS` and `OUSAST_INCLUDE_BUILD_CONFIGS`).
+_INCLUDE_TESTS = True
+_INCLUDE_BUILD_CONFIGS = True
+_BUILD_LANGUAGE_KEY = "joern_build_language"
+
+
+def _build_language(ctx: Context) -> str:
+    """The language the head revision's graph is built for, once per change: the value `backend.build` is handed.
+
+    It comes from the change, not the tree: the changed files' dominant language picks the frontend
+    (jssrc2cpg for TypeScript, joern-parse for Python), so one head can be built two ways.
+    """
+    if _BUILD_LANGUAGE_KEY not in ctx.__dict__:
+        ctx.__dict__[_BUILD_LANGUAGE_KEY] = _dominant_language(ctx)
+    language: str = ctx.__dict__[_BUILD_LANGUAGE_KEY]
+    return language
+
+
+def _graph_files(census: object) -> tuple[str, ...]:
+    """The engine's own answer for which files it graphed: the census's file list."""
+    if not isinstance(census, Mapping):
+        return ()
+    names = census.get("file_names")
+    if not isinstance(names, Sequence) or isinstance(names, (str, bytes)):
+        return ()
+    return tuple(str(name) for name in names)
+
+
+def _same_file(graph_name: str, path: str, root: Path) -> bool:
+    """Is the census name this very file? Exact equality after `./` normalisation, never a shared tail.
+
+    `src/index.ts` is not `packages/x/src/index.ts`, and `app.py` is not `webapp.py`. An absolute census
+    name counts only when it lies under `root` and is then the same relative path.
+    """
+    name = graph_name.removeprefix("./")
+    wanted = path.removeprefix("./")
+    candidate = Path(name)
+    if candidate.is_absolute():
+        for base in (root, root.resolve()):
+            with contextlib.suppress(ValueError):
+                return candidate.relative_to(base).as_posix() == wanted
+        return False
+    return name == wanted
+
+
+def _file_in_graph(path: str, files: Sequence[str], root: Path) -> bool:
+    return any(_same_file(name, path, root) for name in files)
+
+
+def _source_bytes(root: Path, files: Sequence[str]) -> int:
+    """The bytes of the graph's own files, read back from the tree the engine was pointed at."""
+    total = 0
+    for name in files:
+        candidate = Path(name.removeprefix("./"))
+        if not candidate.is_absolute():
+            candidate = root / candidate
+        try:
+            total += candidate.stat().st_size
+        except OSError:
+            # A name the engine reports that does not resolve to a readable file is not counted;
+            # a graph whose names resolve to nothing reads as zero bytes and fails the annotation.
+            continue
+    return total
+
+
+def _dispose(result: CpgResult) -> None:
+    if result.cleanup is not None:
+        result.cleanup()
+
+
+# The engine environment (module docstring, "The closed input set"). Passed on from the backend's JVM environment
+# and keyed: the search path and the JDK the launchers start, the JVM options (the operator's, the backend's heap,
+# and the encodings appended here so that they win), and the frontend input policy. Pinned and keyed: the locale and
+# the time zone. Every other variable of the process stays out of every engine process.
+_ENGINE_PASSED = ("PATH", "JAVA_HOME", "JAVA_TOOL_OPTIONS", "OUSAST_INCLUDE_TESTS", "OUSAST_INCLUDE_BUILD_CONFIGS")
+_UTF8_LOCALE = "C.UTF-8"
+_ENGINE_PINNED = (("LANG", _UTF8_LOCALE), ("LC_ALL", _UTF8_LOCALE), ("TZ", "UTC"))
+_ENGINE_ENCODINGS = "-Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8"
+
+
+def _stable_environment(backend: JoernBackend) -> dict[str, str]:
+    """The keyed part of the engine environment: built from `backend._jvm_env()`, read now, starting nothing."""
+    jvm = backend._jvm_env()
+    stable = {name: jvm[name] for name in _ENGINE_PASSED if name in jvm}
+    stable["JAVA_TOOL_OPTIONS"] = f"{stable.get('JAVA_TOOL_OPTIONS', '')} {_ENGINE_ENCODINGS}".strip()
+    stable.update(_ENGINE_PINNED)
+    return stable
+
+
+def _engine_environment(backend: JoernBackend) -> tuple[dict[str, str], dict[str, str]]:
+    """The environment of every engine process of one session: the keyed part and the unstable pair.
+
+    The unstable pair is HOME, a new empty directory made here for the session (the caller removes it), and
+    TMPDIR, where the scratch goes. Neither can change an answer in the shipped image: nothing is read from an empty
+    HOME, and the scratch path reaches no rendered column, since a row counts only under the asked file's
+    repository-relative path (`_about`). Outside the image the HOME half does not hold: the JVM takes `user.home`
+    from the password file, not from this HOME (module docstring).
+    """
+    return _stable_environment(backend), {"HOME": tempfile.mkdtemp(prefix="ousast-home-"), "TMPDIR": tempfile.gettempdir()}
+
+
+def _session_environment(backend: JoernBackend, ctx: Context) -> Callable[[], dict[str, str]]:
+    """The meter's environment for one session, fixed when the session starts; its HOME goes when the change does."""
+    stable, unstable = _engine_environment(backend)
+    weakref.finalize(ctx, shutil.rmtree, unstable["HOME"], ignore_errors=True)
+    handed = {**stable, **unstable}
+    return lambda: dict(handed)
+
+
+def _build_session(root: Path, ctx: Context) -> _EngineSession:
+    """Build the head revision's graph once, through JoernBackend, with the instrument on.
+
+    The graph is built from `_build_root` -- the export of the keyed commit for a clean checkout, the working tree
+    otherwise -- and every engine process is handed the constructed environment (`_engine_environment`), but for
+    the availability probe, which runs before the meter with this process's environment.
+    """
+    meter = _EngineMeter()
+    session = _EngineSession(
+        result=None,
+        meter=meter,
+        image_digest=(os.environ.get(shared.JOERN_IMAGE_ENV) or "").strip() or None,
+        engine_version=shared._version_text(),
+        source_bytes=0,
+        graph_files=(),
+    )
+    backend = JoernBackend(runner=meter.runner, include_tests=_INCLUDE_TESTS, include_build_configs=_INCLUDE_BUILD_CONFIGS)
+    # The availability probe (`joern --help`) runs with this process's environment, outside the meter: a no is
+    # "engine_did_not_start", never stored, so its answer cannot reach a stored row (module docstring).
+    if not backend.available():
+        session.reason = "engine_did_not_start"
+        return session
+    try:
+        root = session.build_root = _build_root(root, ctx)
+    except _ExportRefused as error:
+        session.reason = f"{shared._SOURCE_UNREADABLE}: {error}"
+        return session
+    # The injected runner skips the backend's own environment, so the meter hands on the constructed one: the
+    # heap in `JAVA_TOOL_OPTIONS` reaches the forked worker JVM that the `-J` flag does not, and nothing else
+    # of this process reaches any engine process.
+    try:
+        meter.environment = _session_environment(backend, ctx)
+    except OSError as error:
+        # The checkout was read; what failed is the engine's HOME under TMPDIR, so no engine process is started.
+        session.reason = f"engine_did_not_start: no home directory for the engine ({type(error).__name__}: {error})"[:240]
+        return session
+    result = backend.build(root, language=_build_language(ctx))
+    if result is None:
+        session.reason = _failure_reason(meter, refused=backend.last_failure)
+        return session
+    census = result.run("census", {})
+    if census is None:
+        _dispose(result)
+        session.reason = _failure_reason(meter)
+        return session
+    files = _graph_files(census)
+    if not files:
+        # A graph the census cannot list is one the engine read nothing into: zero source bytes.
+        _dispose(result)
+        session.reason = "no_source_bytes"
+        return session
+    session.result = result
+    session.graph_files = files
+    session.source_bytes = _source_bytes(root, files)
+    session.startup_outcomes = len(meter.outcomes)
+    if result.cleanup is not None:
+        # The scratch outlives the queries of this revision and no one else reclaims it; it goes
+        # when the shared Context does, which is after the last row of the change is computed.
+        weakref.finalize(ctx, result.cleanup)
+    return session
+
+
+def _engine_session(root: Path, ctx: Context) -> _EngineSession:
+    """The head revision's engine session, built once per revision and kept on the shared Context."""
+    if shared._ENGINE_KEY not in ctx.__dict__:
+        ctx.__dict__[shared._ENGINE_KEY] = _build_session(root, ctx)
+    session: _EngineSession = ctx.__dict__[shared._ENGINE_KEY]
+    return session
