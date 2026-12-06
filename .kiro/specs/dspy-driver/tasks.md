@@ -37,7 +37,7 @@ by a green test.
   - Done when a second producer run on unchanged input starts no engine and returns the same bytes, and a changed query digest is a miss
   - _Requirements: 2.8, 5.7_
   - _Depends: roadmap step C1_
-- [ ] 2.4 The two inputs and the three masks
+- [x] 2.4 The two inputs and the three masks
   - `FEATURE_NAMES`, `PRODUCERS` and `INPUTS` gain the two producers; the arms of E1 are masks over one stored table, so every annotated arm reads the same bytes
   - Done when a run with each of the three masks shows the expected inputs present and absent in its record
   - _Requirements: 2.7_
@@ -196,3 +196,18 @@ by a green test.
   weakly safer in one unmeasured shape; (c) tests do not pin `_numbered`'s form (leading zero, any suffix);
   (d) text in `shared.py` and `asked_subject.py` states the taint script's name rule more narrowly than the
   script behaves; (e) the name sent is in no provenance column (task 2.4 owns the columns).
+- 2.4 (2026-12-06): approved on the first review. `PRODUCERS` is the four repository producers plus `TRACE`
+  and the store-less `JOERN` (resolved lazily, since the annotations package imports producers);
+  `with_joern_cache(store)` swaps in the cached producer; the inputs `trace` and `engine_flows` follow
+  `obligations`. The arms are masks by producer: A drops trace and joern, B drops joern, C drops trace. Arm
+  A's prompt is byte-identical to the prompt before this task. A failed Joern annotation shows the hunter
+  its closed-list statement, never the raw reason.
+- 2.4, open for the maintainer before 5.1: (a) the E1 run path (`runner.hunt_change` through
+  `ablation.run`) recomputes the rows in every arm with the store-less `JOERN`; "masks over one stored
+  table" holds in a test, not in that path, and no task owns the wiring (`runner.py` and `ablation.py` are
+  "used as built"); `ablation._validate` also requires a `full` arm with an empty mask; (b) `program.py`
+  changed beyond "INPUTS gains two rows" (a renderer for the annotation inputs, `render_rows` split under
+  the complexity cap); (c) every hunt run now proves the change and starts Joern for each change, uncached,
+  arm A included; program ids of masks that keep the two inputs changed, so earlier runs are recomputed,
+  never served stale; (d) a column mask on `feature.joern.dominance` alone does nothing; the record has no
+  `inputs_absent`; a failed trace row shows an internal reason code to the model.

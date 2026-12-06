@@ -36,7 +36,7 @@ def test_signature_drops_masked_inputs_and_keeps_the_order():
     assert list(full.input_fields) == [name for name, _, _ in hp.INPUTS]
     masked = hp.signature_for(["semantic", "callers"])
     assert "roles" not in masked.input_fields and "def_use" not in masked.input_fields and "callers" not in masked.input_fields
-    assert list(masked.input_fields) == ["change_summary", "hunks", "function_text", "entry_points", "families"]
+    assert list(masked.input_fields) == ["change_summary", "hunks", "function_text", "entry_points", "trace", "engine_flows", "families"]
     assert "findings" in masked.output_fields
 
 
@@ -50,6 +50,28 @@ def test_render_rows_numbers_the_function_and_omits_masked_inputs():
     masked = hp.render_rows(CHANGE, ROWS, TEXT, mask=["diff", "function_text"])
     assert "hunks" not in masked and "function_text" not in masked and "roles" in masked
     assert hp.shown_lines(inputs) == {"app.py": {5, 6, 7}}
+
+
+# What render_rows gave for CHANGE, ROWS and TEXT with no mask at 41255093, before the two annotation inputs.
+RENDERED_BEFORE_ANNOTATIONS = [
+    ["change_summary", "app.py::second"],
+    ["hunks", '{"app.py": {"changed": [[3, 3]], "removed_after_line": []}}'],
+    ["function_text", "# app.py::second\n    5  def second():\n    6      return eval(first())\n    7  "],
+    ["callers", '{"app.py::second": [["web.py", 2]]}'],
+    ["entry_points", "(none)"],
+    ["roles", '{"app.py::second": {"eval": "sink"}}'],
+    ["def_use", '{"app.py::second": {"binds": [], "calls": [{"line": 6, "name": "eval"}]}}'],
+    ["obligations", "(none)"],
+    ["families", "injection: untrusted data reaches an interpreter"],
+]
+
+
+def test_a_mask_that_drops_both_annotations_renders_what_was_rendered_before_them():
+    """Arm A of E1: the inputs, their order and their bytes are those of the program before task 2.4."""
+    inputs = hp.render_rows(CHANGE, ROWS, TEXT, mask=["trace", "joern"])
+    assert json.dumps(list(inputs.items())).encode("utf-8") == json.dumps(RENDERED_BEFORE_ANNOTATIONS).encode("utf-8")
+    before = [name for name, _ in RENDERED_BEFORE_ANNOTATIONS]
+    assert list(hp.signature_for(["trace", "joern"]).input_fields) == before
 
 
 def test_check_turns_off_list_families_and_unseen_citations_into_unknown():

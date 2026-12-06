@@ -1,4 +1,10 @@
-"""Four fixed annotations computed from head source and the tool's own facts."""
+"""Fixed annotations computed from head source and the tool's own facts, and the registry of every producer.
+
+Four producers are defined here (diff, source, semantic, taxonomy). The registry `PRODUCERS` adds the two annotations
+of the dspy driver, the prover's trace and Joern's results (`hunt/annotations/`), after them. The annotations package
+builds on this module (`Context`, `Producer`), so the registry is resolved when it is first read, not when this module
+is imported.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +15,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import mapping, source
 from ..model.taxonomy import DEFAULT_FAMILIES_PATH, load_families
@@ -21,7 +27,10 @@ from ..semantic.obligations import summaries as summaries_module
 from ..semantic.obligations.dominance import OrderDominance
 from ..semantic.obligations.operations import covers, find_operations, valid_witness
 from .labels import label_rows
-from .table import FEATURE_NAMES
+from .table import FEATURE_NAMES, PROVENANCE_NAMES
+
+if TYPE_CHECKING:
+    from ..memory import MemoryStore
 
 Change = Mapping[str, Any]
 
@@ -198,7 +207,7 @@ class Producer:
 
 def _producer(name: str, compute: Compute, version: str = "1") -> Producer:
     columns = tuple(f"feature.{name}.{column}" for column in FEATURE_NAMES[name])
-    provenance = tuple(f"provenance.{name}.{column}" for column in ("ok", "reason", "version", "bytes_read"))
+    provenance = tuple(f"provenance.{name}.{column}" for column in PROVENANCE_NAMES)
 
     def guarded(root: Path, change: Change, path: str, line: int, ctx: Context) -> dict[str, object]:
         result: dict[str, object] = dict.fromkeys(columns)
@@ -338,12 +347,40 @@ def _taxonomy(root: Path, change: Change, path: str, line: int, ctx: Context) ->
     return {"families": [{"id": f.id, "definition": " ".join(f.description.split())} for f in load_families().families]}
 
 
-PRODUCERS = (
+REPOSITORY_PRODUCERS = (
     _producer("diff", _diff, version="2"),
     _producer("source", _source),
     _producer("semantic", _semantic),
     _producer("taxonomy", _taxonomy),
 )
+# Every registered producer, in the order rows are filled: the four above, then `trace` and `joern`. Read through
+# `__getattr__` below; the `joern` producer registered here has no store, so registering it opens none.
+PRODUCERS: tuple[Producer, ...]
+
+
+def registered() -> tuple[Producer, ...]:
+    """The registered producers: the four repository producers, the prover's trace, and Joern without a store."""
+    from .annotations import JOERN, TRACE  # noqa: PLC0415  (the annotations package imports this module)
+
+    return (*REPOSITORY_PRODUCERS, TRACE, JOERN)
+
+
+def with_joern_cache(store: MemoryStore) -> tuple[Producer, ...]:
+    """The registered producers with the `joern` producer reading and writing `store` (design.md, "Cache").
+
+    A run that wants the cache passes these to `compute_rows(root, change, with_joern_cache(store))`; every other
+    producer is the registered one.
+    """
+    from .annotations import joern_producer  # noqa: PLC0415  (the annotations package imports this module)
+
+    cached = joern_producer(store)
+    return tuple(cached if producer.name == cached.name else producer for producer in registered())
+
+
+def __getattr__(name: str) -> tuple[Producer, ...]:
+    if name == "PRODUCERS":
+        return registered()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _candidates(root: Path, change: Change, ctx: Context) -> list[dict[str, Any]]:
@@ -405,9 +442,11 @@ def candidate_rows(root: Path, change: Change) -> list[dict[str, Any]]:
     return _candidates(root, change, Context(root, change))
 
 
-def compute_rows(root: Path, change: Change, producers: tuple[Producer, ...] = PRODUCERS) -> list[dict[str, Any]]:
-    """Fill candidate rows, then join labels after every producer has finished."""
+def compute_rows(root: Path, change: Change, producers: tuple[Producer, ...] | None = None) -> list[dict[str, Any]]:
+    """Fill candidate rows with `producers` (default: every registered producer), then join labels after every
+    producer has finished."""
     root = Path(root)
+    producers = registered() if producers is None else producers
     # Producers receive only revision coordinates; advisory and label fields never cross this boundary.
     coordinates = {key: change[key] for key in ("base", "head")}
     ctx = Context(root, coordinates)

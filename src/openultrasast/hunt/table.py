@@ -17,10 +17,28 @@ FEATURE_NAMES = {
     "source": ("function", "span", "callers", "entry_points", "language"),
     "semantic": ("roles", "def_use", "obligations"),
     "taxonomy": ("families",),
+    # The two annotations of the dspy driver (`hunt/annotations/`): the prover's traces, Joern's flows and dominance answer.
+    "trace": ("trace",),
+    "joern": ("flows", "dominance"),
 }
+# What every producer records beside its features.
 PROVENANCE_NAMES = ("ok", "reason", "version", "bytes_read")
+# The instrument a producer records beyond those (Requirement 2.4): the trace producer its run time; the joern producer
+# the engine run that made the row and the cache that kept it (`hunt/annotations/cache.py`, `joern_producer`). On a cache
+# hit `bytes_read` is the asked file read to key the row, on an engine run the source bytes of the graph.
+INSTRUMENT_NAMES_BY_PRODUCER = {
+    "trace": ("runtime_seconds",),
+    "joern": ("image_digest", "joern_version", "exit_status", "startup_seconds", "query_seconds", "cache", "cache_key"),
+}
+
+
+def provenance_names(producer: str) -> tuple[str, ...]:
+    """The provenance columns one producer records, without the `provenance.<producer>.` prefix."""
+    return PROVENANCE_NAMES + INSTRUMENT_NAMES_BY_PRODUCER.get(producer, ())
+
+
 FEATURE_COLUMNS = tuple(f"feature.{producer}.{name}" for producer, names in FEATURE_NAMES.items() for name in names)
-PROVENANCE_COLUMNS = tuple(f"provenance.{producer}.{name}" for producer in FEATURE_NAMES for name in PROVENANCE_NAMES)
+PROVENANCE_COLUMNS = tuple(f"provenance.{producer}.{name}" for producer in FEATURE_NAMES for name in provenance_names(producer))
 
 
 def canonical_json(value: object) -> str:
@@ -49,7 +67,7 @@ class FeatureTable:
             for column in row:
                 if column.startswith("feature."):
                     producer = column.split(".")[1]
-                    if any(f"provenance.{producer}.{name}" not in row for name in PROVENANCE_NAMES):
+                    if any(f"provenance.{producer}.{name}" not in row for name in provenance_names(producer)):
                         raise ValueError("feature column is missing producer provenance")
         canonical_json(self.rows)
 

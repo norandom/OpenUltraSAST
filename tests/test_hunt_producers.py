@@ -66,7 +66,7 @@ def test_every_column_candidates_and_cached_work(repository, monkeypatch):
     rows = compute_rows(root, change)
     assert len(calls) == 1
     table = FeatureTable(rows)
-    assert len(table.feature_columns()) == 13
+    assert len(table.feature_columns()) == 16  # 13 of the four repository producers, then trace (1) and joern (2)
     assert [r["label"] for r in rows] == [None, 1]
     first, second = rows
     assert first["feature.diff.hunks"] == [[3, 3]]
@@ -87,7 +87,10 @@ def test_every_column_candidates_and_cached_work(repository, monkeypatch):
     assert second["feature.diff.distance"] == 2
     for row in rows:
         for producer in PRODUCERS:
+            # Every registered producer fills its columns; whether Joern ran depends on the machine, not on this test.
             assert set(producer.columns) <= set(row)
+            assert type(row[f"provenance.{producer.name}.ok"]) is bool and row[f"provenance.{producer.name}.version"]
+        for producer in module.REPOSITORY_PRODUCERS:
             assert row[f"provenance.{producer.name}.ok"] is True
             assert row[f"provenance.{producer.name}.reason"] is None
             assert row[f"provenance.{producer.name}.version"]

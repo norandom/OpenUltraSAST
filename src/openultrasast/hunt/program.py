@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,7 @@ import pydantic
 from .. import hunter_tools
 from ..model.endpoint import _PRICES, DEEPSEEK_BASE_URL, DEFAULT_DETECTOR_MODEL
 from ..model.taxonomy import FAMILY_IDS
+from .table import FEATURE_NAMES
 
 BASELINE_INSTRUCTION = (
     "You are a security reviewer looking at one pushed change. Use read_file, grep_repo and find_refs to check "
@@ -42,8 +43,25 @@ INPUTS: tuple[tuple[str, str, str], ...] = (
     ("roles", "feature.semantic.roles", "Identifiers known as sources, sinks or sanitizers in this function."),
     ("def_use", "feature.semantic.def_use", "Assignments and calls inside the function, with lines."),
     ("obligations", "feature.semantic.obligations", "Checks the code is expected to perform before an operation."),
+    (
+        "trace",
+        "feature.trace.trace",
+        "The prover's ordered traces through the changed function: entry and boundary, parameters with their origin, "
+        "each hop with the guards before its call, the operation, the guards required and those that dominate; "
+        "or why there is none.",
+    ),
+    (
+        "engine_flows",
+        "feature.joern.flows",
+        "Joern's answers for the changed function: each flow from a request source to a file operation, step by step "
+        "with the sanitizers on it, and the dominance answer for each operation (its guards and whether one "
+        "dominates); or why there is none.",
+    ),
     ("families", "feature.taxonomy.families", "The closed list of vulnerability families with one-line definitions."),
 )
+# The inputs that carry an annotation producer's columns whole, and that producer. A row the producer failed on is
+# shown as failed with its cause, never left out, so a failure does not read as "nothing found".
+ANNOTATION_INPUTS = {"trace": "trace", "engine_flows": "joern"}
 
 
 class Finding(pydantic.BaseModel):
@@ -76,44 +94,104 @@ def numbered(lines: Sequence[str], start: int, end: int) -> str:
     return "\n".join(f"{number:>5}  {lines[number - 1]}" for number in range(max(start, 1), min(end, len(lines)) + 1))
 
 
-def render_rows(
-    change: Mapping[str, Any], rows: Sequence[Mapping[str, Any]], texts: Mapping[str, Sequence[str]], *, mask: Iterable[str] = ()
-) -> dict[str, str]:
-    """Render one change's candidate rows into the signature's inputs. Masked inputs are not produced at all."""
-    signature = signature_for(mask)
-    wanted = set(signature.input_fields)
-    out: dict[str, str] = {}
-    if "change_summary" in wanted:
-        touched = sorted({(row["path"], str(row.get("feature.source.function") or "<module>")) for row in rows})
-        out["change_summary"] = "\n".join(f"{path}::{function}" for path, function in touched) or "(nothing readable)"
-    if "hunks" in wanted:
-        hunks: dict[str, dict[str, list]] = {}
-        for row in rows:
-            if row.get("feature.diff.hunks") or row.get("feature.diff.deletions"):
-                hunks[row["path"]] = {
-                    "changed": row.get("feature.diff.hunks") or [],
-                    "removed_after_line": row.get("feature.diff.deletions") or [],
-                }
-        out["hunks"] = json.dumps(hunks, sort_keys=True) if hunks else "(no hunks)"
-    if "function_text" in wanted:
-        blocks = []
-        for row in rows:
-            span = row.get("feature.source.span")
-            lines = texts.get(row["path"])
-            if span and lines:
-                blocks.append(f"# {row['path']}::{row.get('feature.source.function')}\n{numbered(lines, span[0], span[1])}")
-        out["function_text"] = "\n\n".join(blocks) or "(no function text)"
-    for name, column, _ in INPUTS[3:]:
-        if name not in wanted:
-            continue
-        values = {f"{row['path']}::{row.get('feature.source.function') or '<module>'}": row.get(column) for row in rows}
-        values = {key: value for key, value in values.items() if value not in (None, [], {})}
-        if name == "families":  # one list for the whole change, not one per row
-            families = next((value for value in values.values()), None)
-            out[name] = "\n".join(f"{f['id']}: {f['definition']}" for f in families) if families else "(no families)"
-        else:
-            out[name] = json.dumps(values, sort_keys=True) if values else "(none)"
-    return out
+Rows = Sequence[Mapping[str, Any]]
+Texts = Mapping[str, Sequence[str]]
+
+
+def _function_key(row: Mapping[str, Any]) -> str:
+    return f"{row['path']}::{row.get('feature.source.function') or '<module>'}"
+
+
+def _change_summary(rows: Rows, texts: Texts) -> str:
+    touched = sorted({(row["path"], str(row.get("feature.source.function") or "<module>")) for row in rows})
+    return "\n".join(f"{path}::{function}" for path, function in touched) or "(nothing readable)"
+
+
+def _hunks(rows: Rows, texts: Texts) -> str:
+    hunks: dict[str, dict[str, list]] = {}
+    for row in rows:
+        if row.get("feature.diff.hunks") or row.get("feature.diff.deletions"):
+            hunks[row["path"]] = {
+                "changed": row.get("feature.diff.hunks") or [],
+                "removed_after_line": row.get("feature.diff.deletions") or [],
+            }
+    return json.dumps(hunks, sort_keys=True) if hunks else "(no hunks)"
+
+
+def _function_text(rows: Rows, texts: Texts) -> str:
+    blocks = []
+    for row in rows:
+        span = row.get("feature.source.span")
+        lines = texts.get(row["path"])
+        if span and lines:
+            blocks.append(f"# {row['path']}::{row.get('feature.source.function')}\n{numbered(lines, span[0], span[1])}")
+    return "\n\n".join(blocks) or "(no function text)"
+
+
+# The inputs rendered from the whole change, not from one column per function.
+_WHOLE_CHANGE: dict[str, Callable[[Rows, Texts], str]] = {
+    "change_summary": _change_summary,
+    "hunks": _hunks,
+    "function_text": _function_text,
+}
+
+
+def _column_input(name: str, column: str, rows: Rows) -> str:
+    """One feature column per function, JSON; a function whose value is empty or missing is left out."""
+    values = {_function_key(row): row.get(column) for row in rows}
+    values = {key: value for key, value in values.items() if value not in (None, [], {})}
+    if name == "families":  # one list for the whole change, not one per row
+        families = next((value for value in values.values()), None)
+        return "\n".join(f"{f['id']}: {f['definition']}" for f in families) if families else "(no families)"
+    return json.dumps(values, sort_keys=True) if values else "(none)"
+
+
+def _annotation_lines(name: str, value: object) -> list[str]:
+    """One annotation column of an ok row: its statement, its texts in their order, or `none` for an empty answer."""
+    if isinstance(value, str):
+        return [f"{name}: {value}"]
+    if isinstance(value, list) and not value:
+        return [f"{name}: none"]
+    if isinstance(value, list):
+        return [f"{name} {index}:\n{text}" for index, text in enumerate(value, start=1)]
+    return [f"{name}: {json.dumps(value, sort_keys=True)}"]
+
+
+def _annotation_block(row: Mapping[str, Any], producer: str) -> str | None:
+    """One function's annotation by `producer`, or None when the row holds none of its columns.
+
+    A failed row (provenance not ok) says so with its cause: the statement the producer put in place of a result, or
+    the reason it recorded when it put none there."""
+    columns = [(name, f"feature.{producer}.{name}") for name in FEATURE_NAMES[producer]]
+    present = [(name, column) for name, column in columns if column in row]
+    if not present:
+        return None
+    head = f"# {_function_key(row)}"
+    if row.get(f"provenance.{producer}.ok") is not True:
+        statement = next((row[column] for _, column in present if isinstance(row[column], str)), None)
+        cause = statement if statement is not None else row.get(f"provenance.{producer}.reason")
+        return f"{head}\nannotation failed: {cause}"
+    return "\n".join([head, *(line for name, column in present for line in _annotation_lines(name, row[column]))])
+
+
+def _annotation_input(rows: Rows, producer: str) -> str:
+    blocks = [block for row in rows if (block := _annotation_block(row, producer)) is not None]
+    return "\n\n".join(blocks) or "(not computed)"
+
+
+def _render_input(name: str, column: str, rows: Rows, texts: Texts) -> str:
+    if name in _WHOLE_CHANGE:
+        return _WHOLE_CHANGE[name](rows, texts)
+    if name in ANNOTATION_INPUTS:
+        return _annotation_input(rows, ANNOTATION_INPUTS[name])
+    return _column_input(name, column, rows)
+
+
+def render_rows(change: Mapping[str, Any], rows: Rows, texts: Texts, *, mask: Iterable[str] = ()) -> dict[str, str]:
+    """Render one change's candidate rows into the signature's inputs, in their fixed order. Masked inputs are not
+    produced at all: a mask hides an input here, never the columns of the stored table."""
+    wanted = set(signature_for(mask).input_fields)
+    return {name: _render_input(name, column, rows, texts) for name, column, _ in INPUTS if name in wanted}
 
 
 def shown_lines(inputs: Mapping[str, str]) -> dict[str, set[int]]:
