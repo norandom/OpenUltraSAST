@@ -195,7 +195,8 @@ def test_the_record_holds_the_instrument_fields(tmp_path, monkeypatch):
     assert row["provenance.joern.ok"] is True
     assert row["provenance.joern.reason"] is None
     # Version 2 (task 2.5): the statements of a failure and the subject of a decorator line changed.
-    assert row["provenance.joern.version"] == "2"
+    # Version 3 (task 2.8): a repeated method name resolves by Joern's numbered name on the subject's own lines.
+    assert row["provenance.joern.version"] == "3"
     assert row["provenance.joern.bytes_read"] == len(PY_APP.encode("utf-8"))
     assert row["provenance.joern.image_digest"] == digest
     assert row["provenance.joern.exit_status"] == 0

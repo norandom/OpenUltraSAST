@@ -76,9 +76,12 @@ def _joern(root: Path, change: Change, path: str, line: int, ctx: Context) -> di
     failed = _own_failure(session.meter, since)
     if answers is None or failed is not None:
         raise _Absent(failed or _failure_reason(session.meter, since))
-    dominance = _dominance(answers, asked)
+    # The graph's name of the subject: Joern's numbered name of a repeated method (`value1` for a setter after
+    # its getter), which the taint query needs to answer about it at all (`engine_answers._resolved`).
+    dominance, function = _dominance(answers, asked)
+    taint_request = shared._requests(taint_spec, dominance_spec, asked, function)["taint"]
     since = len(session.meter.outcomes)
-    rows = session.result.run("taint", requests["taint"])
+    rows = session.result.run("taint", taint_request)
     failed = _own_failure(session.meter, since)
     if rows is None or failed is not None:
         raise _Absent(failed or _failure_reason(session.meter, since))

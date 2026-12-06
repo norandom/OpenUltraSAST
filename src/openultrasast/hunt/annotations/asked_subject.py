@@ -42,7 +42,8 @@ class _Asked:
 
     `start` and `end` are the `function` or `anonymous` source span of the function whose decorators
     hold the location (design.md, Amendment 4), else the innermost such span holding it; `name` is that
-    span's name for a `function` and empty otherwise, and it is what both queries are sent. `head` is
+    span's name for a `function` and empty otherwise, and it is what both queries are sent, but for a repeated
+    method name, whose taint query is sent the graph's numbered name (`engine_answers._resolved`). `head` is
     where the subject's text starts: its first decorator line, or `start` when none is written above it.
     Rows are still placed by `start` and `end`, the function's own lines. With no such span the location
     is module-level: `start`, `end` and `head` are None and `spans` lists every function and anonymous

@@ -303,6 +303,77 @@ def f(request):
 """
 
 
+# Repeated method names (task 2.8): a decorated getter and setter of one name, each holding its own flow; Joern
+# names them `value` (6-9) and `value1` (10-13), each from its decorator (measured in the image, 2026-12-06).
+TS_DECORATED_ACCESSORS = """import * as fs from "fs";
+declare const req: any;
+
+export class Store {
+  cache = "";
+  @Get()
+  get value(): string {
+    return fs.readFileSync("/g/" + req.query.g, "utf8");
+  }
+  @Dec()
+  set value(v: string) {
+    this.cache = fs.readFileSync("/s/" + req.query.s, "utf8") + v;
+  }
+}
+"""
+
+
+# A function really named `value1` (4-13) around a class whose setter Joern also names `value1` (9-11).
+TS_ENCLOSED = """import * as fs from "fs";
+declare const req: any;
+
+export function value1() {
+  return class {
+    get value(): string {
+      return fs.readFileSync("/g/" + req.query.g, "utf8");
+    }
+    set value(v: string) {
+      this.c = fs.readFileSync("/s/" + req.query.s, "utf8") + v;
+    }
+  };
+}
+"""
+
+
+# A setter holding a function of its own name. Joern: the getter `value` 4-6, the inner function `value` 8-8, the
+# setter `value1` 7-10 (measured in the image, 2026-12-06, review of task 2.8).
+JS_INNER_SAME_NAME = """const fs = require("fs");
+
+class Plain {
+  get value() {
+    return fs.readFileSync("/g/" + req.query.g, "utf8");
+  }
+  set value(v) {
+    function value() { return 1; }
+    this.c = fs.readFileSync("/s/" + req.query.s, "utf8") + v + value();
+  }
+}
+
+module.exports = { Plain };
+"""
+
+
+# A setter holding an object literal with a method of its own name. Joern: the getter `value` 5-7, the literal's
+# method `value` 9-9, the setter `value1` 8-11 (measured in the image, 2026-12-06, review of task 2.8).
+TS_OBJECT_SAME_NAME = """import * as fs from "fs";
+declare const req: any;
+
+export class Plain {
+  get value(): string {
+    return fs.readFileSync("/g/" + req.query.g, "utf8");
+  }
+  set value(v: string) {
+    const o = { value(): number { return 1; } };
+    this.c = fs.readFileSync("/s/" + req.query.s, "utf8") + v + o.value();
+  }
+}
+"""
+
+
 def _flow_at(path, line, method):
     """A flow row whose sink is `path:line`, in the shape `taint.sc` prints with `trace=true`."""
     where = f"{path.rsplit('/', 1)[-1]}:{method}:{line}"
@@ -538,3 +609,36 @@ def _ignored_checkout(root, target):
     assert _git_in(target, "rev-parse", "HEAD") == _git_in(root, "rev-parse", "HEAD")
     assert _git_in(target, "status", "--porcelain", "--untracked-files=all") == ""
     return target
+
+
+# Python's frontend numbers nothing: a function and a function of its own name written inside it are both `value`, and
+# the inner row ends where the outer one does. Measured in the image, 2026-12-06 (remediation of task 2.8): the outer
+# `value` 5-8, the inner `value` 6-8 (its source span is 6-7).
+PY_INNER_FUNCTION = """import os
+from flask import request
+
+
+def value(request):
+    def value():
+        return "x"
+    return open(os.path.join("/v", request.args.get("v"))).read() + value()
+"""
+
+
+# A property setter holding a function of its own name. Measured as above: the getter `value` 7-10, the setter
+# `value` 11-14, the inner `value` 12-14 (source spans 7-8, 11-14 with its decorator on 10, and 12-13).
+PY_INNER_SETTER = """import os
+from flask import request
+
+
+class Plain:
+    @property
+    def value(self):
+        return open(os.path.join("/g", request.args.get("g"))).read()
+
+    @value.setter
+    def value(self, v):
+        def value():
+            return "x"
+        self.c = open(os.path.join("/s", request.args.get("s"))).read() + v + value()
+"""

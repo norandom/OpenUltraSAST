@@ -13,15 +13,19 @@ is built by jssrc2cpg for one change and by joern-parse for another), the instal
 (`engine_runtime_identity`: every frontend for a build that can go through joern-parse, the declared one
 for jssrc2cpg) with the frontend input policy and the operator's `JAVA_TOOL_OPTIONS`, and the heap
 setting; the constructed engine environment but for HOME and TMPDIR; per question its family and the
-digests of the `.sc` file the backend runs, of the spec and of the parameters it is sent (`_requests`:
-`callDepth`, `parameterSources`, `contextEvidence` and the rest); the start-up scripts that shape the
+digests of the `.sc` file the backend runs, of the spec and of the parameters of the question as asked
+(`_requests`: `callDepth`, `parameterSources`, `contextEvidence` and the rest, with the source's name of the
+subject; for a repeated method name the taint query is sent the graph's numbered name instead, `value1` for
+`value`, which the dominance answer over the keyed commit's graph resolves, so it is a function of the keyed
+inputs and not a part of its own); the start-up scripts that shape the
 graph (`census.sc`, `overlay.sc`); the digests of the code that builds, renders, sends and reads the questions --
 `cpg/backend.py`, this package's own `__init__.py` (`code`), and every other module of this package (`modules`,
 since task 2.6 split the one module in two producers and the cache; the package is listed where the interpreter
 loaded it, so a module added to it is in the key without anyone adding it); the image digest and the Joern version; the
 producer version
-(version 2 since task 2.5, whose statements and decorator subjects differ from version 1's for the same
-input, so no entry of version 1 is served). Any changed part is a miss; there is no other pruning. Two
+(version 3 since task 2.8, which resolves a repeated method name by Joern's numbered name and sends the taint
+query that name; version 2 since task 2.5, whose statements and decorator subjects differ from version 1's for the
+same input; so no entry of an earlier version is served). Any changed part is a miss; there is no other pruning. Two
 subjects of one file differ at least in their span, so they never share a key; two module-level
 locations of one file are one subject and share one, and so are a decorator line and a body line of one
 function. The engine's own graph cache is used as it is. The key names a
@@ -163,7 +167,9 @@ def _subject_digest(asked: _Asked, text: str) -> str:
 
 def _question(family: str, query: str, spec: object, params: Mapping[str, object], queries: Path) -> dict[str, object]:
     """One question of the row: its family, the digests of the script the backend runs, of the spec, and of
-    the parameters the question is sent (`_requests`)."""
+    the parameters of the question as asked (`_requests`, by the source's name of the subject). For a repeated
+    method name the taint query is sent the graph's numbered name instead (`engine_answers._resolved`), a function
+    of the keyed commit's graph and of this package's code, both in the key."""
     return {
         "family": family,
         "query": query,

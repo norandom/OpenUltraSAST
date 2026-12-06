@@ -54,7 +54,7 @@ by a green test.
   - Done when the whole hunt selection and the in-image tests pass unchanged in their assertions, and the public names other modules import still resolve
   - _Design: Amendment 6_
   - _Depends: 2.3, 2.5_
-- [ ] 2.8 Repeated method names resolve
+- [x] 2.8 Repeated method names resolve
   - For a named subject the producer also accepts Joern's numbered name (`value1`, `find2`) when the row's own lines match the asked span; a row of the other method of that name never resolves it
   - Done when unit tests show a setter beside its getter and an overload implementation resolving to their own rows, and an in-image TypeScript case shows the setter's and the getter's answers each on their own lines
   - _Requirements: 2.2, 2.5_
@@ -179,3 +179,18 @@ by a green test.
   (so before the split too); `cpg/session.py`, `cpg/artifact.py` and `hunt/producers.py` are on the Joern
   path and not in the key (so before the split too; for the maintainer); the "File Structure Plan" of
   design.md still names the single file.
+- 2.8 (2026-12-06): approved on the third review. Measured in the image: the JS/TS frontend numbers a
+  repeated method name within one scope (`value1` for a setter after its getter, `find2` for an overload
+  implementation); Python numbers nothing. `taint.sc` filters by the function name it is sent (and keeps
+  methods lying inside those by lines), so the producer sends the graph's name; the key holds the question
+  as asked. A subject resolves by position first (a row that starts on the subject and reaches its end;
+  earliest end, then earliest start, then the exact name), then by an exact-name row that holds its first
+  line. Lesson: a name match alone can give a false clean answer, which is worse than a false failure; and
+  the gate now runs the complexity check explicitly
+  (`ruff check --select C901 --config 'lint.mccabe.max-complexity=10' src/openultrasast/hunt/`), since
+  plain `ruff check` does not enforce the cap of code-standards.md.
+- 2.8, open: (a) the fallback could read clean only if a frontend drops a method while a same-named method
+  touches its first line (not measured; for the maintainer); (b) ordering by start before end would be
+  weakly safer in one unmeasured shape; (c) tests do not pin `_numbered`'s form (leading zero, any suffix);
+  (d) text in `shared.py` and `asked_subject.py` states the taint script's name rule more narrowly than the
+  script behaves; (e) the name sent is in no provenance column (task 2.4 owns the columns).

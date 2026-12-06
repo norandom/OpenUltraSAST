@@ -60,7 +60,13 @@ if TYPE_CHECKING:
 # Version 2 (task 2.5): a failure to find the asked subject in the graph and an unreadable source have statements of
 # their own, and a changed decorator line is asked as the function it decorates. Rows and stored entries of version 1
 # say otherwise for the same input; the version is a key part, so none of them is served.
-JOERN_VERSION = "2"
+# Version 3 (task 2.8): a repeated method name resolves by Joern's numbered name on the subject's own lines, and the
+# taint query is sent that name, so a setter beside its getter no longer reads "function not found in graph"; a row
+# of the name or the numbered name that starts on the subject and ends with it is taken before any other, so a
+# function of the subject's name written inside it no longer takes its place (`engine_answers._resolved`). The
+# digest of this package's modules (key part `modules`) already voids every entry of version 2; the version says so
+# in each row's record (`provenance.joern.version`) too, where no key is read.
+JOERN_VERSION = "3"
 JOERN_COLUMNS = ("flows", "dominance")
 JOERN_CAUSES = (
     "no source-to-sink path",
@@ -111,13 +117,19 @@ def _version_text() -> str | None:
     return ".".join(str(part) for part in version) if version is not None else None
 
 
-def _requests(taint_spec: TaintSpec, dominance_spec: DominanceSpec, asked: _Asked) -> dict[str, dict[str, object]]:
+def _requests(
+    taint_spec: TaintSpec, dominance_spec: DominanceSpec, asked: _Asked, function: str | None = None
+) -> dict[str, dict[str, object]]:
     """The parameters each question is sent: what `_joern` sends and what the cache key records.
 
     Dominance is asked with `contextEvidence=true`, so its answer carries the engine's own account of
     the methods the graph holds (`_dominance_rows`); taint with `trace=true`, so a flow carries its steps.
+    Both are the question as asked, by the source's name, unless `function` names the subject as the graph
+    holds it: `_joern` sends taint the name the dominance answer resolved (task 2.8: a setter beside its getter
+    is `value1` in the graph, and `taint.sc` keeps only methods of the exact name it is sent). The key records
+    the question as asked; the resolved name is a function of the keyed graph and of this package's code.
     """
     return {
         "dominance": {**dominance_params(dominance_spec, function=asked.name, file=asked.path), "contextEvidence": "true"},
-        "taint": taint_params(taint_spec, function=asked.name, file=asked.path, trace=True),
+        "taint": taint_params(taint_spec, function=asked.name if function is None else function, file=asked.path, trace=True),
     }

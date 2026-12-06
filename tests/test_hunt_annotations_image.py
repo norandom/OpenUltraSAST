@@ -7,11 +7,17 @@ from pathlib import Path
 
 import pytest
 from hunt_annotations_fixtures import (
+    JS_INNER_SAME_NAME,
     PY_APP,
     PY_DECORATED,
+    PY_INNER_FUNCTION,
+    PY_INNER_SETTER,
     PY_VIEWS,
     TS_CLEAN_MAIN,
+    TS_DECORATED_ACCESSORS,
     TS_DUP,
+    TS_ENCLOSED,
+    TS_OBJECT_SAME_NAME,
     TS_VULN_MAIN,
     _cached_tree,
     _decorator_change,
@@ -359,6 +365,100 @@ def test_a_decorated_typescript_method_and_field_receive_their_flows_in_the_imag
     assert any("source req.query.path" in flow for flow in flows), flows
     assert not any("req.query.probe" in flow for flow in flows), flows
     assert _features(field_decorator) == _features(field_body)
+
+
+def _sink_methods(flows):
+    """The method each rendered flow's sink line names, read as a whole word: `value` never matches `value1`."""
+    return [next(line for line in flow.splitlines() if line.startswith("sink ")).rsplit(" method ", 1)[1] for flow in flows]
+
+
+def _sink_lines(flows):
+    """The `file <path> line <n>` each rendered flow's sink line names."""
+    return [
+        next(line for line in flow.splitlines() if line.startswith("sink ")).split(" file ", 1)[1].rsplit(" method ", 1)[0]
+        for flow in flows
+    ]
+
+
+@pytest.mark.docker
+def test_a_getter_and_a_setter_of_one_name_each_receive_their_own_flow_in_the_image(tmp_path):
+    # Task 2.8: Joern names the setter `value1`, the source names it `value`. The getter (7-9) and the setter (11-13)
+    # of `store.ts` each hold a flow of their own; `enc.ts` puts a setter inside a function really named `value1`.
+    # `inner.js` and `literal.ts` put a function, and an object literal's method, of the setter's own name inside the
+    # setter: Joern's row of it (`value` 8-8, 9-9) lies on the setter's lines and must not take the setter's place,
+    # or the taint query is sent `value`, answers about the getter alone, and the setter reads a clean "no path".
+    files = {"store.ts": TS_DECORATED_ACCESSORS, "enc.ts": TS_ENCLOSED, "inner.js": JS_INNER_SAME_NAME, "literal.ts": TS_OBJECT_SAME_NAME}
+    asks = [["store.ts", 8], ["store.ts", 12], ["store.ts", 10], ["enc.ts", 10], ["inner.js", 9], ["literal.ts", 10], ["literal.ts", 6]]
+    getter, setter, setter_decorator, enclosed, inner, literal, literal_getter = rows = _rows_from_image(tmp_path, files, asks)
+    # The instrument: the real engine started (a JVM takes seconds), read the tree, and exited 0 for each row.
+    for row in rows:
+        assert row["provenance.joern.ok"] is True, row
+        assert row["provenance.joern.exit_status"] == 0, row
+        assert row["provenance.joern.bytes_read"] > 0, row
+        assert row["provenance.joern.startup_seconds"] > 1.0, "a JVM takes seconds to start: this was no launch"
+        assert row["provenance.joern.query_seconds"] > 1.0, row
+        assert isinstance(row["feature.joern.dominance"], list), row
+    # Each asked line receives its own method's flow, and never the other's.
+    flows = getter["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, getter
+    assert set(_sink_lines(flows)) == {"store.ts line 8"} and set(_sink_methods(flows)) == {"value"}, flows
+    assert any("source req.query.g " in flow for flow in flows) and not any("req.query.s" in flow for flow in flows), flows
+    flows = setter["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, setter
+    assert set(_sink_lines(flows)) == {"store.ts line 12"} and set(_sink_methods(flows)) == {"value1"}, flows
+    assert any("source req.query.s " in flow for flow in flows) and not any("req.query.g" in flow for flow in flows), flows
+    # The setter's decorator line is the setter (Joern starts the setter's row there).
+    assert _features(setter_decorator) == _features(setter)
+    # Asked as `value1`, the engine also answers about the getter inside the function `value1`; only the setter's
+    # own flow is kept.
+    flows = enclosed["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, enclosed
+    assert set(_sink_lines(flows)) == {"enc.ts line 10"} and set(_sink_methods(flows)) == {"value1"}, flows
+    assert not any("req.query.g" in flow for flow in flows), flows
+    # A function, and an object literal's method, of the setter's name written inside it: the setter still receives
+    # its own flow, never "no source-to-sink path".
+    for row, where in ((inner, "inner.js line 9"), (literal, "literal.ts line 10")):
+        flows = row["feature.joern.flows"]
+        assert isinstance(flows, list) and flows, row
+        assert set(_sink_lines(flows)) == {where} and set(_sink_methods(flows)) == {"value1"}, flows
+        assert any("source req.query.s " in flow for flow in flows) and not any("req.query.g" in flow for flow in flows), flows
+    flows = literal_getter["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, literal_getter
+    assert set(_sink_lines(flows)) == {"literal.ts line 6"} and set(_sink_methods(flows)) == {"value"}, flows
+    assert not any("req.query.s" in flow for flow in flows), flows
+
+
+@pytest.mark.docker
+def test_a_python_function_and_a_setter_holding_a_function_of_their_own_name_receive_their_own_flow_in_the_image(tmp_path):
+    # Python's frontend numbers nothing: the inner `def value()` is a row `value` too, and it ends where the function
+    # around it ends (measured in the image, 2026-12-06: outer 5-8, inner 6-8; getter 7-10, setter 11-14, inner
+    # 12-14). Each subject resolves by the row that starts on it; the inner row never takes the outer one's place.
+    files = {"inner.py": PY_INNER_FUNCTION, "setter.py": PY_INNER_SETTER}
+    asks = [["inner.py", 8], ["inner.py", 7], ["setter.py", 14], ["setter.py", 10], ["setter.py", 8], ["setter.py", 13]]
+    outer, inner, setter, setter_decorator, getter, setter_inner = rows = _rows_from_image(tmp_path, files, asks)
+    # The instrument: the real engine started (a JVM takes seconds), read the tree, and exited 0 for each row.
+    for row in rows:
+        assert row["provenance.joern.ok"] is True, row
+        assert row["provenance.joern.exit_status"] == 0, row
+        assert row["provenance.joern.bytes_read"] > 0, row
+        assert row["provenance.joern.startup_seconds"] > 1.0, "a JVM takes seconds to start: this was no launch"
+        assert row["provenance.joern.query_seconds"] > 1.0, row
+        assert isinstance(row["feature.joern.dominance"], list), row
+    flows = outer["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, outer
+    assert set(_sink_lines(flows)) == {"inner.py line 8"} and set(_sink_methods(flows)) == {"value"}, flows
+    assert any("source request.args" in flow for flow in flows), flows
+    # The inner function holds no sink: a clean answer about it, not the outer function's flow.
+    assert inner["feature.joern.flows"] == "no source-to-sink path", inner
+    flows = setter["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, setter
+    assert set(_sink_lines(flows)) == {"setter.py line 14"} and set(_sink_methods(flows)) == {"value"}, flows
+    assert all("/s" in flow for flow in flows) and not any('"/g"' in flow for flow in flows), flows
+    assert _features(setter_decorator) == _features(setter)
+    flows = getter["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, getter
+    assert set(_sink_lines(flows)) == {"setter.py line 8"}, flows
+    assert setter_inner["feature.joern.flows"] == "no source-to-sink path", setter_inner
 
 
 @pytest.mark.docker

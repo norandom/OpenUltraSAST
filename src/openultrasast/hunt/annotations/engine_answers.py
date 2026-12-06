@@ -22,9 +22,11 @@ first and with `contextEvidence=true`: `dominance.sc` then appends a `context_su
 after its operation rows, which the flag does not change. A dominance answer without the summary
 row is unreadable. The subject is resolved (`_resolved`) only by a `context_method` row with the
 asked file's exact path whose lines overlap the span: for a named span its `function` must be the
-name, for an anonymous span its `startLine` must lie inside the span, and at module level any
-method of the file will do. An operation row's `opMethod` is the script's attribution and resolves
-nothing. An unresolved subject fails both columns. The taint flow query cannot say this itself: its
+name or Joern's numbered form of it, and a row that starts on the subject and ends with it is taken
+before any other (task 2.8); for an anonymous span its
+`startLine` must lie inside the span, and at module level any method of the file will do. The
+resolved row's name is the one the taint query is then sent. An operation row's `opMethod` is the
+script's attribution and resolves nothing. An unresolved subject fails both columns. The taint flow query cannot say this itself: its
 context rows exist only in the evidence-only mode (`taint.sc`, `evidenceS == "true"`), never in the
 `trace` flow mode this producer asks, and its single-request form does not even declare the
 `contextEvidence` parameter, so the backend drops it. Its own guard is the inventory marker the flow
@@ -33,6 +35,7 @@ mode always closes with; an answer without it was cut short.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 
 from ...model.specs import TaintSpec
@@ -96,14 +99,32 @@ def _taint_rows(rows: object) -> list[Mapping[str, object]]:
     return [row for row in listed if isinstance(row, Mapping) and "kind" not in row]
 
 
-def _resolved(asked: _Asked, rows: Sequence[Mapping[str, object]]) -> None:
-    """Fail unless the engine's context rows show the graph holds the asked subject, in the asked file.
+def _numbered(function: str, name: str) -> bool:
+    """Is `function` written as Joern numbers a repeated `name`: the name, then a number from 1 with no leading zero?
+
+    The form alone proves nothing: a method really named `value1`, or one Joern renamed `value11` because its own
+    name was taken, has it too. Only the row's lines can say whose row it is (`_resolved`).
+    """
+    suffix = function.removeprefix(name)
+    return bool(name) and suffix != function and re.fullmatch(r"[1-9][0-9]*", suffix) is not None
+
+
+def _method_lines(row: Mapping[str, object]) -> tuple[int, int, str] | None:
+    """A `context_method` row's `(startLine, endLine, function)`, or None when it carries no whole line span."""
+    start, end = _line(row.get("startLine")), _line(row.get("endLine"))
+    if start is None or end is None:
+        return None
+    return start, end, str(row.get("function", ""))
+
+
+def _resolved(asked: _Asked, rows: Sequence[Mapping[str, object]]) -> str:
+    """The graph's name of the asked subject, or a failure unless the engine's context rows show the graph holds it.
 
     A `context_method` row counts only with the asked file's exact path and a `[startLine, endLine]`
     that overlaps the asked span (engine and source end lines differ, so never equality). For a named
-    span its `function` must be the name; for an anonymous span its `startLine` must lie inside the
-    span, or among the subject's decorators (`[head, start)`): Joern starts a decorated TypeScript
-    method or accessor at its first decorator (measured in the image, 2026-12-06: `read` 5-11 for a
+    span its `function` must be the name or its numbered form (`_graph_name`); for an anonymous span its `startLine`
+    must lie inside the span, or among the subject's decorators (`[head, start)`): Joern starts a decorated
+    TypeScript method or accessor at its first decorator (measured in the image, 2026-12-06: `read` 5-11 for a
     method named on line 9). The overlap still holds such a row to the method's own lines, so an arrow
     written inside a decorator's arguments, which ends before the method starts, never resolves it.
     At module level any method of the exact file will do. An operation row's `opMethod` is the
@@ -112,22 +133,95 @@ def _resolved(asked: _Asked, rows: Sequence[Mapping[str, object]]) -> None:
     methods = [row for row in rows if row.get("kind") == "context_method" and str(row.get("path", "")).removeprefix("./") == asked.path]
     if asked.start is None or asked.end is None:
         if methods:
-            return
+            return asked.name
         raise _Absent("dominance_function_unresolved")
     first = asked.start if asked.head is None else min(asked.head, asked.start)
-    for row in methods:
-        start, end = _line(row.get("startLine")), _line(row.get("endLine"))
-        if start is None or end is None or start > asked.end or end < asked.start:
-            continue
-        if asked.name and str(row.get("function", "")) == asked.name:
-            return
-        if not asked.name and first <= start <= asked.end:
-            return
+    overlapping_methods = [
+        lines for lines in map(_method_lines, methods) if lines is not None and lines[0] <= asked.end and lines[1] >= asked.start
+    ]
+    if asked.name:
+        graph_name = _graph_name(asked.name, (first, asked.start, asked.end), overlapping_methods)
+        if graph_name is not None:
+            return graph_name
+    elif any(first <= start <= asked.end for start, _end, _function in overlapping_methods):
+        return asked.name
     raise _Absent("dominance_function_unresolved")
 
 
-def _dominance_rows(rows: object, asked: _Asked) -> list[Mapping[str, object]]:
-    """The dominance answer's operation rows, or a failure when it does not answer about the asked subject.
+def _graph_name(name: str, span: tuple[int, int, int], overlapping_methods: Sequence[tuple[int, int, str]]) -> str | None:
+    """The graph's name of a named subject, from the method rows that overlap it, or None when none of them is its row.
+
+    `span` is the subject's `(head, start, end)`: where its text starts (its first decorator, or its own first line),
+    and its own first and last lines.
+
+    Repeated names (task 2.8, design.md Amendment 10). In JavaScript and TypeScript Joern names the first method
+    of a name in one scope (a class, a file) by the name and each later one by the name and the next number the
+    scope does not hold yet: a setter after its getter is `value1`, overload signatures and their implementation
+    `find`, `find1`, `find2`, and a method really named `value1` written after such a setter becomes `value11`
+    (measured in the image, 2026-12-06; Python's frontend numbers nothing, its two `value` rows resolve by name).
+    The source ranges name them all `value`, `find`. A named span is resolved in two steps over the rows of its
+    name and of the numbered form of it (`_numbered`):
+
+    1. By position. A row that starts where the subject's text starts -- on its first decorator, on its own first
+       line, or between them (`head <= startLine <= start`) -- and ends no earlier than its last line
+       (`endLine >= end`) is a candidate for the subject's own. Joern's rows of methods do exactly that in each
+       language measured (a decorated TypeScript accessor from its first decorator, an undecorated method from its
+       own line, a Python function from its `def` to its source end or past it). Of several candidates the one
+       taken is, in order: the one ending first, then the one starting first, then a row of the exact name, then
+       the lower name (a full tie of two numbered rows; the choice never depends on the order the rows are listed).
+       The getter's row ends before the setter starts, and a function really named `value1` around the setter
+       starts before its text; neither is a candidate.
+    2. Only when no row is a candidate, by the exact name: a row of the name itself (never a numbered one) that
+       holds the subject's first line (`startLine <= start`). This keeps the earlier rule for a row that starts
+       before the subject (the scripted fixtures give bare names lines 1-99) or ends before its source end. No
+       measured layout needs this step; it is kept for the fixtures' convention and for end lines not yet measured.
+
+    A function or an object literal's method written inside the subject under its source name is kept from taking
+    its place as follows (each measured in the image, 2026-12-06, the two reviews of task 2.8):
+
+    - Written after the subject's first line, it starts after it, so it is neither a candidate nor the fallback's
+      row, whatever line Joern ends it on (in the JavaScript setter `value1` 7-10 a `function value()` is `value`
+      8-8; in Python an inner `def value()` is `value` 6-8 inside the outer `value` 5-8, ending where the outer one
+      ends although its source span is 6-7). With the subject's own row absent, the subject is not in the graph.
+    - Written on the subject's first line, it starts on that line, and it is a candidate when Joern ends it on the
+      subject's last line or later. In TypeScript a decorated subject's own row starts at its decorator, before
+      it: both end together and the earlier start takes the subject's own row (`value1` 10-11 over the literal's
+      `value` 11-11; `value1` 10-13 over `value` 11-13). An undecorated subject's own row starts on the same line:
+      when both end on the same line too (a full tie: `function dup(req) { function dup() {...} ... }` on one line
+      is `dup1` 7-7 and the inner `dup` 7-7; over three lines `dup1` 7-9 and `dup` 7-9), the exact name is taken,
+      which is the inner function's. The answer is still the subject's: `taint.sc` asks about every method of the
+      name it is sent and every method whose lines lie inside one of theirs, equal lines counting
+      (`labeledMethods`, `nestedInLabeled`), so two rows on the same lines bring back each other's flows whichever
+      name is sent, and `_about` keeps those whose sink lies in the subject (measured: sent `dup`, the flow of
+      `dup1` on line 7 came back). Were an inner row on the first line to end before the subject's own row yet no
+      earlier than its source end, the earlier end would take the inner row; every JavaScript and TypeScript method
+      row measured ends on the method's source end, and Python cannot start a function on another's first line.
+
+    The name returned is what the taint query is sent. Sent a name, `taint.sc` answers about the methods of that
+    exact name and those lying inside them, so a setter asked as `value` would be answered about the getter and an
+    inner `value` alone and read a clean "no source-to-sink path" (the review of task 2.8, measured in the image).
+    In Python both rows are `value`, so the name sent is the same whichever row resolves; the position test still
+    decides whether the graph holds the subject itself.
+    """
+    head, start, end = span
+    candidates: list[tuple[int, int, bool, str]] = []
+    holds_first_line = False
+    for method_start, method_end, function in overlapping_methods:
+        is_exact = function == name
+        if not is_exact and not _numbered(function, name):
+            continue
+        if head <= method_start <= start and method_end >= end:
+            candidates.append((method_end, method_start, not is_exact, function))
+        elif is_exact and method_start <= start:
+            holds_first_line = True
+    if candidates:
+        return min(candidates)[3]
+    return name if holds_first_line else None
+
+
+def _dominance_rows(rows: object, asked: _Asked) -> tuple[list[Mapping[str, object]], str]:
+    """The dominance answer's operation rows and the graph's name of the subject, or a failure when it does not
+    answer about the asked subject.
 
     Asked with `contextEvidence=true`, the answer carries a `context_summary` row and one
     `context_method` row per method of the files the script matched; without the summary it cannot say
@@ -140,8 +234,8 @@ def _dominance_rows(rows: object, asked: _Asked) -> list[Mapping[str, object]]:
         raise _Absent("dominance_context_missing")
     if any(row.get("kind") == "context_boundary" and str(row.get("reason", "")).startswith("context_scope_empty") for row in mapped):
         raise _Absent("dominance_scope_empty")
-    _resolved(asked, mapped)
-    return [row for row in mapped if "kind" not in row]
+    function = _resolved(asked, mapped)
+    return [row for row in mapped if "kind" not in row], function
 
 
 def _texts(value: object) -> list[str]:
@@ -210,7 +304,8 @@ def _dominance_site(row: Mapping[str, object]) -> tuple[object, object]:
     return row.get("opFile"), row.get("opLine")
 
 
-def _dominance(rows: object, asked: _Asked) -> list[str]:
-    """The asked subject's dominance answers; an empty list is a clean answer, not a failure."""
-    kept = [row for row in _dominance_rows(rows, asked) if _about(asked, *_dominance_site(row), "dominance")]
-    return [_render_dominance(row) for row in kept]
+def _dominance(rows: object, asked: _Asked) -> tuple[list[str], str]:
+    """The asked subject's dominance answers (an empty list is a clean answer, not a failure) and its graph name."""
+    operations, function = _dominance_rows(rows, asked)
+    kept = [row for row in operations if _about(asked, *_dominance_site(row), "dominance")]
+    return [_render_dominance(row) for row in kept], function
