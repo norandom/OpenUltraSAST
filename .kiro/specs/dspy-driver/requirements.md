@@ -74,7 +74,8 @@ change, so that a driver run measures the engine and not the hunter of October.
    sanitizers on that path, and the dominance answer.
 3. If a producer has no result for a location, then the driver work shall record one cause from a closed
    list (no entry recognised; operation not recognised; call unresolved; no source-to-sink path; language
-   not supported; engine did not start; engine timed out) and shall hand the driver that statement in
+   not supported; engine did not start; engine timed out; function not found in graph; source could not
+   be read: the last two by design.md Amendment 3) and shall hand the driver that statement in
    place of a result.
 4. The driver work shall record, for every producer run, the number of source bytes read, the engine's
    exit status and its run time.

@@ -41,7 +41,7 @@ by a green test.
   - `FEATURE_NAMES`, `PRODUCERS` and `INPUTS` gain the two producers; the arms of E1 are masks over one stored table, so every annotated arm reads the same bytes
   - Done when a run with each of the three masks shows the expected inputs present and absent in its record
   - _Requirements: 2.7_
-  - _Depends: 2.1, 2.2, 2.6_
+  - _Depends: 2.1, 2.2, 2.6, 2.8_
 - [x] 2.5 The decisions of 2026-12-05 in the Joern producer
   - A changed decorator line is asked as the function it decorates; other lines outside every function keep the module-level rule
   - The closed cause list gains "function not found in graph" and "source could not be read"; the matching reasons map to them
@@ -54,6 +54,12 @@ by a green test.
   - Done when the whole hunt selection and the in-image tests pass unchanged in their assertions, and the public names other modules import still resolve
   - _Design: Amendment 6_
   - _Depends: 2.3, 2.5_
+- [ ] 2.8 Repeated method names resolve
+  - For a named subject the producer also accepts Joern's numbered name (`value1`, `find2`) when the row's own lines match the asked span; a row of the other method of that name never resolves it
+  - Done when unit tests show a setter beside its getter and an overload implementation resolving to their own rows, and an in-image TypeScript case shows the setter's and the getter's answers each on their own lines
+  - _Requirements: 2.2, 2.5_
+  - _Design: Amendment 10_
+  - _Depends: 2.6_
 - [ ] 2.7 The declared language reaches the frontend
   - `cpg/backend.py` passes the declared language to `joern-parse`, so the frontend is no longer chosen by the commit's majority language; this is the one change this spec makes to the backend, by the maintainer's word of 2026-12-06
   - Done when an in-image test on a mixed repository (a Python file among a JS/TS majority) receives the Python function's flow, the open-notebook book example 89eac04c no longer fails `source_file_absent_from_graph`, and the engine's own tests still pass
@@ -81,6 +87,7 @@ by a green test.
 - [ ] 4. E0, the delivery check
 - [ ] 4.1 The E0 command
   - Both producers over the frozen book, no model call, both API keys unset; the report per family and language of vulnerable examples whose annotation covers the labelled function, the causes for the rest, the count for ordinary examples, and the producer times
+  - The cause table groups by the recorded reason, not only by the statement; each access-control example states whether the labelled function's guard is a decorator (design.md Amendment 11)
   - The image carries a stamp written at build time; the run refuses when `OUSAST_ENGINE_IMAGE_DIGEST` does not match it (design.md Amendment 8)
   - Done when the command runs on a fixture book and its report shows every field
   - _Requirements: 5.1, 5.2, 5.3, 5.5, 5.6, 8.5_

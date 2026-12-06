@@ -58,7 +58,7 @@ that settles it.
    - Joern's results for the changed functions: the taint path from a request source to a sink with its
      steps, the sanitizers on it, the dominance answer. Family first: path traversal.
    - A location with no result says why (no entry recognised, operation not recognised, unresolved call,
-     engine did not start). An empty annotation and a failed one are different records.
+     engine did not start, function not found in graph, source could not be read). An empty annotation and a failed one are different records.
    Open: whether the results are handed over up front, or the driver asks for them through a tool (E6).
 3. **The signature.** Inputs: the change, the abstract interpretation for it, the family definition.
    Output: suspects, each with a location, a family, the step of the trace it rests on, and a rationale.

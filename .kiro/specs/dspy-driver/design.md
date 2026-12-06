@@ -202,7 +202,9 @@ The three masks, over the same program:
   line, sink, sanitizers on the path) and the dominance answer as operation, guard, and whether the guard
   dominates.
 - **No result:** one cause from: no source-to-sink path; language not supported; engine did not start;
-  engine timed out. "No path" is a result of a query that ran; the other three are failures.
+  engine timed out; function not found in graph; source could not be read (Amendment 3). "No path" is a
+  result of a query that ran; the other five are failures. A changed decorator line is asked as the
+  function it decorates (Amendment 4).
 - **Instrument proof:** the record holds the image digest, the Joern version, the source bytes the graph
   was built from, the exit status, start-up seconds and query seconds. Zero bytes or a nonzero exit marks
   the annotation failed.
@@ -319,3 +321,12 @@ Decided by the maintainer on 2026-12-06 (question menu), after the debug pass an
    the book this hits open-notebook (89eac04c and f0ca1382) and no other example. Task 2.7 passes the
    declared language to `joern-parse` in `cpg/backend.py`, after task 2.4 and before E0. The backend's
    digest is a key part, so the stored wrong-frontend failures are voided by the change.
+10. **Repeated method names (adds to "Producer `joern`").** Joern numbers a repeated method name (a setter
+    after its getter is `value1`, overloads are `find1`, `find2`); the source ranges do not. For a named
+    subject the producer also accepts the numbered name when the row's lines match the asked span. Task
+    2.8, after the split and before task 2.4.
+11. **Read in E0, not changed before it.** The dominance answer does not credit an auth decorator of the
+    function; E0 reports, per access-control example, whether the labelled function's guard is a
+    decorator. The closed cause list stays at its statements; E0's cause table groups by the recorded
+    reason, since a parse failure, an empty source and a checkout on another commit read "engine did not
+    start", and a wrong-frontend graph reads "function not found in graph".
