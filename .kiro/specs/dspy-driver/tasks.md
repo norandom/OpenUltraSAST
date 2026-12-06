@@ -32,7 +32,7 @@ by a green test.
   - Done when, in the shipped image, one Python and one TypeScript fixture application with a known path traversal each yield a nonempty flow, and an engine made to exit nonzero yields a failed annotation
   - _Requirements: 2.2, 2.3, 2.4, 2.5, 2.6_
   - _Boundary: hunt/annotations.py_
-- [ ] 2.3 The cache through the memory store
+- [x] 2.3 The cache through the memory store
   - Joern results keyed by repository, revision, path, function content, language, family, query, spec and image digests; model answers keyed by request digest, sample index and model version; both through the store's blob calls
   - Done when a second producer run on unchanged input starts no engine and returns the same bytes, and a changed query digest is a miss
   - _Requirements: 2.8, 5.7_
@@ -76,6 +76,7 @@ by a green test.
 - [ ] 4. E0, the delivery check
 - [ ] 4.1 The E0 command
   - Both producers over the frozen book, no model call, both API keys unset; the report per family and language of vulnerable examples whose annotation covers the labelled function, the causes for the rest, the count for ordinary examples, and the producer times
+  - The image carries a stamp written at build time; the run refuses when `OUSAST_ENGINE_IMAGE_DIGEST` does not match it (design.md Amendment 8)
   - Done when the command runs on a fixture book and its report shows every field
   - _Requirements: 5.1, 5.2, 5.3, 5.5, 5.6, 8.5_
 - [ ] 4.2 Run E0 and read it
@@ -111,7 +112,7 @@ by a green test.
   (b) a sink in a callee is not credited to the caller (`callDepth` 0); (c) unresolved function and unreadable
   source both map to the cause "engine did not start"; (d) the image digest is read from
   `OUSAST_ENGINE_IMAGE_DIGEST` and is for task 4.x to enforce.
-- The machine of 2026-12-05: `docker` is rootless podman (set `PODMAN_USERNS=keep-id`), `/tmp` is a 1 GB tmpfs
+- The machine of 2026-12-05: `docker` is rootless podman (`userns = "keep-id"` in containers.conf, or set `PODMAN_USERNS=keep-id`), `/tmp` is a 1 GB tmpfs
   (run pytest with `TMPDIR` on disk), and the whole suite takes about 85 minutes.
 - The book and the pair catalogs (maintainer, 2026-12-05): four book examples are advisory-fix pairs by design
   (`changedetectionio-static-content-9d38b45`, `openhop-filepath-c8190fb`,
@@ -124,3 +125,22 @@ by a green test.
   inputs (3.1); two new cause statements and decorator lines belong to their function (2.5); call depth stays
   0 until E0; `annotations.py` is split after 2.3 (2.6). Open point (a) and (c) above are thereby decided,
   (b) waits for E0.
+- 2.3 (2026-12-06): approved on the fourth review, after a debug pass. Three reviews were rejected on one
+  class: an input that changed the answer but was not in the key (failures, the build language, the process
+  environment). The key listed known inputs while the engine read open sets. The repair closes them by
+  construction: a constructed engine environment that is itself a key part, a raw export of the keyed commit
+  for a clean checkout, UTF-8 on the process edge (design.md Amendment 7). Lesson: a cache key cannot be
+  completed by listing; hand the engine only what the key names.
+- 2.3, open for the maintainer before E0: (a) `joern-parse` picks the frontend by the majority language of
+  the commit. Measured in the image on the book: open-notebook 89eac04c (path family, vulnerable; 101 Python
+  to 195 JS/TS files) and its ordinary change f0ca1382 fail `source_file_absent_from_graph`, exit 0, and the
+  failure is stored. No other book example is affected. The fix is in `cpg/backend.py` (pass the language);
+  the stored entries are voided by it because the backend's digest is in the key. Until then the path family
+  can reach at most 4 of 5 in E0. (b) The export lives under TMPDIR, which in docker-compose is the 4 GB
+  RAM-backed `/work` inside the 6 GB limit; the free-space check prevents a full tmpfs, not an out-of-memory
+  kill; langflow is about 200 MB. Stale `ousast-export-` and `ousast-home-` directories of a killed process
+  are not swept.
+- 2.3, for task 2.6 (text and small points, no behaviour): the JVM takes `user.home` from the password file,
+  not from the constructed HOME, so "an empty HOME holds nothing to read" is true only in the image; the
+  `joern --help` availability probe runs with the outer environment outside the meter (its yes or no cannot
+  reach a stored row); the export time is in no row column.

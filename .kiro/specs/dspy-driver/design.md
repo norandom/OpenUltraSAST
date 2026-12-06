@@ -301,3 +301,17 @@ entry differs from the text above, the entry wins.
    under the 400-line cap where the code allows, the tests following. Task 2.6, after task 2.3 is approved
    and before task 2.4.
 
+Decided by the maintainer on 2026-12-06 (question menu), after the debug pass and the fourth review of task
+2.3:
+
+7. **Closed engine inputs (adds to "Cache" and "Producer `joern`").** The engine is handed only what the
+   key names. Its environment is constructed: `PATH`, `JAVA_HOME`, `JAVA_TOOL_OPTIONS` and the two input
+   policy variables pass, the locale is pinned to `C.UTF-8`, the timezone to UTC, and this environment is a
+   key part; `HOME` (a fresh empty directory) and `TMPDIR` are passed and not keyed. For a clean checkout
+   the graph is built from a raw export of the keyed commit, never from the working tree; a dirty checkout
+   builds from the working tree with the cache off. The operator loses `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`,
+   `JAVA_OPTS`, locale and timezone overrides, `NODE_OPTIONS`, `PHPRC` and a custom `HOME`.
+8. **Image digest.** `OUSAST_ENGINE_IMAGE_DIGEST` is an assertion by whoever runs the producer. Task 4.1
+   enforces it before E0: the image carries a stamp written at build time and the run refuses on a
+   mismatch.
+

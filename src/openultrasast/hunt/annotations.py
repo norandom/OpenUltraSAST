@@ -32,8 +32,9 @@ The joern producer's causes, and what each one means:
   not list the location's file, a build the backend refused by name, a source tree that could not
   be read, a function the graph does not hold, and an answer that cannot be read as one. The
   closed list has one statement for all of them and `provenance.joern.reason` names which one it
-  was ("engine_did_not_start", "engine_exit_1", "no_source_bytes", "source_file_absent_from_graph",
-  "engine_build_refused: <the backend's own words>", "source_unreadable: <what failed>",
+  was ("engine_did_not_start", "engine_exit_1", "engine_undecodable" (output that is not UTF-8),
+  "no_source_bytes", "source_file_absent_from_graph", "engine_build_refused: <the backend's own words>",
+  "source_unreadable: <what failed>" (the checkout, or the export of its commit),
   "taint_answer_not_a_list", "taint_inventory_missing", "taint_row_unlocated",
   "dominance_answer_not_a_list", "dominance_context_missing", "dominance_scope_empty",
   "dominance_function_unresolved", "dominance_row_unlocated", "engine_failure"). The two
@@ -97,17 +98,96 @@ empty column.
 
 The metered runner is the backend's injected-runner path, which on its own neither isolates the
 process group nor sets the JVM environment. So `_engine_call` is the real process edge and does
-both itself, as the backend's uninstrumented path does: each command starts in its own process
-group with the backend's own environment (`JAVA_TOOL_OPTIONS` carrying the heap, read by the
-forked worker JVM that the `-J` flag never reaches), and on a timeout the whole group is killed
-before the timeout is re-raised, so no JVM outlives the row that gave up on it. The kill is the
-backend's SIGTERM-then-SIGKILL, followed by an unconditional SIGKILL to the group: the backend's
-helper stops once the leader is reaped, and a child that ignores SIGTERM would outlive it.
+both itself: each command starts in its own process group with the constructed engine environment
+(below; `JAVA_TOOL_OPTIONS` carries the heap, read by the forked worker JVM that the `-J` flag never
+reaches), and on a timeout the whole group is killed before the timeout is re-raised, so no JVM
+outlives the row that gave up on it. The kill is the backend's SIGTERM-then-SIGKILL, followed by an
+unconditional SIGKILL to the group: the backend's helper stops once the leader is reaped, and a child
+that ignores SIGTERM would outlive it. Neither side of the edge follows this process's locale: the
+arguments, the working directory and the environment go over as UTF-8 bytes, and the output is read
+as strict UTF-8 ("engine_undecodable" when it is not).
 
 This couples the module to two private names of `cpg/backend.py`, used as they are rather than
 copied: `_terminate_group` (the group kill) and `JoernBackend._jvm_env` (the JVM environment). A
 change to either there changes this producer's process edge; renaming either breaks the import or
 the attribute lookup at once, which the unit tests of the process edge exercise.
+
+The closed input set (task 2.3, after a debug pass of 2026-12-05). An engine handed this process's
+environment and the working tree reads two open sets that no key can list: the environment (a run with
+`LC_ALL=C` read a function named with a non-ASCII letter as ASCII, answered "dominance_function_unresolved"
+with exit 0, and stored it for every later run) and the working tree (git-ignored `.js` files made
+joern-parse graph a Python checkout as JavaScript, and "source_file_absent_from_graph" was stored under the
+clean checkout's key). So the engine reads exactly three things:
+
+* the export of the keyed commit (`_build_root`): when the checkout is clean, its commit's regular files are
+  written byte for byte from git's object store (`ls-tree`, then one `cat-file --batch` stream, never `git
+  archive`, which applies end-of-line conversion, filters and `export-ignore`) under a new directory of
+  TMPDIR, and the graph is built from there, with or without a store. Symbolic links and gitlinks are no
+  files of the commit and are skipped; a path no checkout would write refuses the export, and a refused or
+  empty export fails the row as "source_unreadable" (never stored). A dirty checkout is built as it stands,
+  with the cache off. The asked subject is still read from the checkout (the Context reads the working tree),
+  and git may call a checkout clean that differs from its commit (`--assume-unchanged`, a replace ref): the
+  engine then answers about the commit, asked with the subject as read, and both are in the key;
+* the asserted image (`OUSAST_ENGINE_IMAGE_DIGEST`), whose installation is also keyed by its bytes;
+* the constructed engine environment (`_engine_environment`), keyed but for two unstable entries: from the
+  backend's JVM environment only `PATH`, `JAVA_HOME`, `JAVA_TOOL_OPTIONS` (the operator's options, then the
+  backend's heap, then `-Dfile.encoding`, `-Dstdout.encoding` and `-Dstderr.encoding` as UTF-8, last so that
+  they win), `OUSAST_INCLUDE_TESTS` and `OUSAST_INCLUDE_BUILD_CONFIGS`; pinned `LANG` and `LC_ALL` to
+  C.UTF-8 and `TZ` to UTC. The unstable pair is `HOME`, a new empty directory per session, and `TMPDIR`. Neither
+  can change an answer: an empty HOME holds nothing to read, and the scratch path reaches no column, since
+  a row counts only under the asked file's repository-relative path. A C library without C.UTF-8 would
+  leave the pinned locale unmet, so the cache is then off ("off_no_utf8_locale", asked once per process
+  in-process, never by a JVM).
+
+What the operator loses: `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS` and `JAVA_OPTS`, any locale or time zone
+setting, `NODE_OPTIONS` (astgen), `PHPRC` (php2cpg's interpreter), a HOME of their own, and every other
+variable, reach no engine process. JVM options go through `JAVA_TOOL_OPTIONS`, which is keyed; a variable
+the backend adds to its JVM environment later is dropped until it is passed on and keyed here (a unit
+test fails on it).
+
+The cache (task 2.3; design.md, "Cache"; Requirement 2.8, 5.7). `joern_producer(store)` keeps the
+producer's results in a memory store through its blob calls (`put_blob("annotations/joern", ...)`); the
+store is handed in, never opened here, and the module's `JOERN` has none, so it reads and writes nothing.
+A row's key is the sha256 over the closed input set and the question, read when the row is asked: the
+repository (the origin remote, as `memory.repo_key` names it) and the commit checked out, which names
+the export; the asked subject -- path, name, span and the file's spans -- with the digest of its content
+(the span's lines, or the whole file for a module-level subject, which the file's span structure
+decides); the asked file's language; what the graph is built from besides the tree, which a change, not
+the tree, decides -- the language handed to `backend.build` (the changed files' dominant one, so one head
+is built by jssrc2cpg for one change and by joern-parse for another), the installed engine
+(`engine_runtime_identity`: every frontend for a build that can go through joern-parse, the declared one
+for jssrc2cpg) with the frontend input policy and the operator's `JAVA_TOOL_OPTIONS`, and the heap
+setting; the constructed engine environment but for HOME and TMPDIR; per question its family and the
+digests of the `.sc` file the backend runs, of the spec and of the parameters it is sent (`_requests`:
+`callDepth`, `parameterSources`, `contextEvidence` and the rest); the start-up scripts that shape the
+graph (`census.sc`, `overlay.sc`); the digests of this module and of `cpg/backend.py`, which build,
+render, send and read the questions; the image digest and the Joern version; the producer version.
+Any changed part is a miss; there is no other pruning. Two subjects of
+one file differ at least in their span, so they never share a key; two module-level locations of one
+file are one subject and share one. The engine's own graph cache is used as it is. The key names a
+commit, so a checkout that differs from it -- a modified tracked file, an untracked file, or a git
+that cannot say (`git status --porcelain --untracked-files=all`) -- turns the cache off for the
+change: "off_dirty_tree", nothing read and nothing written.
+
+An entry holds its key parts, its outcome, the two columns and the record of the engine run that made
+them. A hit returns the columns byte for byte and starts no engine: its row says `provenance.joern.cache`
+"hit", has no exit status and zero engine seconds (the run that made the entry stays in the entry,
+never in the row), and counts as bytes read the asked file it read to key the row. Two outcomes are
+stored. A result: an ok row, rendered flows or "no source-to-sink path" with rendered dominance
+answers. A deterministic failure: a reason of `JOERN_STORED_FAILURES` -- the engine's own whole answer
+about the subject, given again for the same key -- with its cause statement in both columns, read back
+as the same failure (ok false, the stored reason, state "hit"). Either is stored only from clean
+engine work: every invocation the row stands on (the revision's start-up and the row's own questions)
+came back "ok", over a graph of nonzero source bytes that the frontend dropped no file from. Any other
+failure, and any row over work that was not clean, is computed again on every run. Without a content
+digest in `OUSAST_ENGINE_IMAGE_DIGEST` (unset, a tag, anything not a sha256) nothing is read or stored:
+a default would let two images share entries. An entry that is neither a result nor a listed failure
+of its key (not JSON, another kind, other key parts, no outcome, a failure statement as a result, a
+failure off the list, a failed run) is a miss stated as "unreadable" and logged with its blob name;
+`put_blob` never rewrites a present blob, so it stays until a person removes it. Model answers are
+keyed by `runner.input_digest`, the sample index and the model version
+(`answer_key`, `put_answer`, `get_answer`, in `responses/`); there an unreadable entry raises, since a
+miss would buy the same paid call on every run.
 
 Known gaps outside this task, reported rather than papered over:
 
@@ -117,6 +197,12 @@ Known gaps outside this task, reported rather than papered over:
 * A flow's step text carries only the file's basename (`taint.sc`, `traced`), so a step of
   `packages/x/src/index.ts` reads `index.ts:main:4`. The producer places a flow by its sink's full
   path; the steps between source and sink are rendered as the engine printed them.
+* KNOWN GAP of task 2.2: `joern-parse` picks its frontend by the tree's majority language, not by the
+  language it is handed, so a Python file of a repository whose committed files are mostly JavaScript or
+  TypeScript is graphed as JavaScript and its row fails "source_file_absent_from_graph" (stored: the same
+  commit gives it again). The export removes ignored and untracked files from that count, not committed
+  ones. Forcing the frontend needs `cpg/backend.py` (`joern-parse --language`, or the frontend directly)
+  and is the maintainer's decision.
 
 Every reason above maps to an existing statement of the closed list; none adds one.
 """
@@ -124,24 +210,39 @@ Every reason above maps to an existing statement of the closed list; none adds o
 from __future__ import annotations
 
 import contextlib
+import ctypes
+import functools
+import hashlib
+import json
+import locale
+import logging
 import os
+import re
+import shutil
 import signal
 import subprocess
+import tempfile
+import threading
 import time
 import weakref
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
 from typing import Any
 
 from .. import source
-from ..cpg.backend import CpgResult, JoernBackend, _terminate_group, joern_version
+from ..cpg import backend as cpg_backend
+from ..cpg.backend import HEAP_ENV, CpgResult, JoernBackend, _terminate_group, engine_runtime_identity, joern_version
+from ..memory import MemoryStore, MemoryStoreError, repo_key
+from ..memory import image_digest as reference_digest
 from ..model.dominance import request_params as dominance_params
-from ..model.specs import TaintSpec, dominance_specs, taint_specs
+from ..model.specs import DominanceSpec, TaintSpec, dominance_specs, taint_specs
 from ..model.taint import request_params as taint_params
 from ..preprocess import detect_language
 from .producers import Change, Context, Producer, _Absent
 from .prover import ProverResult, prove_change
+
+log = logging.getLogger(__name__)
 
 TRACE_VERSION = "1"
 TRACE_COLUMNS = ("trace",)
@@ -160,6 +261,9 @@ JOERN_CAUSES = ("no source-to-sink path", "language not supported", "engine did 
 JOERN_IMAGE_ENV = "OUSAST_ENGINE_IMAGE_DIGEST"
 _ENGINE_KEY = "joern_engine"
 _QUERY_SCRIPTS = frozenset({"taint.sc", "dominance.sc"})
+# The two questions of a row: the `path` taint family and the `access_control` dominance family.
+_TAINT_FAMILY = "path"
+_DOMINANCE_FAMILY = "access_control"
 
 
 def _prover_change(change: Change, ctx: Context) -> Change:
@@ -320,6 +424,15 @@ TRACE = _trace_producer()
 # --- The joern producer (design.md, "Producer `joern`") ------------------------------------------------------
 
 
+def _wire(value: str | bytes | os.PathLike[str]) -> bytes:
+    """An argument, a working directory or an environment entry as the bytes the child receives: UTF-8, whatever
+    the parent's locale. A name Python could not decode from the file system (held as surrogates) goes back as the
+    bytes it was."""
+    if isinstance(value, bytes):
+        return value
+    return os.fspath(value).encode("utf-8", "surrogateescape")
+
+
 def _engine_call(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
     """The process edge: the one place a JVM is started. Tests replace it with a scripted engine.
 
@@ -329,14 +442,22 @@ def _engine_call(command: list[str], **kwargs: Any) -> subprocess.CompletedProce
     backend's own `_terminate_group` -- before the exception goes on. Reads `timeout`, `cwd` and
     `env` from the keyword arguments the backend's runner call passes; output is always captured
     as text.
+
+    Neither side of the edge follows the parent's locale: the arguments, the working directory and the
+    environment are handed over as UTF-8 bytes (`_wire`), so a function named with a non-ASCII letter
+    reaches the engine from a parent whose file system encoding is ASCII, and the output is decoded as
+    strict UTF-8 -- the engine runs under the pinned UTF-8 locale -- so bytes that are not UTF-8 raise
+    rather than turn into replacement characters inside an answer.
     """
+    cwd, env = kwargs.get("cwd"), kwargs.get("env")
     process = subprocess.Popen(  # noqa: S603 -- the command is built by the backend, never from user input
-        command,
+        [_wire(part) for part in command],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
-        cwd=kwargs.get("cwd"),
-        env=kwargs.get("env"),
+        encoding="utf-8",
+        errors="strict",
+        cwd=None if cwd is None else _wire(cwd),
+        env=None if env is None else {_wire(name): _wire(value) for name, value in env.items()},
         start_new_session=True,  # its own process group, so the JVMs die with the script
     )
     try:
@@ -356,17 +477,23 @@ def _engine_call(command: list[str], **kwargs: Any) -> subprocess.CompletedProce
     return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
+class _EngineOutputUndecodable(subprocess.SubprocessError):
+    """The engine printed bytes that are not UTF-8, under a locale and JVM encodings pinned to UTF-8: no answer."""
+
+
 class _EngineMeter:
     """Every engine invocation's outcome and wall time, classified as start-up or query.
 
     The meter is the runner handed to `JoernBackend`, so it sits between the backend and the
     process boundary: the backend calls `runner(command, ...)`, the meter delegates to
-    `_engine_call` with the backend's JVM environment and records what came back. The outcomes
+    `_engine_call` with the session's constructed environment and records what came back. The outcomes
     are kept in order ("ok", "exit_<status>", "timeout"), so a row's failure is read from its own
     invocations, never from an earlier row's. A timeout is recorded and re-raised -- the backend
     turns it into no result, and the recorded outcome is what tells the producer which failure
     that was. Start-up is the once-per-revision work (the frontend build, the overlays, the census
-    that proves the graph); query is the per-function taint and dominance work.
+    that proves the graph); query is the per-function taint and dominance work. Output that is not
+    UTF-8 is recorded as "undecodable" and handed to the backend as a failed process
+    (`_EngineOutputUndecodable`), which it reads as no result, as it reads a timeout.
     """
 
     def __init__(self, environment: Callable[[], dict[str, str]] | None = None) -> None:
@@ -385,6 +512,9 @@ class _EngineMeter:
         except subprocess.TimeoutExpired:
             self.outcomes.append("timeout")
             raise
+        except UnicodeDecodeError as error:
+            self.outcomes.append("undecodable")
+            raise _EngineOutputUndecodable(str(error)) from error
         finally:
             seconds = time.perf_counter() - started
             if _is_query(command):
@@ -452,6 +582,10 @@ class _EngineSession:
     source_bytes: int
     graph_files: tuple[str, ...]
     reason: str | None = None
+    # How many of the meter's outcomes are the start-up's (build, overlays, census): every row stands on them.
+    startup_outcomes: int = 0
+    # The tree the graph was built from (`_build_root`): the export of the keyed commit, or the working tree.
+    build_root: Path | None = None
 
 
 def _dominant_language(ctx: Context) -> str:
@@ -462,6 +596,25 @@ def _dominant_language(ctx: Context) -> str:
         if language != "unknown":
             counts[language] = counts.get(language, 0) + 1
     return max(counts, key=lambda name: (counts[name], name)) if counts else ""
+
+
+# The frontend input policy every build of this producer uses (`JoernBackend.include_tests` and
+# `include_build_configs`, handed to the frontends as `OUSAST_INCLUDE_TESTS` and `OUSAST_INCLUDE_BUILD_CONFIGS`).
+_INCLUDE_TESTS = True
+_INCLUDE_BUILD_CONFIGS = True
+_BUILD_LANGUAGE_KEY = "joern_build_language"
+
+
+def _build_language(ctx: Context) -> str:
+    """The language the head revision's graph is built for, once per change: the value `backend.build` is handed.
+
+    It comes from the change, not the tree: the changed files' dominant language picks the frontend
+    (jssrc2cpg for TypeScript, joern-parse for Python), so one head can be built two ways.
+    """
+    if _BUILD_LANGUAGE_KEY not in ctx.__dict__:
+        ctx.__dict__[_BUILD_LANGUAGE_KEY] = _dominant_language(ctx)
+    language: str = ctx.__dict__[_BUILD_LANGUAGE_KEY]
+    return language
 
 
 def _graph_files(census: object) -> tuple[str, ...]:
@@ -516,8 +669,50 @@ def _dispose(result: CpgResult) -> None:
         result.cleanup()
 
 
+# The engine environment (module docstring, "The closed input set"). Passed on from the backend's JVM environment
+# and keyed: the search path and the JDK the launchers start, the JVM options (the operator's, the backend's heap,
+# and the encodings appended here so that they win), and the frontend input policy. Pinned and keyed: the locale and
+# the time zone. Every other variable of the process stays out of every engine process.
+_ENGINE_PASSED = ("PATH", "JAVA_HOME", "JAVA_TOOL_OPTIONS", "OUSAST_INCLUDE_TESTS", "OUSAST_INCLUDE_BUILD_CONFIGS")
+_UTF8_LOCALE = "C.UTF-8"
+_ENGINE_PINNED = (("LANG", _UTF8_LOCALE), ("LC_ALL", _UTF8_LOCALE), ("TZ", "UTC"))
+_ENGINE_ENCODINGS = "-Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8"
+
+
+def _stable_environment(backend: JoernBackend) -> dict[str, str]:
+    """The keyed part of the engine environment: built from `backend._jvm_env()`, read now, starting nothing."""
+    jvm = backend._jvm_env()
+    stable = {name: jvm[name] for name in _ENGINE_PASSED if name in jvm}
+    stable["JAVA_TOOL_OPTIONS"] = f"{stable.get('JAVA_TOOL_OPTIONS', '')} {_ENGINE_ENCODINGS}".strip()
+    stable.update(_ENGINE_PINNED)
+    return stable
+
+
+def _engine_environment(backend: JoernBackend) -> tuple[dict[str, str], dict[str, str]]:
+    """The environment of every engine process of one session: the keyed part and the unstable pair.
+
+    The unstable pair is HOME, a new empty directory made here for the session (the caller removes it), and
+    TMPDIR, where the scratch goes. Neither can change an answer: nothing is read from an empty HOME, and the
+    scratch path reaches no rendered column, since a row counts only under the asked file's repository-relative
+    path (`_about`).
+    """
+    return _stable_environment(backend), {"HOME": tempfile.mkdtemp(prefix="ousast-home-"), "TMPDIR": tempfile.gettempdir()}
+
+
+def _session_environment(backend: JoernBackend, ctx: Context) -> Callable[[], dict[str, str]]:
+    """The meter's environment for one session, fixed when the session starts; its HOME goes when the change does."""
+    stable, unstable = _engine_environment(backend)
+    weakref.finalize(ctx, shutil.rmtree, unstable["HOME"], ignore_errors=True)
+    handed = {**stable, **unstable}
+    return lambda: dict(handed)
+
+
 def _build_session(root: Path, ctx: Context) -> _EngineSession:
-    """Build the head revision's graph once, through JoernBackend, with the instrument on."""
+    """Build the head revision's graph once, through JoernBackend, with the instrument on.
+
+    The graph is built from `_build_root` -- the export of the keyed commit for a clean checkout, the working tree
+    otherwise -- and every engine process is handed the constructed environment (`_engine_environment`).
+    """
     meter = _EngineMeter()
     session = _EngineSession(
         result=None,
@@ -527,14 +722,20 @@ def _build_session(root: Path, ctx: Context) -> _EngineSession:
         source_bytes=0,
         graph_files=(),
     )
-    backend = JoernBackend(runner=meter.runner)
-    # The injected runner skips the backend's own environment, so the meter hands it on: the heap
-    # in `JAVA_TOOL_OPTIONS` reaches the forked worker JVM that the `-J` flag does not.
-    meter.environment = backend._jvm_env
+    backend = JoernBackend(runner=meter.runner, include_tests=_INCLUDE_TESTS, include_build_configs=_INCLUDE_BUILD_CONFIGS)
     if not backend.available():
         session.reason = "engine_did_not_start"
         return session
-    result = backend.build(root, language=_dominant_language(ctx))
+    try:
+        root = session.build_root = _build_root(root, ctx)
+    except _ExportRefused as error:
+        session.reason = f"source_unreadable: {error}"
+        return session
+    # The injected runner skips the backend's own environment, so the meter hands on the constructed one: the
+    # heap in `JAVA_TOOL_OPTIONS` reaches the forked worker JVM that the `-J` flag does not, and nothing else
+    # of this process reaches any engine process.
+    meter.environment = _session_environment(backend, ctx)
+    result = backend.build(root, language=_build_language(ctx))
     if result is None:
         session.reason = _failure_reason(meter, refused=backend.last_failure)
         return session
@@ -552,6 +753,7 @@ def _build_session(root: Path, ctx: Context) -> _EngineSession:
     session.result = result
     session.graph_files = files
     session.source_bytes = _source_bytes(root, files)
+    session.startup_outcomes = len(meter.outcomes)
     if result.cleanup is not None:
         # The scratch outlives the queries of this revision and no one else reclaims it; it goes
         # when the shared Context does, which is after the last row of the change is computed.
@@ -638,7 +840,12 @@ def _taint_rows(rows: object) -> list[Mapping[str, object]]:
     """The taint answer's flow rows, or a failure when the payload is not a whole answer.
 
     The flow mode always closes its answer with the `operation_inventory_complete` marker, even
-    when it enumerated nothing; an answer without it was cut short and cannot mean "no path". A row
+    when it enumerated nothing (`taint.sc`, `rowsFor`); an answer without it cannot mean "no path".
+    It cannot be a cut-short answer either: this producer's backend has no execution budget, so no
+    session transport and no deadline, and the single-request script prints its whole answer as one
+    JSON line between the fences. A killed or timed-out query comes back as no answer at all
+    (`JoernBackend.query`, `extract_payload`), so a list without the marker is the whole answer of a
+    script that did not close it, the same on every run of that script and those parameters. A row
     that names a `kind` is a separate export -- the operation inventory -- never a flow.
     """
     listed = _listed(rows, "taint")
@@ -762,6 +969,18 @@ def _dominance(rows: object, asked: _Asked) -> list[str]:
     return [_render_dominance(row) for row in kept]
 
 
+def _requests(taint_spec: TaintSpec, dominance_spec: DominanceSpec, asked: _Asked) -> dict[str, dict[str, object]]:
+    """The parameters each question is sent: what `_joern` sends and what the cache key records.
+
+    Dominance is asked with `contextEvidence=true`, so its answer carries the engine's own account of
+    the methods the graph holds (`_dominance_rows`); taint with `trace=true`, so a flow carries its steps.
+    """
+    return {
+        "dominance": {**dominance_params(dominance_spec, function=asked.name, file=asked.path), "contextEvidence": "true"},
+        "taint": taint_params(taint_spec, function=asked.name, file=asked.path, trace=True),
+    }
+
+
 def _own_failure(meter: _EngineMeter, since: int) -> str | None:
     """The reason this row's own invocations failed, or None when every one of them came back "ok"."""
     if any(outcome != "ok" for outcome in meter.outcomes[since:]):
@@ -772,8 +991,8 @@ def _own_failure(meter: _EngineMeter, since: int) -> str | None:
 def _joern(root: Path, change: Change, path: str, line: int, ctx: Context) -> dict[str, object]:
     """The flows and the dominance answer of the changed function, or one failure raised as its reason."""
     language = source.canonical_language(detect_language(ctx.root / path))
-    taint_spec = taint_specs(language=language).get("path")
-    dominance_spec = dominance_specs(language=language).get("access_control")
+    taint_spec = taint_specs(language=language).get(_TAINT_FAMILY)
+    dominance_spec = dominance_specs(language=language).get(_DOMINANCE_FAMILY)
     if taint_spec is None or dominance_spec is None:
         raise _Absent("language_unsupported")
     session = _engine_session(root, ctx)
@@ -783,35 +1002,717 @@ def _joern(root: Path, change: Change, path: str, line: int, ctx: Context) -> di
         # Requirement 2.5, checked before anything else is believed: a graph whose own file names read
         # back as zero bytes is one the instrument cannot show was built from this tree.
         raise _Absent("no_source_bytes")
-    if not _file_in_graph(path, session.graph_files, root):
+    if not _file_in_graph(path, session.graph_files, session.build_root or root):
         # The engine's own census says the graph never read this file, so no query about it can
         # mean anything; "no path" would read as a clean result over an input nobody opened.
         raise _Absent("source_file_absent_from_graph")
     asked = _asked(path, line, ctx)
+    requests = _requests(taint_spec, dominance_spec, asked)
     # Dominance first: its context rows are the engine's own account of whether the graph holds the
     # asked subject, and the taint flow query has no such account (module docstring).
     since = len(session.meter.outcomes)
-    params = {**dominance_params(dominance_spec, function=asked.name, file=asked.path), "contextEvidence": "true"}
-    answers = session.result.run("dominance", params)
+    answers = session.result.run("dominance", requests["dominance"])
     failed = _own_failure(session.meter, since)
     if answers is None or failed is not None:
         raise _Absent(failed or _failure_reason(session.meter, since))
     dominance = _dominance(answers, asked)
     since = len(session.meter.outcomes)
-    rows = session.result.run("taint", taint_params(taint_spec, function=asked.name, file=asked.path, trace=True))
+    rows = session.result.run("taint", requests["taint"])
     failed = _own_failure(session.meter, since)
     if rows is None or failed is not None:
         raise _Absent(failed or _failure_reason(session.meter, since))
     return {"flows": _flows(rows, taint_spec, asked), "dominance": dominance}
 
 
-def _joern_producer() -> Producer:
-    """The `joern` producer in the existing producer form, plus the instrument Requirement 2.4 records.
+def _engine_row(root: Path, change: Change, path: str, line: int, ctx: Context) -> dict[str, object]:
+    """One row computed by the engine: the two columns and the instrument Requirement 2.4 records.
 
     Start-up seconds are the session's once-per-revision engine work, so every row of a revision
     records the same start-up beside its own query seconds. The instrument columns are filled from
     the session the compute left on the Context even when the compute failed, because a failed run
     is exactly the one whose bytes, exit status and times have to be shown.
+    """
+    result: dict[str, object] = dict.fromkeys(f"feature.joern.{name}" for name in JOERN_COLUMNS)
+    reason: str | None = None
+    before = _query_seconds(ctx)
+    try:
+        values = _joern(root, change, path, line, ctx)
+        if set(values) != set(JOERN_COLUMNS):
+            raise ValueError("producer output does not match its columns")
+        result.update({f"feature.joern.{key}": value for key, value in values.items()})
+    except (subprocess.CalledProcessError, OSError) as error:
+        # The checkout could not be read (git failing on the tree is the shape a mount the
+        # container user cannot open takes): say so, not the exception's class name.
+        reason = _unreadable_source(error)
+    except Exception as error:
+        reason = error.reason if isinstance(error, _Absent) else type(error).__name__
+    session = ctx.__dict__.get(_ENGINE_KEY)
+    meter = session.meter if session is not None else None
+    bytes_read = session.source_bytes if session is not None else 0
+    if reason is None and bytes_read == 0:
+        # Requirement 2.5: zero source bytes read is a failure, never an empty annotation.
+        reason = "no_source_bytes"
+    if reason is not None:
+        # The cause statement stands in place of the result in both columns: a failed annotation
+        # is never empty, and never carries a result computed over an input it did not read.
+        statement = _cause_statement(reason)
+        result["feature.joern.flows"] = statement
+        result["feature.joern.dominance"] = statement
+    result.update(
+        {
+            "provenance.joern.ok": reason is None,
+            "provenance.joern.reason": reason,
+            "provenance.joern.version": JOERN_VERSION,
+            "provenance.joern.bytes_read": bytes_read,
+            "provenance.joern.image_digest": (os.environ.get(JOERN_IMAGE_ENV) or "").strip() or None,
+            "provenance.joern.joern_version": _version_text(),
+            "provenance.joern.exit_status": meter.exit_status if meter is not None else None,
+            "provenance.joern.startup_seconds": round(meter.startup_seconds, 3) if meter is not None else 0.0,
+            "provenance.joern.query_seconds": round((meter.query_seconds - before) if meter is not None else 0.0, 3),
+        }
+    )
+    return result
+
+
+# --- The cache through the memory store (design.md, "Cache"; Requirement 2.8, 5.7) ---------------------------
+
+JOERN_CACHE_PREFIX = "annotations/joern"
+ANSWER_CACHE_PREFIX = "responses"
+JOERN_CACHE_STATES = (
+    "hit",  # the row is the stored entry, a result or a listed failure: no engine started for it
+    "stored",  # a miss: the engine computed a result or a listed failure over clean engine work, now stored
+    "not_stored",  # a miss whose row is not kept: a failure off the list, or engine work that was not clean
+    "unreadable",  # the entry under the key is no result or listed failure of this key: the engine computed the row
+    "store_error",  # the store refused the read or the write: the engine computed the row
+    "off_no_store",  # the producer was given no store
+    "off_no_image_digest",  # OUSAST_ENGINE_IMAGE_DIGEST names no content digest
+    "off_no_repository",  # the checkout names no origin remote or no commit
+    "off_dirty_tree",  # git status lists a change or an untracked file, or git could not say: nothing read or written
+    "off_no_key",  # the key could not be formed: no spec for the language, an unreadable source or script
+    "off_no_utf8_locale",  # the C library has no C.UTF-8, so the engine's pinned locale does not hold: nothing read or written
+)
+# The failures the engine gives again for the same key (maintainer decision, 2026-12-05). Each is the engine's
+# whole answer about the asked subject, kept only when every invocation the row stands on exited 0 over a whole
+# graph of nonzero bytes (`_clean_work`). Any other reason -- a timeout, an exit status, an engine that did not
+# start, a refused build, an unreadable source, no source bytes, an exception's name -- is computed again.
+JOERN_STORED_FAILURES = (
+    "dominance_function_unresolved",
+    "source_file_absent_from_graph",
+    "dominance_scope_empty",
+    "dominance_context_missing",
+    "taint_row_unlocated",
+    "dominance_row_unlocated",
+    "taint_answer_not_a_list",
+    "dominance_answer_not_a_list",
+    "taint_inventory_missing",
+)
+_JOERN_ENTRY = "joern_annotation"
+_ANSWER_ENTRY = "hunt_answer"
+_STARTUP_SCRIPTS = ("census", "overlay")
+_ENGINE_RECORD = ("bytes_read", "image_digest", "joern_version", "exit_status", "startup_seconds", "query_seconds")
+_IDENTITY_KEY = "joern_cache_identity"
+_REVISION_KEY = "joern_cache_revision"
+_CLEAN_KEY = "joern_cache_tree_clean"
+_BUILD_IDENTITY_KEY = "joern_cache_build"
+_CONTENT_DIGEST = re.compile(r"(?:sha256:)?([0-9a-f]{64})")
+_REQUEST_DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+class CacheEntryUnreadable(MemoryStoreError):
+    """An entry under a cache key that is not a readable entry of that kind and key: never taken as a result."""
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _canonical(value: object) -> bytes:
+    """One byte form per JSON value: sorted keys, no spaces, UTF-8."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def _plain(value: object) -> object:
+    """A spec as JSON values: a dataclass by its fields, a mapping by its items, a sequence as a list."""
+    if is_dataclass(value) and not isinstance(value, type):
+        return {spec_field.name: _plain(getattr(value, spec_field.name)) for spec_field in fields(value)}
+    if isinstance(value, Mapping):
+        return {str(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    return value
+
+
+def _locale_available(name: str) -> bool:
+    """Can the C library load the locale `name`? Asked in-process (`newlocale`, then `freelocale`): nothing starts."""
+    try:
+        libc = ctypes.CDLL(None)
+        newlocale, freelocale = libc.newlocale, libc.freelocale
+    except (OSError, AttributeError):
+        return False
+    newlocale.restype, newlocale.argtypes = ctypes.c_void_p, (ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p)
+    freelocale.restype, freelocale.argtypes = None, (ctypes.c_void_p,)
+    handle = newlocale(1 << locale.LC_CTYPE, name.encode("ascii"), None)
+    if not handle:
+        return False
+    freelocale(handle)
+    return True
+
+
+@functools.cache
+def _has_utf8_locale() -> bool:
+    """Is the engine's pinned locale there? Once per process. Without it a JVM falls back to ASCII names and output,
+    whatever `LC_ALL` says, so its answers are not the ones the key describes."""
+    return _locale_available(_UTF8_LOCALE)
+
+
+def _image_digest() -> str | None:
+    """The engine image's content digest from `OUSAST_ENGINE_IMAGE_DIGEST` as 64 hex, or None.
+
+    Docker prints an image id as `sha256:<hex>`, podman as the bare hex, a pinned reference reads
+    `<name>@sha256:<hex>`: one content, one key. A tag (`openultrasast:dev`) or any other value names no
+    content -- two different images would share entries under it -- so it keys nothing.
+    """
+    match = _CONTENT_DIGEST.fullmatch(reference_digest((os.environ.get(JOERN_IMAGE_ENV) or "").strip()))
+    return match.group(1) if match else None
+
+
+def _git_bytes(root: Path, *args: str, timeout: float = 60) -> bytes | None:
+    """The bytes git printed about the checkout, or None when git failed, could not be started, or did not answer
+    in time. `--no-optional-locks`: asking about a checkout never rewrites its index."""
+    try:
+        done = subprocess.run(["git", "--no-optional-locks", "-C", str(root), *args], capture_output=True, check=False, timeout=timeout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def _git_output(root: Path, *args: str) -> str | None:
+    """What git printed about the checkout as UTF-8 text, or None when git gave no answer or printed bytes that are
+    not UTF-8. Read as bytes and decoded here, never in the locale's encoding, so nothing raises into the run."""
+    printed = _git_bytes(root, *args)
+    if printed is None:
+        return None
+    try:
+        return printed.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _git_line(root: Path, *args: str) -> str | None:
+    """git's one-line answer about the checkout, or None when git gives none."""
+    return (_git_output(root, *args) or "").strip() or None
+
+
+def _tree_clean(root: Path, ctx: Context) -> bool:
+    """Does git call the checkout its commit? Once per change; a git that cannot say is never a yes.
+
+    A clean checkout is built from the export of its commit (`_build_root`), which the key names. A dirty
+    one -- a modified tracked file or an untracked one (`git status --porcelain --untracked-files=all`) --
+    is built from its working tree, which no key part names, so the cache is off for it.
+    """
+    if _CLEAN_KEY not in ctx.__dict__:
+        status = _git_output(root, "status", "--porcelain", "--untracked-files=all")
+        ctx.__dict__[_CLEAN_KEY] = status is not None and not status.strip()
+    clean: bool = ctx.__dict__[_CLEAN_KEY]
+    return clean
+
+
+def _repository_identity(root: Path, ctx: Context) -> tuple[str, str] | None:
+    """The repository and the commit checked out, once per change, or None when either cannot be named.
+
+    The repository is the origin remote as the store names repositories (`memory.repo_key`: host, owner
+    and name, credentials dropped); the commit is HEAD's full id, which the Context proves is the change's
+    head before any source is read.
+    """
+    if _IDENTITY_KEY not in ctx.__dict__:
+        origin = _git_line(root, "config", "--get", "remote.origin.url")
+        revision = _revision(root, ctx)
+        identity: tuple[str, str] | None = None
+        if origin is not None and revision is not None:
+            with contextlib.suppress(ValueError):
+                identity = (repo_key(origin), revision)
+        ctx.__dict__[_IDENTITY_KEY] = identity
+    found: tuple[str, str] | None = ctx.__dict__[_IDENTITY_KEY]
+    return found
+
+
+def _revision(root: Path, ctx: Context) -> str | None:
+    """The commit checked out, once per change: the one the key names and the one the export writes out.
+
+    `--no-replace-objects`, here and in the export: a replace ref makes an id name other content on one machine
+    only, and the key must name the content every machine reads under that id.
+    """
+    if _REVISION_KEY not in ctx.__dict__:
+        ctx.__dict__[_REVISION_KEY] = _git_line(root, "--no-replace-objects", "rev-parse", "--verify", "HEAD^{commit}")
+    revision: str | None = ctx.__dict__[_REVISION_KEY]
+    return revision
+
+
+# The export of the keyed commit (module docstring, "The closed input set").
+_EXPORT_PREFIX = "ousast-export-"
+_EXPORT_TIMEOUT = 900  # seconds: the backend's own build ceiling (`BUILD_TIMEOUT_SECONDS`)
+_EXPORT_CHUNK = 1 << 20  # a blob is streamed to its file a MiB at a time, never held whole
+# The modes of a regular file in a tree, and the permissions its exported file gets. Every other mode is no file of
+# the commit: 120000 a symbolic link, 160000 a gitlink (another repository's commit).
+_EXPORT_MODES = {b"100644": 0o644, b"100755": 0o755}
+
+
+class _ExportRefused(Exception):
+    """The keyed commit could not be written out for the engine: the row fails as `source_unreadable` and is never stored."""
+
+
+def _export_path(path: bytes) -> bytes:
+    """A tree path as it is written under the export, or a refusal for one no checkout would write."""
+    parts = path.split(b"/")
+    if path.startswith(b"/") or any(part in (b"", b".", b"..") or part.lower() == b".git" for part in parts):
+        raise _ExportRefused(f"the commit names a path no checkout would write: {path!r}")
+    return path
+
+
+def _export_entries(root: Path, revision: str) -> list[tuple[int, bytes, int, bytes]]:
+    """The commit's regular files as (permissions, blob id, size, path), as `git ls-tree` lists them.
+
+    `-z` keeps each path the bytes git stores, `-l` gives each blob's size, `--full-tree` lists the whole commit
+    whatever directory git runs in. Symbolic links and gitlinks are skipped.
+    """
+    listing = _git_bytes(root, "--no-replace-objects", "ls-tree", "-r", "-z", "-l", "--full-tree", revision, timeout=_EXPORT_TIMEOUT)
+    if listing is None:
+        raise _ExportRefused(f"git ls-tree could not list commit {revision}")
+    entries = []
+    for record in filter(None, listing.split(b"\0")):
+        meta, _, path = record.partition(b"\t")
+        parts = meta.split()
+        if len(parts) != 4:
+            raise _ExportRefused(f"git ls-tree printed an entry that is not one: {record[:120]!r}")
+        mode, kind, oid, size = parts
+        if kind == b"blob" and mode in _EXPORT_MODES:
+            if not size.isdigit():
+                raise _ExportRefused(f"git ls-tree printed no size for blob {oid.decode('ascii', 'replace')}")
+            entries.append((_EXPORT_MODES[mode], oid, int(size), _export_path(path)))
+    return entries
+
+
+def _write_blob(stream: Any, base: bytes, permissions: int, oid: bytes, size: int, path: bytes) -> None:
+    """Copy one blob from the `git cat-file --batch` stream into its new file under `base`, a chunk at a time."""
+    header = stream.readline()
+    if header.split() != [oid, b"blob", str(size).encode("ascii")]:
+        raise _ExportRefused(f"git cat-file answered {header[:120]!r} for blob {oid.decode('ascii', 'replace')}")
+    destination = os.path.join(base, path)
+    os.makedirs(os.path.dirname(destination), exist_ok=True)
+    descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, permissions)
+    with os.fdopen(descriptor, "wb") as handle:
+        remaining = size
+        while remaining:
+            chunk = stream.read(min(remaining, _EXPORT_CHUNK))
+            if not chunk:
+                raise _ExportRefused(f"git cat-file stopped inside blob {oid.decode('ascii', 'replace')}")
+            handle.write(chunk)
+            remaining -= len(chunk)
+    if stream.read(1) != b"\n":
+        raise _ExportRefused(f"git cat-file did not close blob {oid.decode('ascii', 'replace')}")
+
+
+def _write_blobs(root: Path, target: Path, entries: Sequence[tuple[int, bytes, int, bytes]]) -> None:
+    """Every listed blob from one `git cat-file --batch` stream into its file under `target`.
+
+    The blob ids go in through an unlinked temporary file and the contents come out of one pipe, one blob after
+    another, a chunk at a time: only the listing (ids, sizes, paths) is held in memory, never a blob whole. A git
+    that hangs is killed at the backend's build ceiling, which reads as a stream that stopped.
+    """
+    with tempfile.TemporaryFile() as requests:
+        requests.write(b"".join(oid + b"\n" for _, oid, _, _ in entries))
+        requests.seek(0)
+        process = subprocess.Popen(  # noqa: S603 -- git with fixed arguments and the commit's own blob ids
+            ["git", "--no-optional-locks", "--no-replace-objects", "-C", str(root), "cat-file", "--batch"],
+            stdin=requests,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    watchdog = threading.Timer(_EXPORT_TIMEOUT, process.kill)
+    watchdog.start()
+    try:
+        base = os.fsencode(target)
+        for permissions, oid, size, path in entries:
+            _write_blob(process.stdout, base, permissions, oid, size, path)
+    finally:
+        watchdog.cancel()
+        process.kill()
+        if process.stdout is not None:
+            process.stdout.close()
+        process.wait()
+
+
+def _export_commit(root: Path, revision: str) -> Path:
+    """Write the commit's regular files, byte for byte as git stores them, under a new directory of TMPDIR.
+
+    Raw blobs, never `git archive` or a checkout: those apply end-of-line conversion, filters and `export-ignore`,
+    all of which the checkout's own configuration decides. A commit with no regular file, a refused path, a stream
+    that stops, or a file system without room for the commit's bytes refuses the export, and nothing is left behind.
+    """
+    entries = _export_entries(root, revision)
+    if not entries:
+        raise _ExportRefused(f"commit {revision} holds no regular file")
+    try:
+        target = Path(tempfile.mkdtemp(prefix=_EXPORT_PREFIX))
+    except OSError as error:
+        raise _ExportRefused(f"no directory for the export ({type(error).__name__}: {error})") from error
+    try:
+        needed, free = sum(size for _, _, size, _ in entries), shutil.disk_usage(target).free
+        if needed > free:
+            raise _ExportRefused(f"the export needs {needed} bytes and {target.parent} has {free} free")
+        _write_blobs(root, target, entries)
+    except (OSError, ValueError) as error:
+        shutil.rmtree(target, ignore_errors=True)
+        raise _ExportRefused(f"writing the export failed ({type(error).__name__}: {error})") from error
+    except BaseException:
+        shutil.rmtree(target, ignore_errors=True)
+        raise
+    return target
+
+
+def _build_root(root: Path, ctx: Context) -> Path:
+    """The tree the graph is built from: an export of the keyed commit when the checkout is clean, else the checkout.
+
+    A clean checkout is still a superset of its commit -- git-ignored files, a file `--assume-unchanged` or
+    `--skip-worktree` hides from git status, symbolic links, a gitlink's files -- and the frontend reads all of
+    it (joern-parse picks its language by the tree's majority), so the engine is handed the commit itself, with or
+    without a store. A dirty checkout is built as it stands, with the cache off (`off_dirty_tree`). The export
+    goes when the change does.
+    """
+    if not _tree_clean(root, ctx):
+        return root
+    revision = _revision(root, ctx)
+    if revision is None:
+        raise _ExportRefused("git names no commit for HEAD")
+    export = _export_commit(root, revision)
+    weakref.finalize(ctx, shutil.rmtree, export, ignore_errors=True)
+    return export
+
+
+def _subject_digest(asked: _Asked, text: str) -> str:
+    """The digest of the asked subject's own source: its span's lines, or the whole file at module level.
+
+    A module-level subject is the file's lines outside every function and anonymous span, so the file's
+    whole span structure decides it, and its digest is the whole file's.
+    """
+    if asked.start is None or asked.end is None:
+        return _sha256(text.encode("utf-8"))
+    return _sha256("\n".join(text.splitlines()[asked.start - 1 : asked.end]).encode("utf-8"))
+
+
+def _question(family: str, query: str, spec: object, params: Mapping[str, object], queries: Path) -> dict[str, object]:
+    """One question of the row: its family, the digests of the script the backend runs, of the spec, and of
+    the parameters the question is sent (`_requests`)."""
+    return {
+        "family": family,
+        "query": query,
+        "query_digest": _sha256((queries / f"{query}.sc").read_bytes()),
+        "spec_digest": _sha256(_canonical(_plain(spec))),
+        "params_digest": _sha256(_canonical(_plain(params))),
+    }
+
+
+def _code_digests() -> dict[str, str]:
+    """The digests of the code that builds, sends and reads the questions, read from the installed files now.
+
+    This module renders the parameters and reads the answers; `cpg/backend.py` filters and renders the
+    parameters onto the command line and parses the fenced payload. `JoernBackend.graph_identity` keys
+    the graph cache on its own module's bytes the same way.
+    """
+    return {
+        "annotations": _sha256(Path(__file__).read_bytes()),
+        "backend": _sha256(Path(cpg_backend.__file__).read_bytes()),
+    }
+
+
+# The build languages the backend hands to their own frontend and to no other (`cpg/backend.py`, `_build_impl`:
+# jssrc2cpg, and no joern-parse fallback). Every other language can reach `joern-parse`, which picks the frontend by
+# the tree's majority language -- PHP too, when its sharded php2cpg build yields no graph without naming a failure.
+_OWN_FRONTEND = frozenset({"javascript", "typescript"})
+
+
+def _build_identity(ctx: Context) -> dict[str, str]:
+    """What the head revision's graph is built from besides the tree, once per change.
+
+    The language `backend.build` is handed (`_build_language`), which picks the frontend and the build
+    path; the installed engine as the backend's own graph cache names it (`engine_runtime_identity`: the
+    launcher, the joern-cli jar, the frontends' jars and launchers, the jssrc2cpg retention adaptation and
+    astgen, the frontend input policy, and the operator's `JAVA_TOOL_OPTIONS`) -- for a build that can go
+    through `joern-parse`, every frontend (`language=None`), since joern-parse may run another frontend than
+    the declared one; and the heap setting the backend reads (`OPENULTRASAST_CPG_HEAP_MB`), because nothing here
+    shows that a JVM short of memory always fails rather than answering less. The heap also reaches the engine
+    as the `-J-Xmx` flag on the command line, which the keyed environment does not carry, so it stays here.
+    """
+    if _BUILD_IDENTITY_KEY not in ctx.__dict__:
+        language = _build_language(ctx)
+        frontend = language if language.lower() in _OWN_FRONTEND else None
+        engine = engine_runtime_identity(include_tests=_INCLUDE_TESTS, include_build_configs=_INCLUDE_BUILD_CONFIGS, language=frontend)
+        ctx.__dict__[_BUILD_IDENTITY_KEY] = {"language": language, "engine": engine, "heap_mb": (os.environ.get(HEAP_ENV) or "").strip()}
+    identity: dict[str, str] = ctx.__dict__[_BUILD_IDENTITY_KEY]
+    return identity
+
+
+def _joern_key_parts(path: str, line: int, ctx: Context, image: str, identity: tuple[str, str]) -> dict[str, object]:
+    """Everything the row's answer depends on, as JSON values, read now (design.md, "Cache").
+
+    The repository and the revision; the asked subject (path, name, span and the file's spans) and the
+    digest of its content; the asked file's language; what the graph is built from besides the tree
+    (`_build_identity`: the build language, the installed engine for it, the JVM options and the heap);
+    the environment every engine process is handed, but for its unstable HOME and TMPDIR
+    (`_stable_environment`); per question its family and the digests of the script the backend runs, of the spec and of the
+    parameters it is sent; the start-up scripts that shape the graph; the digests of this module and of
+    `cpg/backend.py`; the image digest and the Joern version; the producer version, whose change voids
+    the producer's stored annotations. Scripts and modules are read from where the backend and the
+    interpreter read them, at call time.
+    """
+    language = source.canonical_language(detect_language(ctx.root / path))
+    taint_spec = taint_specs(language=language).get(_TAINT_FAMILY)
+    dominance_spec = dominance_specs(language=language).get(_DOMINANCE_FAMILY)
+    if taint_spec is None or dominance_spec is None:
+        raise _Absent("language_unsupported")
+    asked = _asked(path, line, ctx)
+    requests = _requests(taint_spec, dominance_spec, asked)
+    queries = Path(cpg_backend.QUERIES_DIR)
+    repository, revision = identity
+    return {
+        "producer": "joern",
+        "producer_version": JOERN_VERSION,
+        "repository": repository,
+        "revision": revision,
+        "path": asked.path,
+        "subject": {"name": asked.name, "start": asked.start, "end": asked.end, "spans": [list(span) for span in asked.spans]},
+        "content": _subject_digest(asked, ctx.read(path)),
+        "language": language,
+        "build": _build_identity(ctx),
+        # A plain backend of the class the session builds with: no runner, never built, nothing started. Only its
+        # JVM environment is read; the session hands its engine processes the same (`_engine_environment`).
+        "engine_environment": _stable_environment(
+            cpg_backend.JoernBackend(include_tests=_INCLUDE_TESTS, include_build_configs=_INCLUDE_BUILD_CONFIGS)
+        ),
+        "questions": [
+            _question(_TAINT_FAMILY, "taint", taint_spec, requests["taint"], queries),
+            _question(_DOMINANCE_FAMILY, "dominance", dominance_spec, requests["dominance"], queries),
+        ],
+        "startup_scripts": {name: _sha256((queries / f"{name}.sc").read_bytes()) for name in _STARTUP_SCRIPTS},
+        "code": _code_digests(),
+        "image_digest": image,
+        "joern_version": _version_text(),
+    }
+
+
+@dataclass(frozen=True)
+class _Key:
+    """A row's entry in a store: the blob name and the key parts it is the digest of."""
+
+    store: MemoryStore
+    name: str
+    parts: dict[str, object]
+
+
+@dataclass
+class _CacheSlot:
+    """What the cache did for one row (`JOERN_CACHE_STATES`; "miss" until the row is settled), under which key."""
+
+    state: str
+    key: _Key | None = None
+
+
+def _cache_slot(store: MemoryStore | None, root: Path, path: str, line: int, ctx: Context) -> _CacheSlot:
+    """The row's key, or why the cache is off for it. Reads the source and the scripts; starts no engine."""
+    if store is None:
+        return _CacheSlot("off_no_store")
+    image = _image_digest()
+    if image is None:
+        return _CacheSlot("off_no_image_digest")
+    if not _has_utf8_locale():
+        return _CacheSlot("off_no_utf8_locale")
+    identity = _repository_identity(root, ctx)
+    if identity is None:
+        return _CacheSlot("off_no_repository")
+    if not _tree_clean(root, ctx):
+        return _CacheSlot("off_dirty_tree")
+    try:
+        parts = _joern_key_parts(path, line, ctx, image, identity)
+        name = _sha256(_canonical(parts))
+    except Exception as error:
+        # The engine computes this row and states its own failure (an unsupported language, an unreadable
+        # source); the cache only stays out of it, and never raises into the run.
+        log.debug("joern cache: no key for %s:%s (%s)", path, line, type(error).__name__)
+        return _CacheSlot("off_no_key")
+    return _CacheSlot("miss", _Key(store, name, parts))
+
+
+def _read_entry(store: MemoryStore, prefix: str, name: str, kind: str, parts: Mapping[str, object]) -> dict[str, Any] | None:
+    """The entry stored under `<prefix>/<name>`, or None when there is none.
+
+    An entry that is not JSON, not of this kind, or stored for other key parts raises
+    CacheEntryUnreadable naming the blob: it is never taken as a result. `put_blob` does not rewrite
+    a present blob, so such an entry stays until a person removes it.
+    """
+    data = store.get_blob(prefix, name, verify=False)
+    if data is None:
+        return None
+    where = f"{prefix}/{name}"
+    try:
+        entry = json.loads(data)
+    except ValueError as error:
+        raise CacheEntryUnreadable(f"{where} is not JSON ({type(error).__name__})") from error
+    if not isinstance(entry, dict) or entry.get("kind") != kind:
+        raise CacheEntryUnreadable(f"{where} is not a {kind} entry")
+    if entry.get("key") != parts:
+        raise CacheEntryUnreadable(f"{where} was stored for other key parts")
+    return entry
+
+
+def _put_entry(store: MemoryStore, prefix: str, name: str, kind: str, parts: Mapping[str, object], body: Mapping[str, object]) -> None:
+    store.put_blob(prefix, _canonical({"kind": kind, "key": parts, **body}), name=name)
+
+
+def _is_texts(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _is_result(columns: Mapping[str, object]) -> bool:
+    """Rendered flows or the no-path statement, and rendered dominance answers: what an ok row carries."""
+    flows, dominance = columns["flows"], columns["dominance"]
+    return (flows == JOERN_CAUSES[0] or (_is_texts(flows) and bool(flows))) and _is_texts(dominance)
+
+
+def _stored(entry: Mapping[str, Any], where: str) -> tuple[dict[str, object], str | None]:
+    """The two columns of a stored entry and its reason (None for a result), or CacheEntryUnreadable.
+
+    Every entry records the engine run that made it, exited 0 over a nonzero number of source bytes. A
+    result (`outcome` "result") has no reason and holds what an ok row carries. A failure (`outcome`
+    "failure") names a reason of `JOERN_STORED_FAILURES` and holds that reason's cause statement in both
+    columns. Anything else -- a failure statement held as a result, a failure off the list, a reason
+    beside a result, no outcome -- is unreadable, never a result and never a failure.
+    """
+    columns, engine = entry.get("columns"), entry.get("engine")
+    if not isinstance(columns, Mapping) or set(columns) != set(JOERN_COLUMNS):
+        raise CacheEntryUnreadable(f"{where} holds no flows and dominance columns")
+    record = engine if isinstance(engine, Mapping) else {}
+    exit_status, bytes_read = record.get("exit_status"), record.get("bytes_read")
+    if not (type(exit_status) is int and exit_status == 0 and type(bytes_read) is int and bytes_read > 0):
+        raise CacheEntryUnreadable(f"{where} records no clean engine run")
+    kept = {"flows": columns["flows"], "dominance": columns["dominance"]}
+    outcome, reason = entry.get("outcome"), entry.get("reason")
+    if outcome == "result" and reason is None and _is_result(columns):
+        return kept, None
+    listed = isinstance(reason, str) and reason in JOERN_STORED_FAILURES
+    if outcome == "failure" and listed and kept["flows"] == kept["dominance"] == _cause_statement(str(reason)):
+        return kept, str(reason)
+    raise CacheEntryUnreadable(f"{where} holds neither a result nor a listed failure")
+
+
+def _hit_row(columns: Mapping[str, object], reason: str | None, parts: Mapping[str, object], path: str, ctx: Context) -> dict[str, object]:
+    """A row read back from the store: a result, or a listed failure with its reason (`reason`).
+
+    No engine ran for it: no exit status and no engine seconds, never the stored run's, which stays in
+    the entry. The bytes read are the asked file's, read now to key the row.
+    """
+    return {
+        "feature.joern.flows": columns["flows"],
+        "feature.joern.dominance": columns["dominance"],
+        "provenance.joern.ok": reason is None,
+        "provenance.joern.reason": reason,
+        "provenance.joern.version": JOERN_VERSION,
+        "provenance.joern.bytes_read": len(ctx.read(path).encode("utf-8")),
+        "provenance.joern.image_digest": (os.environ.get(JOERN_IMAGE_ENV) or "").strip() or None,
+        "provenance.joern.joern_version": parts.get("joern_version"),
+        "provenance.joern.exit_status": None,
+        "provenance.joern.startup_seconds": 0.0,
+        "provenance.joern.query_seconds": 0.0,
+    }
+
+
+def _cached_row(slot: _CacheSlot, path: str, ctx: Context) -> dict[str, object] | None:
+    """The stored entry as this row, or None for the engine to compute it; the slot's state says which and why."""
+    key = slot.key
+    if key is None:
+        return None
+    where = f"{JOERN_CACHE_PREFIX}/{key.name}"
+    try:
+        entry = _read_entry(key.store, JOERN_CACHE_PREFIX, key.name, _JOERN_ENTRY, key.parts)
+        stored = None if entry is None else _stored(entry, where)
+    except CacheEntryUnreadable as error:
+        log.warning("joern cache: %s; the engine computes the row and the entry stays for a person to remove", error)
+        slot.state = "unreadable"
+        return None
+    except Exception as error:
+        # A producer never raises into the run, and an S3 backend raises its SDK's own errors, not MemoryStoreError.
+        log.warning("joern cache: reading %s failed (%s: %s); the engine computes the row", where, type(error).__name__, error)
+        slot.state = "store_error"
+        return None
+    if stored is None:
+        return None
+    slot.state = "hit"
+    columns, reason = stored
+    return _hit_row(columns, reason, key.parts, path, ctx)
+
+
+def _outcome_count(ctx: Context) -> int:
+    """How many engine outcomes the meter holds before this row: where the row's own invocations start."""
+    session = ctx.__dict__.get(_ENGINE_KEY)
+    return len(session.meter.outcomes) if session is not None else 0
+
+
+def _clean_work(ctx: Context, since: int) -> bool:
+    """Did every engine invocation the row stands on come back "ok", over a whole graph?
+
+    The row stands on the revision's start-up (build, overlays, census: a build retried after a failed
+    attempt is not clean) and on its own questions, the invocations from `since` on; another row's
+    timeout is not this row's. A graph the frontend dropped a file from (`CpgResult.unparsed`) is not
+    whole, and the drop can be intermittent (`cpg/backend.py`, `_unparsed_files`): the backend's own
+    graph cache refuses to seal such a graph, and neither a result nor a failure over one is stored.
+    Nonzero source bytes are the entry's own check (`_stored`), made before anything is stored.
+    """
+    session = ctx.__dict__.get(_ENGINE_KEY)
+    if session is None or session.result is None or session.result.unparsed:
+        return False
+    outcomes = session.meter.outcomes
+    return all(outcome == "ok" for outcome in (*outcomes[: session.startup_outcomes], *outcomes[since:]))
+
+
+def _keep(slot: _CacheSlot, row: Mapping[str, object], clean: bool) -> None:
+    """Store an engine-made row under its key: a result or a listed failure, made by clean engine work (`clean`).
+
+    The entry is checked as a later read checks it (`_stored`), so a failure off the list, or a row from
+    a run that did not exit 0 over nonzero bytes, is never stored.
+    """
+    key = slot.key
+    if slot.state != "miss" or key is None:
+        return
+    entry = {
+        "outcome": "result" if row.get("provenance.joern.ok") is True else "failure",
+        "reason": row.get("provenance.joern.reason"),
+        "columns": {name: row[f"feature.joern.{name}"] for name in JOERN_COLUMNS},
+        "engine": {name: row[f"provenance.joern.{name}"] for name in _ENGINE_RECORD},
+    }
+    try:
+        if not clean:
+            raise CacheEntryUnreadable("engine work that was not clean")
+        _stored(entry, f"{JOERN_CACHE_PREFIX}/{key.name}")  # what a later read would refuse is not stored
+    except CacheEntryUnreadable:
+        slot.state = "not_stored"
+        return
+    try:
+        _put_entry(key.store, JOERN_CACHE_PREFIX, key.name, _JOERN_ENTRY, key.parts, entry)
+    except Exception as error:
+        # As for a read: the row stands as the engine computed it, and the store's failure is said, not raised.
+        log.warning("joern cache: storing %s/%s failed (%s: %s)", JOERN_CACHE_PREFIX, key.name, type(error).__name__, error)
+        slot.state = "store_error"
+        return
+    slot.state = "stored"
+
+
+def joern_producer(store: MemoryStore | None = None) -> Producer:
+    """The `joern` producer in the existing producer form, with the instrument Requirement 2.4 records.
+
+    Given a store, it is the cache of Requirement 2.8: a row whose key the store holds is read back and
+    starts no engine, and a row the engine computed is stored when it is a result or a listed failure
+    (`JOERN_STORED_FAILURES`) made by clean engine work. `provenance.joern.cache` says which
+    (`JOERN_CACHE_STATES`), `provenance.joern.cache_key` under which key. Without a store -- the
+    module's `JOERN` -- nothing is read or written.
     """
     columns = tuple(f"feature.joern.{name}" for name in JOERN_COLUMNS)
     provenance = (
@@ -824,49 +1725,20 @@ def _joern_producer() -> Producer:
         "provenance.joern.exit_status",
         "provenance.joern.startup_seconds",
         "provenance.joern.query_seconds",
+        "provenance.joern.cache",
+        "provenance.joern.cache_key",
     )
 
     def guarded(root: Path, change: Change, path: str, line: int, ctx: Context) -> dict[str, object]:
-        result: dict[str, object] = dict.fromkeys(columns)
-        reason: str | None = None
-        before = _query_seconds(ctx)
-        try:
-            values = _joern(root, change, path, line, ctx)
-            if set(values) != set(JOERN_COLUMNS):
-                raise ValueError("producer output does not match its columns")
-            result.update({f"feature.joern.{key}": value for key, value in values.items()})
-        except (subprocess.CalledProcessError, OSError) as error:
-            # The checkout could not be read (git failing on the tree is the shape a mount the
-            # container user cannot open takes): say so, not the exception's class name.
-            reason = _unreadable_source(error)
-        except Exception as error:
-            reason = error.reason if isinstance(error, _Absent) else type(error).__name__
-        session = ctx.__dict__.get(_ENGINE_KEY)
-        meter = session.meter if session is not None else None
-        bytes_read = session.source_bytes if session is not None else 0
-        if reason is None and bytes_read == 0:
-            # Requirement 2.5: zero source bytes read is a failure, never an empty annotation.
-            reason = "no_source_bytes"
-        if reason is not None:
-            # The cause statement stands in place of the result in both columns: a failed annotation
-            # is never empty, and never carries a result computed over an input it did not read.
-            statement = _cause_statement(reason)
-            result["feature.joern.flows"] = statement
-            result["feature.joern.dominance"] = statement
-        result.update(
-            {
-                "provenance.joern.ok": reason is None,
-                "provenance.joern.reason": reason,
-                "provenance.joern.version": JOERN_VERSION,
-                "provenance.joern.bytes_read": bytes_read,
-                "provenance.joern.image_digest": (os.environ.get(JOERN_IMAGE_ENV) or "").strip() or None,
-                "provenance.joern.joern_version": _version_text(),
-                "provenance.joern.exit_status": meter.exit_status if meter is not None else None,
-                "provenance.joern.startup_seconds": round(meter.startup_seconds, 3) if meter is not None else 0.0,
-                "provenance.joern.query_seconds": round((meter.query_seconds - before) if meter is not None else 0.0, 3),
-            }
-        )
-        return result
+        slot = _cache_slot(store, root, path, line, ctx)
+        row = _cached_row(slot, path, ctx)
+        if row is None:
+            since = _outcome_count(ctx)
+            row = _engine_row(root, change, path, line, ctx)
+            _keep(slot, row, _clean_work(ctx, since))
+        row["provenance.joern.cache"] = slot.state
+        row["provenance.joern.cache_key"] = slot.key.name if slot.key is not None else None
+        return row
 
     return Producer("joern", JOERN_VERSION, columns + provenance, guarded)
 
@@ -889,4 +1761,52 @@ def _query_seconds(ctx: Context) -> float:
     return session.meter.query_seconds if session is not None else 0.0
 
 
-JOERN = _joern_producer()
+JOERN = joern_producer()
+
+
+# --- Model answers: the request digest, the sample index, the model version ----------------------------------
+
+
+def _answer_parts(request_digest: str, sample: int, model_version: str) -> dict[str, object]:
+    """The key parts of one model answer, each checked: a wrong part would key the wrong answer."""
+    if not isinstance(request_digest, str) or not _REQUEST_DIGEST.fullmatch(request_digest):
+        raise ValueError("the request digest is the 64-hex sha256 runner.input_digest computes")
+    if isinstance(sample, bool) or not isinstance(sample, int) or sample < 0:
+        raise ValueError("the sample index is a non-negative integer")
+    if not isinstance(model_version, str) or not model_version.strip():
+        raise ValueError("the model version names the model that answered")
+    return {"request": request_digest, "sample": sample, "model_version": model_version}
+
+
+def answer_key(request_digest: str, sample: int, model_version: str) -> str:
+    """The store key of one model answer (design.md, "Cache"): the request digest the runner computes
+    (`runner.input_digest`), the sample index and the model version. Any changed part is another key."""
+    return _sha256(_canonical(_answer_parts(request_digest, sample, model_version)))
+
+
+def put_answer(store: MemoryStore, request_digest: str, sample: int, model_version: str, answer: Mapping[str, Any]) -> str:
+    """Store one model answer, a JSON object, under its key in `responses/`; return the key.
+
+    A key already present is not rewritten (`put_blob`): a key names one answer.
+    """
+    parts = _answer_parts(request_digest, sample, model_version)
+    name = _sha256(_canonical(parts))
+    _put_entry(store, ANSWER_CACHE_PREFIX, name, _ANSWER_ENTRY, parts, {"answer": dict(answer)})
+    return name
+
+
+def get_answer(store: MemoryStore, request_digest: str, sample: int, model_version: str) -> dict[str, Any] | None:
+    """The stored model answer of this key, or None when the store holds none.
+
+    An unreadable entry raises CacheEntryUnreadable naming the blob instead of reading as a miss: a
+    miss would buy the same paid call on every run, because `put_blob` never replaces the entry.
+    """
+    parts = _answer_parts(request_digest, sample, model_version)
+    name = _sha256(_canonical(parts))
+    entry = _read_entry(store, ANSWER_CACHE_PREFIX, name, _ANSWER_ENTRY, parts)
+    if entry is None:
+        return None
+    answer = entry.get("answer")
+    if not isinstance(answer, dict):
+        raise CacheEntryUnreadable(f"{ANSWER_CACHE_PREFIX}/{name} holds no answer")
+    return answer

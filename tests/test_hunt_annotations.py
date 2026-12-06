@@ -1,21 +1,29 @@
 """The trace producer and the joern producer: ordered text, or one cause from a closed list."""
 
 import dataclasses
+import gc
 import hashlib
 import json
+import logging
 import os
+import shutil
 import signal
 import subprocess
+import sys
+import tempfile
 import time
 from pathlib import Path
 
 import pytest
 
+from openultrasast.cpg import backend as cpg_backend
 from openultrasast.cpg.backend import BEGIN, END
 from openultrasast.hunt import annotations as module
+from openultrasast.hunt import runner
 from openultrasast.hunt.annotations import JOERN, JOERN_CAUSES, TRACE, TRACE_CAUSES
 from openultrasast.hunt.producers import Context
 from openultrasast.hunt.prover import Coverage, ProverResult
+from openultrasast.memory import FileStore
 
 
 def repository(tmp_path, text, extra=None, lines=None, name="Fixture.java"):
@@ -1164,6 +1172,1880 @@ def test_a_build_the_backend_refused_by_name_keeps_the_backends_reason(tmp_path,
     assert row["feature.joern.flows"] == "engine did not start"
 
 
+# ---- the cache through the memory store (task 2.3) ----
+#
+# A Joern result is stored under a key over everything its answer depends on, a model answer under its request
+# digest, sample index and model version, both through the store's blob calls. Every test here uses a FileStore
+# under tmp_path: none reads `.env`, none opens the store `OUSAST_MEMORY` names, none touches the network.
+
+_IMAGE_DIGEST = "sha256:" + "cd" * 32
+_ORIGIN = "https://example.invalid/fixture/app.git"
+
+
+def _git_in(root, *args):
+    return subprocess.run(
+        ["git", "-C", str(root), "-c", "core.hooksPath=/dev/null", *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _cached_tree(tmp_path, text=PY_APP, name="app.py", extra=None, origin=_ORIGIN):
+    """A fixture repository under tmp_path/repo, with an origin remote unless `origin` is empty."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    root, change = repository(root, text, extra=extra, name=name)
+    if origin:
+        _git_in(root, "remote", "add", "origin", origin)
+    return root, change
+
+
+def _stub_frontends(tmp_path, monkeypatch):
+    """Stand-ins on PATH for the frontends a TypeScript or JavaScript build looks up; the scripted engine answers instead."""
+    stubs = tmp_path / "bin"
+    stubs.mkdir(exist_ok=True)
+    for name in ("joern", "joern-parse", "jssrc2cpg", "pysrc2cpg"):
+        (stubs / name).write_text("#!/bin/sh\nexit 99\n")
+        (stubs / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
+class _Counting(_ScriptedEngine):
+    """A scripted engine that counts every invocation it receives, start-up and query alike, and keeps the commands."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.invocations = 0
+        self.commands = []
+
+    def __call__(self, command, **kwargs):
+        self.invocations += 1
+        self.commands.append([str(part) for part in command])
+        return super().__call__(command, **kwargs)
+
+
+class _CountingAnswers(_Counting, _Answering):
+    """A counting engine that answers every taint and dominance question with one fixed payload."""
+
+
+class _CountingSequenced(_Counting, _SequencedEngine):
+    """A counting engine whose taint and dominance questions answer from a list."""
+
+
+def _run(monkeypatch, store, root, change, asks, engine, probe="on"):
+    """One producer run: a fresh Context over the tree, `engine` at the process edge; the rows of `asks`."""
+    monkeypatch.setattr(module, "_engine_call", engine)
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", probe)
+    producer = module.joern_producer(store)
+    ctx = Context(root, change)
+    return [producer.compute(root, change, path, line, ctx) for path, line in asks]
+
+
+def _features(row):
+    """The annotation the driver is handed, as bytes."""
+    return json.dumps({key: value for key, value in row.items() if key.startswith("feature.")}, sort_keys=True).encode("utf-8")
+
+
+def _entry_path(tmp_path, key):
+    return tmp_path / "store" / module.JOERN_CACHE_PREFIX / f"{key}.json"
+
+
+def test_the_cache_states_are_a_closed_list():
+    assert module.JOERN_CACHE_STATES == (
+        "hit",
+        "stored",
+        "not_stored",
+        "unreadable",
+        "store_error",
+        "off_no_store",
+        "off_no_image_digest",
+        "off_no_repository",
+        "off_dirty_tree",
+        "off_no_key",
+        "off_no_utf8_locale",
+    )
+    assert "provenance.joern.cache" in JOERN.columns and "provenance.joern.cache_key" in JOERN.columns
+
+
+def test_the_stored_failures_are_a_closed_list():
+    # The maintainer's decision of 2026-12-05: failures the engine gives again for the same key, and no other.
+    assert module.JOERN_STORED_FAILURES == (
+        "dominance_function_unresolved",
+        "source_file_absent_from_graph",
+        "dominance_scope_empty",
+        "dominance_context_missing",
+        "taint_row_unlocated",
+        "dominance_row_unlocated",
+        "taint_answer_not_a_list",
+        "dominance_answer_not_a_list",
+        "taint_inventory_missing",
+    )
+    # Every listed reason has its own stored-and-read-back case below, and states a failure, never "no path".
+    assert set(_STORED_FAILURES) == set(module.JOERN_STORED_FAILURES)
+    for reason in module.JOERN_STORED_FAILURES:
+        assert module._cause_statement(reason) == "engine did not start", reason
+
+
+def test_a_second_run_on_unchanged_input_starts_no_engine_and_returns_the_same_bytes(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    first_engine = _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+    (first,) = _run(monkeypatch, store, root, change, [("app.py", 4)], first_engine)
+    # The instrument first: the first run did start the engine and did deliver a flow and a dominance answer.
+    assert first_engine.invocations > 0
+    assert first["provenance.joern.ok"] is True, first
+    assert first["feature.joern.flows"] and first["feature.joern.dominance"]
+    assert first["provenance.joern.cache"] == "stored"
+
+    class _NoBackend:
+        def __init__(self, *args, **kwargs):
+            raise AssertionError("a cache hit built an engine backend")
+
+    second_engine = _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+    monkeypatch.setattr(module, "_engine_call", second_engine)
+    monkeypatch.setattr(module, "JoernBackend", _NoBackend)
+    ctx = Context(root, change)
+    second = module.joern_producer(store).compute(root, change, "app.py", 4, ctx)
+    assert second_engine.invocations == 0
+    assert module._ENGINE_KEY not in ctx.__dict__, "a cache hit opened an engine session"
+    assert _features(second) == _features(first)
+    assert set(second) == set(first)
+    assert second["provenance.joern.ok"] is True, second
+    assert second["provenance.joern.cache"] == "hit"
+    assert second["provenance.joern.cache_key"] == first["provenance.joern.cache_key"]
+    # The row says no engine ran for it: no exit status and no engine seconds, never the stored run's.
+    assert second["provenance.joern.exit_status"] is None
+    assert second["provenance.joern.startup_seconds"] == 0.0
+    assert second["provenance.joern.query_seconds"] == 0.0
+    # What this run read to key the row: the asked file.
+    assert second["provenance.joern.bytes_read"] == len(PY_APP.encode("utf-8"))
+    assert second["provenance.joern.image_digest"] == _IMAGE_DIGEST
+    assert store.blob_names(module.JOERN_CACHE_PREFIX) == [first["provenance.joern.cache_key"]]
+
+
+def test_the_stored_entry_keeps_its_key_and_the_engine_run_that_made_it(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    monkeypatch.delenv(cpg_backend.HEAP_ENV, raising=False)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    (first,) = _run(monkeypatch, store, root, change, [("app.py", 4)], _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS))
+    entry = json.loads(_entry_path(tmp_path, first["provenance.joern.cache_key"]).read_bytes())
+    assert entry["kind"] == "joern_annotation"
+    assert entry["outcome"] == "result" and entry["reason"] is None
+    assert entry["columns"] == {"flows": first["feature.joern.flows"], "dominance": first["feature.joern.dominance"]}
+    for name in ("bytes_read", "image_digest", "joern_version", "exit_status", "startup_seconds", "query_seconds"):
+        assert entry["engine"][name] == first[f"provenance.joern.{name}"], name
+    key = entry["key"]
+    assert key["producer"] == "joern" and key["producer_version"] == module.JOERN_VERSION
+    assert key["repository"] == "example.invalid/fixture/app"
+    assert key["revision"] == change["head"]
+    assert key["path"] == "app.py"
+    assert key["subject"] == {"name": "download", "start": 4, "end": 6, "spans": [[4, 6]]}
+    assert key["content"] == hashlib.sha256("\n".join(PY_APP.splitlines()[3:6]).encode("utf-8")).hexdigest()
+    assert key["language"] == "python"
+    queries = Path(cpg_backend.QUERIES_DIR)
+    assert [(question["family"], question["query"]) for question in key["questions"]] == [
+        ("path", "taint"),
+        ("access_control", "dominance"),
+    ]
+    for question in key["questions"]:
+        assert question["query_digest"] == hashlib.sha256((queries / f"{question['query']}.sc").read_bytes()).hexdigest()
+        assert len(question["spec_digest"]) == 64
+    for name in ("census", "overlay"):
+        assert key["startup_scripts"][name] == hashlib.sha256((queries / f"{name}.sc").read_bytes()).hexdigest()
+    # The parameters each question is sent, and the code that renders, sends and reads them.
+    params = [question["params_digest"] for question in key["questions"]]
+    assert all(len(digest) == 64 for digest in params) and params[0] != params[1]
+    assert key["code"] == {
+        "annotations": hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest(),
+        "backend": hashlib.sha256(Path(cpg_backend.__file__).read_bytes()).hexdigest(),
+    }
+    # What the graph is built from besides the tree: the language handed to the build, the installed engine with
+    # the frontend input policy and the operator's JVM options -- every frontend, since a Python build goes
+    # through joern-parse, which picks its frontend itself -- and the heap setting.
+    assert key["build"] == {
+        "language": "python",
+        "engine": cpg_backend.engine_runtime_identity(include_tests=True, include_build_configs=True, language=None),
+        "heap_mb": "",
+    }
+    assert key["image_digest"] == "cd" * 32
+    assert "joern_version" in key
+
+
+_TWO_FILE_CENSUS = {**_CENSUS, "files": "2", "file_names": ["app.py", "copy.py"]}
+_TWO_FILE_DOMINANCE = [
+    *_DOMINANCE_ROWS,
+    {"kind": "context_summary"},
+    _method("app.py", "download", 4, 6),
+    _method("copy.py", "download", 4, 6),
+]
+
+
+def _answers():
+    return _CountingAnswers(census=_TWO_FILE_CENSUS, taint=[_FLOW, _INVENTORY], dominance=_TWO_FILE_DOMINANCE)
+
+
+def _other_repository(tmp_path, monkeypatch, root, change):
+    _git_in(root, "remote", "set-url", "origin", "https://example.invalid/fork/app.git")
+    return change, "app.py"
+
+
+def _other_revision(tmp_path, monkeypatch, root, change):
+    # A commit that leaves the asked file alone: only the revision differs.
+    (root / "NOTES.md").write_text("notes\n")
+    _git_in(root, "add", "NOTES.md")
+    _git_in(root, "commit", "-qm", "notes")
+    return {**change, "head": _git_in(root, "rev-parse", "HEAD")}, "app.py"
+
+
+def _other_path(tmp_path, monkeypatch, root, change):
+    # copy.py holds the very same text in the same revision: only the path differs.
+    return change, "copy.py"
+
+
+def _other_function_content(tmp_path, monkeypatch, root, change):
+    # The same lines and spans with another body under the same revision id, in a clean checkout. The edit is
+    # committed (a dirty tree turns the cache off), and `git replace` makes the head's id name the edited
+    # commit's content: the way a revision id can name other content. A plain commit would change the
+    # revision too, and this case could no longer show that the content itself is in the key.
+    (root / "app.py").write_text(PY_APP.replace("/var/files", "/srv/files"))
+    _git_in(root, "commit", "-qam", "another body")
+    _git_in(root, "replace", change["head"], _git_in(root, "rev-parse", "HEAD"))
+    _git_in(root, "reset", "-q", "--hard", change["head"])
+    assert _git_in(root, "rev-parse", "--verify", "HEAD^{commit}") == change["head"]
+    assert "/srv/files" in (root / "app.py").read_text()
+    assert _git_in(root, "status", "--porcelain", "--untracked-files=all") == ""
+    return change, "app.py"
+
+
+def _python_specs_whatever_the_language(monkeypatch):
+    """Hand every language Python's specs, so a changed language or family changes no spec digest."""
+    taint, dominance = module.taint_specs(language="python"), module.dominance_specs(language="python")
+    monkeypatch.setattr(module, "taint_specs", lambda **kwargs: {**taint, "injection": taint["path"]})
+    monkeypatch.setattr(module, "dominance_specs", lambda **kwargs: dominance)
+
+
+def _other_language(tmp_path, monkeypatch, root, change):
+    _stub_frontends(tmp_path, monkeypatch)
+    _python_specs_whatever_the_language(monkeypatch)
+    # The graph is built for the language it was built for before, so only the asked file's language differs;
+    # the build language has cases of its own.
+    monkeypatch.setattr(module, "_dominant_language", lambda ctx: "python")
+    monkeypatch.setattr(module, "detect_language", lambda path: "javascript")
+    return change, "app.py"
+
+
+def _other_family(tmp_path, monkeypatch, root, change):
+    # The `injection` family is handed the very spec `path` had: only the family's name differs.
+    _python_specs_whatever_the_language(monkeypatch)
+    monkeypatch.setattr(module, "_TAINT_FAMILY", "injection")
+    return change, "app.py"
+
+
+def _other_spec(tmp_path, monkeypatch, root, change):
+    # A spec field the questions are not sent (`model.taint.request_params` leaves `safe_shape_sinks` out):
+    # only the spec digest can see it. A field they are sent changes the parameters digest as well.
+    real = module.taint_specs
+
+    def widened(**kwargs):
+        specs = dict(real(**kwargs))
+        specs["path"] = dataclasses.replace(specs["path"], safe_shape_sinks=(*specs["path"].safe_shape_sinks, "os.path.basename"))
+        return specs
+
+    monkeypatch.setattr(module, "taint_specs", widened)
+    return change, "app.py"
+
+
+def _other_image(tmp_path, monkeypatch, root, change):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, "sha256:" + "ef" * 32)
+    return change, "app.py"
+
+
+def _other_joern_version(tmp_path, monkeypatch, root, change):
+    monkeypatch.setattr(module, "joern_version", lambda: (9, 9, 9))
+    return change, "app.py"
+
+
+def _other_producer_version(tmp_path, monkeypatch, root, change):
+    monkeypatch.setattr(module, "JOERN_VERSION", "2")
+    return change, "app.py"
+
+
+_KEY_PARTS = {
+    "repository": _other_repository,
+    "revision": _other_revision,
+    "path": _other_path,
+    "function-content": _other_function_content,
+    "language": _other_language,
+    "family": _other_family,
+    "spec-digest": _other_spec,
+    "image-digest": _other_image,
+    "joern-version": _other_joern_version,
+    "producer-version": _other_producer_version,
+}
+
+
+def _stored_then_hit(tmp_path, monkeypatch, store, root, change):
+    """Store the row of app.py:4, then prove this harness hits on unchanged input before anything is changed."""
+    (first,) = _run(monkeypatch, store, root, change, [("app.py", 4)], _answers())
+    assert first["provenance.joern.ok"] is True, first
+    assert first["provenance.joern.cache"] == "stored"
+    engine = _answers()
+    (again,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations == 0 and again["provenance.joern.cache"] == "hit", again
+    return first
+
+
+@pytest.mark.parametrize("part", sorted(_KEY_PARTS))
+def test_a_changed_key_part_is_a_miss(tmp_path, monkeypatch, part):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path, extra={"copy.py": PY_APP})
+    store = FileStore(tmp_path / "store")
+    first = _stored_then_hit(tmp_path, monkeypatch, store, root, change)
+    change, path = _KEY_PARTS[part](tmp_path, monkeypatch, root, change)
+    engine = _answers()
+    (second,) = _run(monkeypatch, store, root, change, [(path, 4)], engine)
+    assert engine.invocations > 0, "a changed key part must start the engine"
+    assert second["provenance.joern.ok"] is True, second
+    assert second["provenance.joern.cache"] == "stored"
+    assert second["provenance.joern.cache_key"] != first["provenance.joern.cache_key"]
+    assert len(store.blob_names(module.JOERN_CACHE_PREFIX)) == 2
+
+
+@pytest.mark.parametrize("script", ["taint.sc", "dominance.sc", "census.sc", "overlay.sc"])
+def test_a_changed_query_digest_is_a_miss(tmp_path, monkeypatch, script):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path, extra={"copy.py": PY_APP})
+    store = FileStore(tmp_path / "store")
+    first = _stored_then_hit(tmp_path, monkeypatch, store, root, change)
+    edited = tmp_path / "queries"
+    shutil.copytree(cpg_backend.QUERIES_DIR, edited)
+    with (edited / script).open("a", encoding="utf-8") as handle:
+        handle.write("\n// edited: the same script with one more line\n")
+    monkeypatch.setattr(cpg_backend, "QUERIES_DIR", edited)
+    engine = _answers()
+    (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations > 0, "a changed query file must start the engine"
+    # The instrument: the engine was handed the edited scripts, not the shipped ones.
+    scripts = [part for command in engine.commands for part in command if part.endswith(".sc")]
+    assert scripts and all(Path(part).parent == edited for part in scripts), scripts
+    assert second["provenance.joern.ok"] is True, second
+    assert second["provenance.joern.cache"] == "stored"
+    assert second["provenance.joern.cache_key"] != first["provenance.joern.cache_key"]
+
+
+def _taint_sent(name, value):
+    """Change one parameter the taint question is sent where the model builds it (`model.taint.request_params`)."""
+
+    def change(real):
+        def changed(*args, **kwargs):
+            params = real(*args, **kwargs)
+            assert params[name] != value, "the change must change the parameter"
+            return {**params, name: value}
+
+        return "taint_params", changed
+
+    return change
+
+
+def _dominance_sent(name, value):
+    """Change one parameter the dominance question is sent where the producer adds it (`_requests`)."""
+
+    def change(real):
+        def changed(*args, **kwargs):
+            requests = real(*args, **kwargs)
+            assert requests["dominance"][name] != value, "the change must change the parameter"
+            return {**requests, "dominance": {**requests["dominance"], name: value}}
+
+        return "_requests", changed
+
+    return change
+
+
+_PARAMETER_CHANGES = {
+    "callDepth": ("taint", "callDepth", "2", _taint_sent("callDepth", "2")),
+    "parameterSources": ("taint", "parameterSources", "true", _taint_sent("parameterSources", "true")),
+    "contextEvidence": ("dominance", "contextEvidence", "false", _dominance_sent("contextEvidence", "false")),
+}
+
+
+@pytest.mark.parametrize("parameter", sorted(_PARAMETER_CHANGES))
+def test_a_changed_request_parameter_is_a_miss(tmp_path, monkeypatch, parameter):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path, extra={"copy.py": PY_APP})
+    store = FileStore(tmp_path / "store")
+    first = _stored_then_hit(tmp_path, monkeypatch, store, root, change)
+    query, name, value, edit = _PARAMETER_CHANGES[parameter]
+    seam = "taint_params" if query == "taint" else "_requests"
+    attribute, changed = edit(getattr(module, seam))
+    monkeypatch.setattr(module, attribute, changed)
+    engine = _answers()
+    (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations > 0, "a changed request parameter must start the engine"
+    # The instrument: the engine was handed the changed parameter.
+    sent = [command for command in engine.commands if any(part.endswith(f"/{query}.sc") for part in command)]
+    assert sent and all(f"{name}={value}" in command for command in sent), sent
+    assert second["provenance.joern.cache"] == "stored", second
+    assert second["provenance.joern.cache_key"] != first["provenance.joern.cache_key"]
+
+
+def _mixed_history(tmp_path):
+    """One head and two changes to it: from `wide` it touches a.ts, b.ts and app.py, from `narrow` only app.py.
+
+    The graph is built for the changed files' dominant language, so `wide` is built as TypeScript (jssrc2cpg)
+    and `narrow` as Python (joern-parse), at the same head and over the same tree.
+    """
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git_in(root, "init", "-q")
+    _git_in(root, "config", "user.name", "Fixture")
+    _git_in(root, "config", "user.email", "fixture@example.invalid")
+    (root / "app.py").write_text("x = 1\n")
+    (root / "a.ts").write_text("// a\n")
+    (root / "b.ts").write_text("// b\n")
+    _git_in(root, "add", ".")
+    _git_in(root, "commit", "-qm", "c0")
+    wide_base = _git_in(root, "rev-parse", "HEAD")
+    (root / "a.ts").write_text("// a2\nexport function a() { return 1; }\n")
+    (root / "b.ts").write_text("// b2\nexport function b() { return 2; }\n")
+    _git_in(root, "commit", "-qam", "c1")
+    narrow_base = _git_in(root, "rev-parse", "HEAD")
+    (root / "app.py").write_text(PY_APP)
+    _git_in(root, "commit", "-qam", "head")
+    head = _git_in(root, "rev-parse", "HEAD")
+    _git_in(root, "remote", "add", "origin", _ORIGIN)
+
+    def change(base):
+        files = [{"path": "app.py", "head_lines": [[4, 6]]}]
+        return dict(id="fixture", repo="fixture/app", kind="ordinary", base=base, head=head, files=files)
+
+    return root, change(wide_base), change(narrow_base)
+
+
+class _CensusOfTheFrontend(_Counting):
+    """A counting engine whose census lists what the frontend that built the graph reads: jssrc2cpg the
+    TypeScript files, joern-parse the Python file. It keeps the name of every build command it ran."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.frontends = []
+
+    def __call__(self, command, **kwargs):
+        parts = [str(part) for part in command]
+        if not any(part.endswith(".sc") for part in parts):
+            self.frontends.append(parts[0].rsplit("/", 1)[-1])
+        if any(part.endswith("/census.sc") for part in parts):
+            self.invocations += 1
+            self.commands.append(parts)
+            files = ["a.ts", "b.ts"] if self.frontends[-1:] == ["jssrc2cpg"] else ["app.py"]
+            return self._fenced(command, {**_CENSUS, "files": str(len(files)), "file_names": files})
+        return super().__call__(command, **kwargs)
+
+
+def _recording_build_languages(monkeypatch):
+    """Record the language every build is handed, at `JoernBackend.build`."""
+    languages = []
+
+    class _Recording(module.JoernBackend):
+        def build(self, root, **kwargs):
+            languages.append(kwargs.get("language"))
+            return super().build(root, **kwargs)
+
+    monkeypatch.setattr(module, "JoernBackend", _Recording)
+    return languages
+
+
+def _language_run(monkeypatch, store, root, change):
+    engine = _CensusOfTheFrontend(taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+    languages = _recording_build_languages(monkeypatch)
+    (row,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    return row, engine, languages
+
+
+def _key_of(tmp_path, row):
+    return json.loads(_entry_path(tmp_path, row["provenance.joern.cache_key"]).read_bytes())["key"]
+
+
+def test_a_failure_stored_under_one_build_language_is_not_served_under_another(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    _stub_frontends(tmp_path, monkeypatch)
+    root, wide, narrow = _mixed_history(tmp_path)
+    store = FileStore(tmp_path / "store")
+    first, engine, languages = _language_run(monkeypatch, store, root, wide)
+    # The instrument: two TypeScript files and one Python file changed, so jssrc2cpg built a graph without app.py.
+    assert languages == ["typescript"] and engine.frontends == ["jssrc2cpg"]
+    assert first["provenance.joern.reason"] == "source_file_absent_from_graph", first
+    assert first["provenance.joern.cache"] == "stored"
+    second, engine, languages = _language_run(monkeypatch, store, root, narrow)
+    assert engine.invocations > 0, "a graph built for another language must start the engine"
+    assert languages == ["python"] and engine.frontends == ["joern-parse"]
+    assert second["provenance.joern.ok"] is True, second
+    assert isinstance(second["feature.joern.flows"], list) and second["feature.joern.flows"]
+    assert second["provenance.joern.cache"] == "stored"
+    assert second["provenance.joern.cache_key"] != first["provenance.joern.cache_key"]
+    # Each key names the very language its build was handed.
+    assert _key_of(tmp_path, first)["build"]["language"] == "typescript"
+    assert _key_of(tmp_path, second)["build"]["language"] == "python"
+
+
+def test_a_result_stored_under_one_build_language_is_not_served_under_another(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    _stub_frontends(tmp_path, monkeypatch)
+    root, wide, narrow = _mixed_history(tmp_path)
+    store = FileStore(tmp_path / "store")
+    first, engine, languages = _language_run(monkeypatch, store, root, narrow)
+    assert languages == ["python"] and engine.frontends == ["joern-parse"]
+    assert first["provenance.joern.ok"] is True, first
+    assert isinstance(first["feature.joern.flows"], list) and first["feature.joern.flows"]
+    assert first["provenance.joern.cache"] == "stored"
+    second, engine, languages = _language_run(monkeypatch, store, root, wide)
+    assert engine.invocations > 0, "a graph built for another language must start the engine"
+    assert languages == ["typescript"] and engine.frontends == ["jssrc2cpg"]
+    assert second["provenance.joern.ok"] is False, second
+    assert second["provenance.joern.reason"] == "source_file_absent_from_graph"
+    assert second["provenance.joern.cache"] == "stored"
+    assert second["provenance.joern.cache_key"] != first["provenance.joern.cache_key"]
+
+
+class _SeesTheEnvironment(_CountingAnswers):
+    """A counting, fixed-answer engine that keeps the JVM options every invocation was started with."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.java_options = []
+
+    def __call__(self, command, **kwargs):
+        self.java_options.append((kwargs.get("env") or {}).get("JAVA_TOOL_OPTIONS", ""))
+        return super().__call__(command, **kwargs)
+
+
+_ENGINE_ENVIRONMENT = {
+    "java-options": ("JAVA_TOOL_OPTIONS", "-Dfile.encoding=ISO-8859-1"),
+    "heap": (cpg_backend.HEAP_ENV, "1536"),
+}
+
+
+@pytest.mark.parametrize("setting", sorted(_ENGINE_ENVIRONMENT))
+def test_a_changed_engine_environment_is_a_miss(tmp_path, monkeypatch, setting):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    for variable, _ in _ENGINE_ENVIRONMENT.values():
+        monkeypatch.delenv(variable, raising=False)
+    root, change = _cached_tree(tmp_path, extra={"copy.py": PY_APP})
+    store = FileStore(tmp_path / "store")
+    first = _stored_then_hit(tmp_path, monkeypatch, store, root, change)
+    variable, value = _ENGINE_ENVIRONMENT[setting]
+    monkeypatch.setenv(variable, value)
+    engine = _SeesTheEnvironment(census=_TWO_FILE_CENSUS, taint=[_FLOW, _INVENTORY], dominance=_TWO_FILE_DOMINANCE)
+    (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations > 0, "a changed engine setting must start the engine"
+    # The instrument: every invocation ran with the changed setting.
+    if setting == "heap":
+        assert all("-J-Xmx1536m" in command for command in engine.commands), engine.commands
+        assert all("-Xmx1536m" in options for options in engine.java_options), engine.java_options
+    else:
+        assert all(options.startswith(value) for options in engine.java_options), engine.java_options
+    assert second["provenance.joern.ok"] is True, second
+    assert second["provenance.joern.cache"] == "stored"
+    assert second["provenance.joern.cache_key"] != first["provenance.joern.cache_key"]
+
+
+def _joern_installation(tmp_path, monkeypatch):
+    """A Joern installation on PATH as `joern_version` and `engine_runtime_identity` read one: the launchers,
+    the joern-cli jar that names the version, and the Python frontend's jar. Returns that jar."""
+    home = tmp_path / "joern-cli"
+    (home / "lib").mkdir(parents=True)
+    (home / "lib" / "io.joern.joern-cli-4.0.625.jar").write_bytes(b"joern-cli 4.0.625")
+    jar = home / "frontends" / "pysrc2cpg" / "lib" / "io.joern.pysrc2cpg-4.0.625.jar"
+    jar.parent.mkdir(parents=True)
+    jar.write_bytes(b"pysrc2cpg 4.0.625")
+    for name in ("joern", "joern-parse"):
+        (home / name).write_text("#!/bin/sh\nexit 99\n")
+        (home / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{home}{os.pathsep}{os.environ.get('PATH', '')}")
+    return jar
+
+
+def test_a_changed_engine_installation_is_a_miss(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    jar = _joern_installation(tmp_path, monkeypatch)
+    root, change = _cached_tree(tmp_path, extra={"copy.py": PY_APP})
+    store = FileStore(tmp_path / "store")
+    first = _stored_then_hit(tmp_path, monkeypatch, store, root, change)
+    # The instrument: the installation the backend finds is this one.
+    assert cpg_backend.joern_version() == (4, 0, 625) and first["provenance.joern.joern_version"] == "4.0.625"
+    jar.write_bytes(b"pysrc2cpg 4.0.625, rebuilt")
+    engine = _answers()
+    (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations > 0, "a changed frontend must start the engine"
+    # The version did not change: only the installed frontend's bytes did.
+    assert second["provenance.joern.joern_version"] == "4.0.625"
+    assert second["provenance.joern.cache"] == "stored"
+    assert second["provenance.joern.cache_key"] != first["provenance.joern.cache_key"]
+
+
+@pytest.mark.parametrize("which", ["annotations", "backend"])
+def test_a_changed_producer_or_backend_module_is_a_miss(tmp_path, monkeypatch, which):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path, extra={"copy.py": PY_APP})
+    store = FileStore(tmp_path / "store")
+    first = _stored_then_hit(tmp_path, monkeypatch, store, root, change)
+    owner = module if which == "annotations" else cpg_backend
+    edited = tmp_path / f"{which}.py"
+    edited.write_bytes(Path(owner.__file__).read_bytes() + b"\n# edited: the same module with one more line\n")
+    monkeypatch.setattr(owner, "__file__", str(edited))
+    engine = _answers()
+    (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations > 0, "a changed module must start the engine"
+    assert second["provenance.joern.ok"] is True, second
+    assert second["provenance.joern.cache"] == "stored"
+    assert second["provenance.joern.cache_key"] != first["provenance.joern.cache_key"]
+
+
+# A deterministic failure is stored and read back like a result (maintainer decision, 2026-12-05): each listed
+# reason, from the scripted engine's answers. The tree holds other.py so a graph of only that file reads bytes.
+_STORED_FAILURES = {
+    "dominance_function_unresolved": lambda: _Counting(taint=[_FLOW], methods=("other",)),
+    "source_file_absent_from_graph": lambda: _Counting(census={**_CENSUS, "file_names": ["other.py"]}, taint=[_FLOW]),
+    "dominance_scope_empty": lambda: _CountingSequenced(dominance_answers=[_dominance_context([])]),
+    "dominance_context_missing": lambda: _CountingSequenced(dominance_answers=[_DOMINANCE_ROWS]),
+    "taint_row_unlocated": lambda: _CountingSequenced(taint_answers=[_taint_answer({**_flow_at("app.py", 6, "download"), "sinkLine": ""})]),
+    "dominance_row_unlocated": lambda: _CountingSequenced(
+        dominance_answers=[[{**_DOMINANCE_ROWS[0], "opLine": "-1"}, *_dominance_context(["download"])]]
+    ),
+    "taint_answer_not_a_list": lambda: _CountingSequenced(taint_answers=[{"oops": 1}]),
+    "dominance_answer_not_a_list": lambda: _CountingSequenced(dominance_answers=[{"oops": 1}]),
+    "taint_inventory_missing": lambda: _CountingSequenced(taint_answers=[[_FLOW]]),
+}
+
+
+@pytest.mark.parametrize("reason", sorted(_STORED_FAILURES))
+def test_a_deterministic_failure_is_stored_and_comes_back_without_the_engine(tmp_path, monkeypatch, reason):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path, extra={"other.py": "x = 1\n"})
+    store = FileStore(tmp_path / "store")
+    first_engine = _STORED_FAILURES[reason]()
+    (first,) = _run(monkeypatch, store, root, change, [("app.py", 4)], first_engine)
+    # The instrument: the engine ran, exited 0 and read bytes, and the row failed for exactly this reason.
+    assert first_engine.invocations > 0
+    assert first["provenance.joern.ok"] is False, first
+    assert first["provenance.joern.reason"] == reason
+    statement = module._cause_statement(reason)
+    assert first["feature.joern.flows"] == statement and first["feature.joern.dominance"] == statement
+    assert first["provenance.joern.exit_status"] == 0 and first["provenance.joern.bytes_read"] > 0
+    assert first["provenance.joern.cache"] == "stored"
+    key = first["provenance.joern.cache_key"]
+    entry = json.loads(_entry_path(tmp_path, key).read_bytes())
+    assert entry["outcome"] == "failure" and entry["reason"] == reason
+    assert entry["columns"] == {"flows": statement, "dominance": statement}
+    second_engine = _STORED_FAILURES[reason]()
+    (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], second_engine)
+    assert second_engine.invocations == 0
+    assert second["provenance.joern.cache"] == "hit" and second["provenance.joern.cache_key"] == key
+    assert _features(second) == _features(first)
+    assert second["provenance.joern.ok"] is False and second["provenance.joern.reason"] == reason
+    assert second["provenance.joern.exit_status"] is None
+    assert second["provenance.joern.startup_seconds"] == 0.0 and second["provenance.joern.query_seconds"] == 0.0
+    assert store.blob_names(module.JOERN_CACHE_PREFIX) == [key]
+
+
+def test_a_second_run_on_an_unresolved_function_starts_no_engine_and_returns_the_same_failure(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    first_engine = _Counting(taint=[_FLOW], methods=("other",))
+    (first,) = _run(monkeypatch, store, root, change, [("app.py", 4)], first_engine)
+    assert first_engine.invocations > 0 and first_engine.queries == ["dominance"]
+    assert first["provenance.joern.reason"] == "dominance_function_unresolved", first
+    assert first["provenance.joern.cache"] == "stored"
+
+    class _NoBackend:
+        def __init__(self, *args, **kwargs):
+            raise AssertionError("a cache hit built an engine backend")
+
+    second_engine = _Counting(taint=[_FLOW], methods=("other",))
+    monkeypatch.setattr(module, "_engine_call", second_engine)
+    monkeypatch.setattr(module, "JoernBackend", _NoBackend)
+    ctx = Context(root, change)
+    second = module.joern_producer(store).compute(root, change, "app.py", 4, ctx)
+    assert second_engine.invocations == 0
+    assert module._ENGINE_KEY not in ctx.__dict__, "a cache hit opened an engine session"
+    assert _features(second) == _features(first)
+    assert set(second) == set(first)
+    assert second["provenance.joern.ok"] is False
+    assert second["provenance.joern.reason"] == "dominance_function_unresolved"
+    assert second["provenance.joern.cache"] == "hit"
+    assert second["provenance.joern.cache_key"] == first["provenance.joern.cache_key"]
+    assert second["provenance.joern.exit_status"] is None
+    assert second["provenance.joern.startup_seconds"] == 0.0 and second["provenance.joern.query_seconds"] == 0.0
+
+
+@pytest.mark.parametrize(
+    ("make_engine", "reason"),
+    [
+        (lambda: _Counting(timeout=True), "engine_timeout"),
+        (lambda: _Counting(exit_code=1), "engine_exit_1"),
+        (lambda: _Counting(census={**_CENSUS, "files": "0", "file_names": []}), "no_source_bytes"),
+    ],
+    ids=["timeout", "exit-1", "no-source-bytes"],
+)
+def test_a_transient_failure_is_never_stored(tmp_path, monkeypatch, make_engine, reason):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    for _ in range(2):
+        engine = make_engine()
+        (row,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+        assert engine.invocations > 0, "a failure off the list is computed again, never read back"
+        assert row["provenance.joern.ok"] is False, row
+        assert row["provenance.joern.reason"] == reason
+        assert row["provenance.joern.cache"] == "not_stored"
+        assert row["provenance.joern.cache_key"]
+    assert store.blob_names(module.JOERN_CACHE_PREFIX) == []
+
+
+@pytest.mark.parametrize(
+    ("raised", "reason"),
+    [
+        (lambda: module._Absent("engine_timeout"), "engine_timeout"),
+        (lambda: module._Absent("engine_exit_137"), "engine_exit_137"),
+        (lambda: module._Absent("engine_did_not_start"), "engine_did_not_start"),
+        (lambda: module._Absent("engine_failure"), "engine_failure"),
+        (lambda: module._Absent("engine_build_refused: the php interpreter cannot read /case/a.php"), None),
+        (lambda: OSError("Permission denied"), "source_unreadable: OSError: Permission denied"),
+        (lambda: module._Absent("no_source_bytes"), "no_source_bytes"),
+        (lambda: module._Absent("language_unsupported"), "language_unsupported"),
+        (lambda: ValueError("an unforeseen answer"), "ValueError"),
+        (lambda: module._Absent("dominance_function_unresolved: and more"), None),
+    ],
+    ids=[
+        "engine-timeout",
+        "engine-exit",
+        "engine-did-not-start",
+        "engine-failure",
+        "engine-build-refused",
+        "source-unreadable",
+        "no-source-bytes",
+        "language-unsupported",
+        "unlisted-exception",
+        "listed-name-with-more",
+    ],
+)
+def test_a_failure_off_the_list_is_never_stored_even_after_clean_engine_work(tmp_path, monkeypatch, raised, reason):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    real = module._joern
+    expected = reason or raised().reason
+
+    def failing(*args):
+        real(*args)  # the whole engine work of the row, clean: the build, the census and both questions answered
+        raise raised()
+
+    monkeypatch.setattr(module, "_joern", failing)
+    for _ in range(2):
+        engine = _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+        (row,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+        assert engine.queries == ["dominance", "taint"], "the engine work this row stands on ran in full"
+        assert row["provenance.joern.ok"] is False, row
+        assert row["provenance.joern.reason"] == expected
+        assert row["provenance.joern.cache"] == "not_stored"
+        assert row["provenance.joern.cache_key"]
+    assert store.blob_names(module.JOERN_CACHE_PREFIX) == []
+
+
+class _FirstBuildFails(_Counting):
+    """A counting engine whose first build exits 1, as joern-parse does out of memory; the frontend retry builds."""
+
+    def __call__(self, command, **kwargs):
+        if self.builds == 0 and not any(str(part).endswith(".sc") for part in command):
+            self.builds += 1
+            self.invocations += 1
+            self.commands.append([str(part) for part in command])
+            return subprocess.CompletedProcess(args=command, returncode=1, stdout="", stderr="java.lang.OutOfMemoryError")
+        return super().__call__(command, **kwargs)
+
+
+class _DropsAFile(_Counting):
+    """A counting engine whose build exits 0 and says it dropped a file, as php2cpg does when a batch interleaves."""
+
+    def __call__(self, command, **kwargs):
+        done = super().__call__(command, **kwargs)
+        if any(str(part).endswith(".sc") for part in command):
+            return done
+        warning = "WARN  AstCreationPass   Failed to process '/case/other.py'\n"
+        return subprocess.CompletedProcess(args=done.args, returncode=done.returncode, stdout=warning, stderr="")
+
+
+@pytest.mark.parametrize("outcome", ["failure", "result"])
+@pytest.mark.parametrize("unclean", ["retried-build", "dropped-file"])
+def test_a_row_over_engine_work_that_was_not_clean_is_never_stored(tmp_path, monkeypatch, caplog, unclean, outcome):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    _stub_frontends(tmp_path, monkeypatch)  # the frontend a failed joern-parse build is retried with
+    root, change = _cached_tree(tmp_path, text=TWO_HANDLERS, extra={"other.py": "x = 1\n"})
+    store = FileStore(tmp_path / "store")
+    methods = ("other",) if outcome == "failure" else ("download", "remove")
+    for _ in range(2):
+        engine = {"retried-build": _FirstBuildFails, "dropped-file": _DropsAFile}[unclean](taint=[_FLOW], methods=methods)
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger=cpg_backend.__name__):
+            # Two subjects of one change: the second row's own questions are clean, and it stands on the same build.
+            rows = _run(monkeypatch, store, root, change, [("app.py", 1), ("app.py", 6)], engine)
+        # The instrument: the build did go the unclean way, once, and both rows were computed over that graph.
+        if unclean == "retried-build":
+            assert engine.builds == 2 and "after joern-parse failed" in caplog.text, caplog.text
+        else:
+            assert engine.builds == 1 and "could not parse 1 file(s)" in caplog.text, caplog.text
+        assert engine.queries.count("dominance") == 2
+        for row in rows:
+            assert row["provenance.joern.ok"] is (outcome == "result"), row
+            if outcome == "failure":
+                assert row["provenance.joern.reason"] == "dominance_function_unresolved"
+            assert row["provenance.joern.cache"] == "not_stored"
+            assert row["provenance.joern.cache_key"]
+    assert store.blob_names(module.JOERN_CACHE_PREFIX) == []
+
+
+def test_an_absent_engine_is_never_stored(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    (row,) = _run(monkeypatch, store, root, change, [("app.py", 4)], _Counting(taint=[_FLOW]), probe="off")
+    assert row["provenance.joern.reason"] == "engine_did_not_start"
+    assert row["provenance.joern.cache"] == "not_stored"
+    assert store.blob_names(module.JOERN_CACHE_PREFIX) == []
+
+
+def test_a_language_without_specs_has_no_key(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path, text=GO_APP, name="tool.go")
+    store = FileStore(tmp_path / "store")
+    (row,) = _run(monkeypatch, store, root, change, [("tool.go", 1)], _Counting())
+    assert row["provenance.joern.reason"] == "language_unsupported"
+    assert row["provenance.joern.cache"] == "off_no_key"
+    assert row["provenance.joern.cache_key"] is None
+    assert not (tmp_path / "store").exists()
+
+
+def test_no_path_is_a_result_and_comes_back_from_the_store(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    first_engine, second_engine = _Counting(), _Counting()
+    (first,) = _run(monkeypatch, store, root, change, [("app.py", 4)], first_engine)
+    (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], second_engine)
+    assert first_engine.invocations > 0 and second_engine.invocations == 0
+    assert first["feature.joern.flows"] == "no source-to-sink path" and first["provenance.joern.ok"] is True
+    assert first["provenance.joern.cache"] == "stored"
+    assert second["provenance.joern.cache"] == "hit"
+    assert second["feature.joern.flows"] == "no source-to-sink path"
+    assert second["feature.joern.dominance"] == []
+    assert _features(second) == _features(first)
+
+
+def _replaced(entry, **changes):
+    return json.dumps({**entry, **changes}).encode("utf-8")
+
+
+_CORRUPTIONS = {
+    "not-json": lambda entry: b'{"kind": "joern_annotation", "columns": ',
+    "not-utf8": lambda entry: b"\xff\xfe\x00 not text",
+    "foreign-shape": lambda entry: json.dumps({"content": "[]", "model": "deepseek-chat", "usage": {}}).encode("utf-8"),
+    "another-key": lambda entry: _replaced(entry, key={**entry["key"], "path": "copy.py"}),
+    "failure-as-result": lambda entry: _replaced(entry, columns={"flows": "engine did not start", "dominance": "engine did not start"}),
+    "missing-column": lambda entry: _replaced(entry, columns={"flows": entry["columns"]["flows"]}),
+    "failed-engine-run": lambda entry: _replaced(entry, engine={**entry["engine"], "exit_status": 1}),
+    "zero-bytes-run": lambda entry: _replaced(entry, engine={**entry["engine"], "bytes_read": 0}),
+    "no-outcome": lambda entry: json.dumps({name: value for name, value in entry.items() if name != "outcome"}).encode("utf-8"),
+    "another-outcome": lambda entry: _replaced(entry, outcome="partial"),
+    "result-with-a-reason": lambda entry: _replaced(entry, reason="dominance_function_unresolved"),
+    "failure-with-a-result": lambda entry: _replaced(entry, outcome="failure", reason="dominance_function_unresolved"),
+    "failure-without-a-reason": lambda entry: _replaced(
+        entry, outcome="failure", reason=None, columns={"flows": "engine did not start", "dominance": "engine did not start"}
+    ),
+    "failure-off-the-list": lambda entry: _replaced(
+        entry, outcome="failure", reason="engine_timeout", columns={"flows": "engine timed out", "dominance": "engine timed out"}
+    ),
+    "failure-from-a-failed-run": lambda entry: _replaced(
+        entry,
+        outcome="failure",
+        reason="dominance_function_unresolved",
+        columns={"flows": "engine did not start", "dominance": "engine did not start"},
+        engine={**entry["engine"], "exit_status": 1},
+    ),
+}
+
+
+@pytest.mark.parametrize("corruption", sorted(_CORRUPTIONS))
+def test_a_corrupted_or_foreign_entry_is_a_miss_never_a_result(tmp_path, monkeypatch, caplog, corruption):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    (first,) = _run(monkeypatch, store, root, change, [("app.py", 4)], _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS))
+    key = first["provenance.joern.cache_key"]
+    stored = _entry_path(tmp_path, key)
+    corrupted = _CORRUPTIONS[corruption](json.loads(stored.read_bytes()))
+    stored.write_bytes(corrupted)
+    engine = _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+    with caplog.at_level(logging.WARNING, logger=module.__name__):
+        (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations > 0, "an unreadable entry must not stand in for a result"
+    assert second["provenance.joern.cache"] == "unreadable"
+    assert second["provenance.joern.cache_key"] == key
+    assert second["provenance.joern.ok"] is True, second
+    assert _features(second) == _features(first)
+    assert key in caplog.text
+    # The entry is neither replaced nor hidden: it stays, named in the warning, for a person to remove.
+    assert stored.read_bytes() == corrupted
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "engine_timeout",
+        "engine_exit_1",
+        "engine_did_not_start",
+        "engine_build_refused: the php interpreter cannot read /case/a.php",
+        "source_unreadable: git exited 128",
+        "no_source_bytes",
+        "language_unsupported",
+        "ValueError",
+    ],
+    ids=["timeout", "exit", "did-not-start", "build-refused", "source-unreadable", "no-source-bytes", "language", "exception"],
+)
+def test_a_stored_failure_whose_reason_is_off_the_list_is_unreadable(tmp_path, monkeypatch, caplog, reason):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    (first,) = _run(monkeypatch, store, root, change, [("app.py", 4)], _Counting(taint=[_FLOW], methods=("other",)))
+    key = first["provenance.joern.cache_key"]
+    stored = _entry_path(tmp_path, key)
+    # The entry stays whole and self-consistent: only the reason, and the statement it maps to, change.
+    statement = module._cause_statement(reason)
+    corrupted = _replaced(json.loads(stored.read_bytes()), reason=reason, columns={"flows": statement, "dominance": statement})
+    stored.write_bytes(corrupted)
+    engine = _Counting(taint=[_FLOW], methods=("other",))
+    with caplog.at_level(logging.WARNING, logger=module.__name__):
+        (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations > 0, "a failure off the list must not stand in for the engine's answer"
+    assert second["provenance.joern.cache"] == "unreadable"
+    assert second["provenance.joern.reason"] == "dominance_function_unresolved"
+    assert key in caplog.text
+    assert stored.read_bytes() == corrupted
+
+
+@pytest.mark.parametrize("value", [None, "", "openultrasast:dev", "sha256:abc"], ids=["unset", "empty", "a-tag", "not-a-digest"])
+def test_without_an_image_digest_nothing_is_cached(tmp_path, monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv(module.JOERN_IMAGE_ENV, raising=False)
+    else:
+        monkeypatch.setenv(module.JOERN_IMAGE_ENV, value)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    for _ in range(2):
+        engine = _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+        (row,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+        assert engine.invocations > 0
+        assert row["provenance.joern.ok"] is True, row
+        assert row["provenance.joern.cache"] == "off_no_image_digest"
+        assert row["provenance.joern.cache_key"] is None
+    assert not (tmp_path / "store").exists()
+
+
+class _EndpointDown(RuntimeError):
+    """What an S3 SDK raises for an unreachable endpoint: not a MemoryStoreError, not an OSError."""
+
+
+@pytest.mark.parametrize("call", ["get_blob", "put_blob"])
+def test_a_store_that_fails_never_fails_the_row(tmp_path, monkeypatch, caplog, call):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+
+    def down(*args, **kwargs):
+        raise _EndpointDown("could not connect to the endpoint URL")
+
+    monkeypatch.setattr(store, call, down)
+    engine = _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+    with caplog.at_level(logging.WARNING, logger=module.__name__):
+        (row,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations > 0
+    assert row["provenance.joern.ok"] is True, row
+    assert isinstance(row["feature.joern.flows"], list) and row["feature.joern.flows"]
+    assert row["provenance.joern.cache"] == "store_error"
+    assert row["provenance.joern.cache_key"] in caplog.text
+
+
+def test_an_image_digest_is_keyed_by_its_content(tmp_path, monkeypatch):
+    # Docker prints `sha256:<hex>` for an image id, podman the bare hex, a pinned reference `<name>@sha256:<hex>`.
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    (first,) = _run(monkeypatch, store, root, change, [("app.py", 4)], _Counting(taint=[_FLOW]))
+    for spelling in ("cd" * 32, "registry.test:5000/openultrasast@" + _IMAGE_DIGEST):
+        monkeypatch.setenv(module.JOERN_IMAGE_ENV, spelling)
+        engine = _Counting(taint=[_FLOW])
+        (row,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+        assert engine.invocations == 0 and row["provenance.joern.cache"] == "hit", spelling
+        assert row["provenance.joern.cache_key"] == first["provenance.joern.cache_key"]
+
+
+def test_without_a_store_nothing_is_cached(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path)
+    monkeypatch.setattr(module, "_engine_call", _Counting(taint=[_FLOW]))
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    row = JOERN.compute(root, change, "app.py", 4, Context(root, change))
+    assert row["provenance.joern.ok"] is True, row
+    assert row["provenance.joern.cache"] == "off_no_store"
+    assert row["provenance.joern.cache_key"] is None
+
+
+def test_without_a_repository_identity_nothing_is_cached(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path, origin="")
+    store = FileStore(tmp_path / "store")
+    (row,) = _run(monkeypatch, store, root, change, [("app.py", 4)], _Counting(taint=[_FLOW]))
+    assert row["provenance.joern.ok"] is True, row
+    assert row["provenance.joern.cache"] == "off_no_repository"
+    assert row["provenance.joern.cache_key"] is None
+    assert not (tmp_path / "store").exists()
+
+
+_HELPER = "def helper(name):\n    return name.strip()\n"
+
+# Each leaves the asked function's own lines, spans and revision as they were, so its key would not change.
+_DIRT = {
+    "tracked-file-modified": lambda root: (root / "helper.py").write_text("def helper(name):\n    return name\n"),
+    "asked-file-modified-outside-the-function": lambda root: (root / "app.py").write_text(PY_APP + "\nLIMIT = 1\n"),
+    "untracked-file-added": lambda root: (root / "extra.py").write_text("def sanitize(name):\n    return name\n"),
+}
+
+
+def _recording_blob_calls(monkeypatch, store):
+    """Record every blob call the producer makes on `store` from now on."""
+    calls = []
+    for call in ("get_blob", "put_blob"):
+        real = getattr(store, call)
+
+        def recorded(*args, _call=call, _real=real, **kwargs):
+            calls.append(_call)
+            return _real(*args, **kwargs)
+
+        monkeypatch.setattr(store, call, recorded)
+    return calls
+
+
+@pytest.mark.parametrize("dirt", sorted(_DIRT))
+def test_a_checkout_that_differs_from_its_commit_turns_the_cache_off(tmp_path, monkeypatch, dirt):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path, extra={"helper.py": _HELPER})
+    store = FileStore(tmp_path / "store")
+    (first,) = _run(monkeypatch, store, root, change, [("app.py", 4)], _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS))
+    assert first["provenance.joern.cache"] == "stored", first
+    kept = store.blob_names(module.JOERN_CACHE_PREFIX)
+    _DIRT[dirt](root)
+    assert _git_in(root, "status", "--porcelain", "--untracked-files=all"), "the fixture must leave the checkout dirty"
+    calls = _recording_blob_calls(monkeypatch, store)
+    engine = _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+    (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations > 0, "a dirty checkout must never be answered from the store"
+    assert second["provenance.joern.ok"] is True, second
+    assert second["provenance.joern.cache"] == "off_dirty_tree"
+    assert second["provenance.joern.cache_key"] is None
+    assert calls == [], "a dirty checkout reads nothing from the store and writes nothing to it"
+    assert store.blob_names(module.JOERN_CACHE_PREFIX) == kept
+
+
+@pytest.mark.parametrize("failure", ["exit-128", "timeout"])
+def test_a_git_status_that_fails_turns_the_cache_off(tmp_path, monkeypatch, failure):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    (first,) = _run(monkeypatch, store, root, change, [("app.py", 4)], _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS))
+    assert first["provenance.joern.cache"] == "stored", first
+    real_run = subprocess.run
+    asked = []
+
+    def run(command, *args, **kwargs):
+        if isinstance(command, (list, tuple)) and "status" in [str(part) for part in command]:
+            asked.append([str(part) for part in command])
+            if failure == "timeout":
+                raise subprocess.TimeoutExpired(cmd=command, timeout=60)
+            return subprocess.CompletedProcess(args=command, returncode=128, stdout="", stderr="fatal: index file corrupt")
+        return real_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    calls = _recording_blob_calls(monkeypatch, store)
+    engine = _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+    (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert asked, "the producer never asked git whether the checkout is clean"
+    assert engine.invocations > 0, "a checkout git cannot vouch for must never be answered from the store"
+    assert second["provenance.joern.ok"] is True, second
+    assert second["provenance.joern.cache"] == "off_dirty_tree"
+    assert second["provenance.joern.cache_key"] is None
+    assert calls == []
+
+
+def test_two_subjects_in_one_file_never_share_a_key(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path, text=TWO_HANDLERS)
+    store = FileStore(tmp_path / "store")
+    asks = [("app.py", 1), ("app.py", 6)]
+    # The sink of `download` in TWO_HANDLERS is line 3; `remove` (lines 6-8) holds none of it.
+    download, remove = _run(monkeypatch, store, root, change, asks, _Counting(taint=[{**_FLOW, "sinkLine": "3"}]))
+    assert isinstance(download["feature.joern.flows"], list) and download["feature.joern.flows"]
+    assert remove["feature.joern.flows"] == "no source-to-sink path"
+    assert download["provenance.joern.cache_key"] != remove["provenance.joern.cache_key"]
+    engine = _Counting(taint=[{**_FLOW, "sinkLine": "3"}])
+    download_again, remove_again = _run(monkeypatch, store, root, change, asks, engine)
+    assert engine.invocations == 0
+    assert _features(download_again) == _features(download)
+    assert _features(remove_again) == _features(remove)
+
+
+PY_TWINS = """import os
+
+
+class A:
+    def get(self, request):
+        return open(request.args.get("name")).read()
+
+
+class B:
+    def get(self, request):
+        return open(request.args.get("name")).read()
+"""
+
+
+def test_two_methods_of_one_name_and_one_body_get_their_own_keys(tmp_path, monkeypatch):
+    # `A.get` and `B.get` share the file, the name and every character of their source: only the span differs.
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path, text=PY_TWINS, name="views.py")
+    store = FileStore(tmp_path / "store")
+    flow = {**_FLOW, "sinkFile": "views.py", "sinkLine": "11", "sinkMethod": "get"}
+    context = [{"kind": "context_summary"}, _method("views.py", "get", 5, 6), _method("views.py", "get", 10, 11)]
+    engine = _CountingAnswers(census={**_CENSUS, "file_names": ["views.py"]}, taint=[flow, _INVENTORY], dominance=context)
+    first, second = _run(monkeypatch, store, root, change, [("views.py", 6), ("views.py", 11)], engine)
+    assert first["provenance.joern.cache"] == "stored" and second["provenance.joern.cache"] == "stored", (first, second)
+    assert first["provenance.joern.cache_key"] != second["provenance.joern.cache_key"]
+    assert first["feature.joern.flows"] == "no source-to-sink path"
+    assert isinstance(second["feature.joern.flows"], list) and second["feature.joern.flows"]
+
+
+def test_anonymous_spans_and_same_named_methods_get_their_own_keys(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    _stub_frontends(tmp_path, monkeypatch)
+    root, change = _cached_tree(tmp_path, text=TS_DUP, name="dup.ts")
+    store = FileStore(tmp_path / "store")
+    census = {**_CENSUS, "file_names": ["dup.ts"]}
+    engine = _CountingAnswers(
+        census=census, taint=[_INVENTORY], dominance=[{"kind": "context_summary"}, _method("dup.ts", ":program", 1, 23)]
+    )
+    # Module level, `A.read`, `B.read` (the same name), the arrow `ping`, the function expression `exports.z`.
+    rows = _run(monkeypatch, store, root, change, [("dup.ts", 1), ("dup.ts", 5), ("dup.ts", 11), ("dup.ts", 17), ("dup.ts", 21)], engine)
+    keys = [row["provenance.joern.cache_key"] for row in rows]
+    assert all(keys), rows
+    assert len(set(keys)) == len(keys)
+
+
+def test_two_module_level_locations_of_one_file_are_one_subject(tmp_path, monkeypatch):
+    # Both lines lie outside every function of PY_MODULE: the asked subject, and so the answer, is the same.
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path, text=PY_MODULE, name="mod.py")
+    store = FileStore(tmp_path / "store")
+    context = [{"kind": "context_summary"}, _method("mod.py", "<module>", 1, 9), _method("mod.py", "f", 7, 9)]
+    engine = _CountingAnswers(
+        census={**_CENSUS, "file_names": ["mod.py"]}, taint=_taint_answer(_flow_at("mod.py", 4, "<module>")), dominance=context
+    )
+    first, second = _run(monkeypatch, store, root, change, [("mod.py", 3), ("mod.py", 4)], engine)
+    assert first["provenance.joern.cache"] == "stored", first
+    assert second["provenance.joern.cache"] == "hit"
+    assert second["provenance.joern.cache_key"] == first["provenance.joern.cache_key"]
+    assert _features(second) == _features(first)
+
+
+def test_a_hit_after_a_miss_in_one_change_does_not_borrow_the_engine_record(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path, text=TWO_HANDLERS)
+    store = FileStore(tmp_path / "store")
+    _run(monkeypatch, store, root, change, [("app.py", 1)], _Counting(taint=[{**_FLOW, "sinkLine": "3"}]))
+    engine = _Counting(taint=[{**_FLOW, "sinkLine": "3"}])
+    remove, download = _run(monkeypatch, store, root, change, [("app.py", 6), ("app.py", 1)], engine)
+    assert engine.invocations > 0 and remove["provenance.joern.cache"] == "stored"
+    assert remove["provenance.joern.exit_status"] == 0
+    assert download["provenance.joern.cache"] == "hit"
+    assert download["provenance.joern.exit_status"] is None
+    assert download["provenance.joern.startup_seconds"] == 0.0
+    assert download["provenance.joern.query_seconds"] == 0.0
+
+
+# ---- the closed input set: a constructed engine environment and an export of the keyed commit ----
+#
+# Handed the whole process environment and the working tree, the engine reads three open input sets: the
+# environment (a locale, the JVM's own option variables, HOME), the working tree (git-ignored files the frontend
+# picks its language by), and a process edge whose encodings follow the locale. A key cannot list an open set, so
+# the engine is handed a constructed environment and a raw export of the keyed commit, and the key names exactly
+# the environment it is handed.
+
+# What reaches no engine. Each changed an answer in the shipped image, or could, while the whole process
+# environment was handed on (debugger, 2026-12-05: `LC_ALL=C` turned a found flow into an unresolved function).
+_NOISE = {
+    "LC_ALL": "C",
+    "LC_CTYPE": "C",
+    "LANG": "C",
+    "_JAVA_OPTIONS": "-Dousast.leak=1",
+    "JDK_JAVA_OPTIONS": "-Dousast.leak=2",
+    "JAVA_OPTS": "-Dousast.leak=3",
+    "NODE_OPTIONS": "--max-old-space-size=64",
+    "PHPRC": "/elsewhere/php.ini",
+    "TZ": "America/New_York",
+    "HOME": "/home/someone-else",
+    "OUSAST_X": "1",
+}
+# What does reach the engine and is keyed: passed on from the backend's JVM environment, or pinned.
+_PASSED = {"PATH", "JAVA_HOME", "JAVA_TOOL_OPTIONS", "OUSAST_INCLUDE_TESTS", "OUSAST_INCLUDE_BUILD_CONFIGS"}
+_PINNED = {"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TZ": "UTC"}
+# What reaches the engine unkeyed: a new empty HOME per session, and the scratch directory.
+_UNSTABLE = {"HOME", "TMPDIR"}
+
+
+def _noisy(monkeypatch):
+    for name, value in _NOISE.items():
+        monkeypatch.setenv(name, value)
+
+
+class _SeesEveryEnvironment(_CountingAnswers):
+    """A counting, fixed-answer engine that keeps the whole environment of every invocation, and whether that
+    invocation's HOME was an empty directory when it started."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.environments = []
+        self.homes = []
+
+    def __call__(self, command, **kwargs):
+        env = dict(kwargs.get("env") or {})
+        self.environments.append(env)
+        home = Path(env.get("HOME", "/nonexistent"))
+        self.homes.append((str(home), home.is_dir() and not any(home.iterdir())))
+        return super().__call__(command, **kwargs)
+
+
+def test_the_engine_is_handed_exactly_the_keyed_environment_and_the_unstable_pair(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    monkeypatch.setenv("JAVA_HOME", "/opt/fixture-jdk")
+    monkeypatch.setenv("JAVA_TOOL_OPTIONS", "-Dfixture.operator=1")
+    monkeypatch.delenv(cpg_backend.HEAP_ENV, raising=False)
+    root, change = _cached_tree(tmp_path, extra={"copy.py": PY_APP})
+    _noisy(monkeypatch)
+    store = FileStore(tmp_path / "store")
+    engine = _SeesEveryEnvironment(census=_TWO_FILE_CENSUS, taint=[_FLOW, _INVENTORY], dominance=_TWO_FILE_DOMINANCE)
+    (row,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert row["provenance.joern.ok"] is True, row
+    assert row["provenance.joern.cache"] == "stored"
+    stable = _key_of(tmp_path, row)["engine_environment"]
+    # The keyed set: these names and no other, the pinned values, the operator's JVM options first so that ours win.
+    assert set(stable) == _PASSED | set(_PINNED), sorted(stable)
+    assert {name: stable[name] for name in _PINNED} == _PINNED
+    assert stable["PATH"] == os.environ["PATH"] and stable["JAVA_HOME"] == "/opt/fixture-jdk"
+    assert stable["OUSAST_INCLUDE_TESTS"] == "1" and stable["OUSAST_INCLUDE_BUILD_CONFIGS"] == "1"
+    options = stable["JAVA_TOOL_OPTIONS"].split()
+    assert options[0] == "-Dfixture.operator=1" and "-Xmx2048m" in options, options
+    assert options[-3:] == ["-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"], options
+    # Every invocation is handed exactly the keyed set and the unstable pair: nothing of the noise passes through.
+    assert engine.invocations > 0 and len(engine.environments) == engine.invocations
+    homes = set()
+    for env in engine.environments:
+        unstable = {name: value for name, value in env.items() if name not in stable}
+        assert set(unstable) == _UNSTABLE, sorted(unstable)
+        assert env == {**stable, **unstable}
+        assert unstable["TMPDIR"] == tempfile.gettempdir()
+        homes.add(unstable["HOME"])
+    # One HOME for the session: a new directory, empty at every invocation, removed when the change is done.
+    (home,) = homes
+    assert home != _NOISE["HOME"] and all(empty for _, empty in engine.homes), engine.homes
+    gc.collect()
+    assert not Path(home).exists(), "the session's HOME outlived the change"
+
+
+def test_a_real_child_of_the_meter_receives_exactly_that_environment(tmp_path, monkeypatch):
+    if not Path("/usr/bin/env").is_file():
+        pytest.skip("no /usr/bin/env to print a child's environment")
+    real_call = module._engine_call
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path, extra={"copy.py": PY_APP})
+    _noisy(monkeypatch)
+    store = FileStore(tmp_path / "store")
+    monkeypatch.setattr(module, "_engine_call", _answers())
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    ctx = Context(root, change)
+    row = module.joern_producer(store).compute(root, change, "app.py", 4, ctx)
+    assert row["provenance.joern.cache"] == "stored", row
+    session = ctx.__dict__[module._ENGINE_KEY]
+    # The session's own runner, over the real process edge: a child process, not a scripted engine.
+    monkeypatch.setattr(module, "_engine_call", real_call)
+    done = session.meter.runner(["/usr/bin/env", "-0"], capture_output=True, text=True, timeout=30, check=False)
+    assert done.returncode == 0, done.stderr
+    child = dict(item.split("=", 1) for item in done.stdout.split("\0") if item)
+    stable = _key_of(tmp_path, row)["engine_environment"]
+    assert set(child) == set(stable) | _UNSTABLE, sorted(set(child) ^ (set(stable) | _UNSTABLE))
+    assert child == {**stable, "HOME": child["HOME"], "TMPDIR": tempfile.gettempdir()}
+    assert Path(child["HOME"]).is_dir() and not any(Path(child["HOME"]).iterdir())
+
+
+def test_the_backend_adds_no_variable_the_engine_environment_would_drop(monkeypatch):
+    for name in _PASSED - {"PATH"}:
+        monkeypatch.delenv(name, raising=False)
+    added = set(cpg_backend.JoernBackend()._jvm_env()) - set(os.environ)
+    # The instrument: the backend does add variables of its own here, so the check below is about something.
+    assert {"JAVA_TOOL_OPTIONS", "OUSAST_INCLUDE_TESTS", "OUSAST_INCLUDE_BUILD_CONFIGS"} <= added, sorted(added)
+    # A variable the backend adds later would be dropped without a word: pass it on and key it, or say why not.
+    assert added <= set(module._ENGINE_PASSED), sorted(added - set(module._ENGINE_PASSED))
+
+
+class _ReadsOneVariable(_Counting):
+    """An engine whose answer depends on one variable, as the real JVM's did on the locale: handed the noise value,
+    its graph holds no method of the asked file, so the row reads `dominance_function_unresolved`."""
+
+    def __init__(self, variable, noise, **kwargs):
+        super().__init__(**kwargs)
+        self.variable, self.noise = variable, noise
+        self.seen = []
+
+    def __call__(self, command, **kwargs):
+        env = kwargs.get("env")
+        value = (os.environ if env is None else env).get(self.variable)
+        self.seen.append(value)
+        self.methods = ("other",) if value == self.noise else ("download", "remove")
+        return super().__call__(command, **kwargs)
+
+
+@pytest.mark.parametrize("variable", sorted(_NOISE))
+def test_a_dropped_variable_cannot_change_a_stored_answer(tmp_path, monkeypatch, variable):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    noise = _NOISE[variable]
+    # The instrument: this engine does answer otherwise when it is handed the noise.
+    probe = _ReadsOneVariable(variable, noise)
+    dominance = ["joern", "--script", "dominance.sc", "--param", "contextEvidence=true"]
+    assert '"other"' in probe(dominance, env={variable: noise}).stdout
+    assert '"other"' not in probe(dominance, env={}).stdout
+    default = os.environ.get(variable)
+    monkeypatch.setenv(variable, noise)
+    first_engine = _ReadsOneVariable(variable, noise, taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+    (first,) = _run(monkeypatch, store, root, change, [("app.py", 4)], first_engine)
+    assert first_engine.invocations > 0
+    assert noise not in first_engine.seen, first_engine.seen
+    assert first["provenance.joern.ok"] is True, first
+    assert first["provenance.joern.cache"] == "stored"
+    if default is None:
+        monkeypatch.delenv(variable)
+    else:
+        monkeypatch.setenv(variable, default)
+    second_engine = _ReadsOneVariable(variable, noise, taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+    (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], second_engine)
+    assert second_engine.invocations == 0
+    assert second["provenance.joern.cache"] == "hit", second
+    assert second["provenance.joern.cache_key"] == first["provenance.joern.cache_key"]
+    assert _features(second) == _features(first)
+
+
+_KEYED_CHANGES = {
+    "PATH": lambda: f"{os.environ['PATH']}{os.pathsep}/opt/fixture-bin",
+    "JAVA_HOME": lambda: "/opt/fixture-jdk-2",
+    "JAVA_TOOL_OPTIONS": lambda: "-Dfixture.operator=2",
+    cpg_backend.HEAP_ENV: lambda: "1536",
+}
+
+
+@pytest.mark.parametrize("variable", sorted(_KEYED_CHANGES))
+def test_a_keyed_variable_that_differs_is_another_key(tmp_path, monkeypatch, variable):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    monkeypatch.setenv("JAVA_HOME", "/opt/fixture-jdk")
+    monkeypatch.delenv("JAVA_TOOL_OPTIONS", raising=False)
+    monkeypatch.delenv(cpg_backend.HEAP_ENV, raising=False)
+    root, change = _cached_tree(tmp_path, extra={"copy.py": PY_APP})
+    store = FileStore(tmp_path / "store")
+    first = _stored_then_hit(tmp_path, monkeypatch, store, root, change)
+    value = _KEYED_CHANGES[variable]()
+    monkeypatch.setenv(variable, value)
+    engine = _SeesEveryEnvironment(census=_TWO_FILE_CENSUS, taint=[_FLOW, _INVENTORY], dominance=_TWO_FILE_DOMINANCE)
+    (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations > 0, "a changed keyed variable must start the engine"
+    # The instrument: every invocation was handed the changed value.
+    name, expected = ("JAVA_TOOL_OPTIONS", "-Xmx1536m") if variable == cpg_backend.HEAP_ENV else (variable, value)
+    assert all(expected in env.get(name, "") for env in engine.environments), [env.get(name) for env in engine.environments]
+    assert second["provenance.joern.ok"] is True, second
+    assert second["provenance.joern.cache"] == "stored"
+    assert second["provenance.joern.cache_key"] != first["provenance.joern.cache_key"]
+
+
+# A parent Python whose locale is C and whose UTF-8 mode is off: an ASCII file system encoding. The engine is asked
+# about functions and paths that carry non-ASCII letters, and prints them back.
+_EDGE_HARNESS = r"""
+import json
+import os
+import sys
+
+from openultrasast.hunt import annotations
+
+word = "t\u00e9l\u00e9charger"
+os.mkdir(os.path.join(os.fsencode(sys.argv[1]), "dossier-\u00e9".encode("utf-8")))
+child = (
+    "import os, sys; sys.stdout.buffer.write("
+    "os.fsencode(sys.argv[1]) + b'|' + os.fsencode(os.getcwd()) + b'|' + 'r\\u00e9ponse'.encode('utf-8'))"
+)
+env = {"PATH": os.environ.get("PATH", ""), "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
+result = {"filesystem": sys.getfilesystemencoding(), "utf8_mode": sys.flags.utf8_mode}
+try:
+    done = annotations._engine_call(
+        [sys.executable, "-c", child, word], cwd=os.path.join(sys.argv[1], "dossier-\u00e9"), env=env, timeout=60
+    )
+    result.update(returncode=done.returncode, stdout=done.stdout, stderr=done.stderr)
+except Exception as error:
+    result["error"] = f"{type(error).__name__}: {error}"
+print(json.dumps(result))
+"""
+
+
+def test_the_process_edge_round_trips_non_ascii_under_a_c_locale_parent(tmp_path):
+    env = {**os.environ, "LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0"}
+    env.pop("PYTHONIOENCODING", None)
+    done = subprocess.run([sys.executable, "-c", _EDGE_HARNESS, str(tmp_path)], capture_output=True, env=env, timeout=120, check=False)
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")[-2000:]
+    result = json.loads(done.stdout)
+    # The instrument: the parent did run with an ASCII file system encoding and without UTF-8 mode.
+    assert result["filesystem"] == "ascii" and result["utf8_mode"] == 0, result
+    assert "error" not in result, result
+    assert result["returncode"] == 0, result
+    assert result["stdout"] == f"t\u00e9l\u00e9charger|{tmp_path}/dossier-\u00e9|r\u00e9ponse"
+
+
+def test_engine_output_that_is_not_utf8_fails_the_invocation_and_says_so():
+    meter = module._EngineMeter()
+    with pytest.raises(subprocess.SubprocessError):
+        meter.runner(["sh", "-c", "printf 'caf\\351'"], timeout=30)
+    assert meter.outcomes == ["undecodable"]
+    assert module._failure_reason(meter) == "engine_undecodable"
+    assert module._cause_statement("engine_undecodable") == "engine did not start"
+
+
+def test_git_output_that_is_not_utf8_is_no_answer_and_never_an_exception(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path)
+    with (root / ".git" / "config").open("ab") as handle:
+        handle.write(b"[ousast]\n\tprobe = caf\xe9\n")
+    # The instrument: git does print those bytes.
+    printed = subprocess.run(["git", "-C", str(root), "config", "--get", "ousast.probe"], capture_output=True, check=True).stdout
+    assert printed == b"caf\xe9\n"
+    assert module._git_output(root, "config", "--get", "ousast.probe") is None
+    assert module._git_line(root, "config", "--get", "remote.origin.url") == _ORIGIN
+    # An origin git prints in bytes that are not UTF-8 names no repository: the cache is off, the row still computed.
+    _git_in(root, "config", "--unset", "remote.origin.url")
+    with (root / ".git" / "config").open("ab") as handle:
+        handle.write(b'[remote "origin"]\n\turl = https://example.invalid/caf\xe9/app.git\n')
+    store = FileStore(tmp_path / "store")
+    (row,) = _run(monkeypatch, store, root, change, [("app.py", 4)], _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS))
+    assert row["provenance.joern.ok"] is True, row
+    assert row["provenance.joern.cache"] == "off_no_repository"
+
+
+def test_without_a_utf8_locale_nothing_is_cached(tmp_path, monkeypatch):
+    # The instrument: the probe answers in-process, and can say yes and no.
+    assert module._locale_available("C.UTF-8") is True
+    assert module._locale_available("xx_XX.ousast-absent") is False
+    assert module._has_utf8_locale() is True
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    monkeypatch.setattr(module, "_has_utf8_locale", lambda: False)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    calls = _recording_blob_calls(monkeypatch, store)
+    engine = _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+    (row,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations > 0
+    assert row["provenance.joern.ok"] is True, row
+    assert row["provenance.joern.cache"] == "off_no_utf8_locale"
+    assert row["provenance.joern.cache_key"] is None
+    assert calls == [], "without the pinned locale nothing is read from the store or written to it"
+
+
+def _snapshot(root):
+    """Every regular file under `root` with its bytes and whether it is executable; symbolic links by their target."""
+    files, links = {}, {}
+    for folder, directories, names in os.walk(root):
+        for name in [*directories, *names]:
+            path = Path(folder) / name
+            relative = path.relative_to(root).as_posix()
+            if path.is_symlink():
+                links[relative] = os.readlink(path)
+            elif path.is_file():
+                files[relative] = (path.read_bytes(), os.access(path, os.X_OK))
+    return files, links
+
+
+def _committed_blobs(root):
+    """The regular files of HEAD as git stores them: path to bytes, and whether the mode is 100755."""
+    listing = subprocess.run(["git", "-C", str(root), "ls-tree", "-r", "-z", "HEAD"], capture_output=True, check=True).stdout
+    blobs = {}
+    for entry in filter(None, listing.split(b"\0")):
+        meta, path = entry.split(b"\t", 1)
+        mode, _, oid = meta.split()
+        if mode in (b"100644", b"100755"):
+            data = subprocess.run(["git", "-C", str(root), "cat-file", "blob", oid.decode()], capture_output=True, check=True).stdout
+            blobs[path.decode()] = (data, mode == b"100755")
+    return blobs
+
+
+class _SnapshotsTheBuild(_Counting):
+    """A counting engine that records the tree every build was pointed at, as it stood when the build started."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.build_roots = []
+        self.trees = []
+
+    def __call__(self, command, **kwargs):
+        parts = [str(part) for part in command]
+        if not any(part.endswith(".sc") for part in parts):
+            # `joern-parse <heap> <root> --output <cpg>` and `<frontend> <heap> <root> -o <cpg>` alike.
+            self.build_roots.append(Path(parts[2]))
+            self.trees.append(_snapshot(Path(parts[2])))
+        return super().__call__(command, **kwargs)
+
+
+def _tricky_checkout(tmp_path):
+    """A checkout git calls clean whose working tree is not its commit: an ignored `gen/x.js`, a tracked file
+    modified under `--assume-unchanged`, a symbolic link, an executable file and a gitlink with its files."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git_in(root, "init", "-q")
+    _git_in(root, "config", "user.name", "Fixture")
+    _git_in(root, "config", "user.email", "fixture@example.invalid")
+    (root / "app.py").write_text("class Plain {}\n")
+    _git_in(root, "add", "app.py")
+    _git_in(root, "commit", "-qm", "base")
+    base = _git_in(root, "rev-parse", "HEAD")
+    (root / "app.py").write_text(PY_APP)
+    (root / "helper.py").write_text(_HELPER)
+    (root / ".gitignore").write_text("gen/\n")
+    (root / "run.sh").write_text("#!/bin/sh\necho run\n")
+    (root / "run.sh").chmod(0o755)
+    os.symlink("app.py", root / "link.py")
+    sub = root / "sub"
+    sub.mkdir()
+    _git_in(sub, "init", "-q")
+    _git_in(sub, "config", "user.name", "Fixture")
+    _git_in(sub, "config", "user.email", "fixture@example.invalid")
+    (sub / "inner.py").write_text("x = 1\n")
+    _git_in(sub, "add", "inner.py")
+    _git_in(sub, "commit", "-qm", "inner")
+    _git_in(root, "add", "app.py", "helper.py", ".gitignore", "run.sh", "link.py", "sub")
+    _git_in(root, "commit", "-qm", "head")
+    _git_in(root, "remote", "add", "origin", _ORIGIN)
+    head = _git_in(root, "rev-parse", "HEAD")
+    (root / "gen").mkdir()
+    (root / "gen" / "x.js").write_text("export const x = 1;\n")
+    _git_in(root, "update-index", "--assume-unchanged", "helper.py")
+    (root / "helper.py").write_text("def helper(name):\n    return name\n")
+    modes = _git_in(root, "ls-tree", "HEAD")
+    assert "120000 blob" in modes and "160000 commit" in modes and "100755 blob" in modes, modes
+    assert _git_in(root, "status", "--porcelain", "--untracked-files=all") == ""
+    files = [{"path": "app.py", "head_lines": [[4, 6]]}]
+    return root, dict(id="fixture", repo="fixture/app", kind="ordinary", base=base, head=head, files=files)
+
+
+def test_a_clean_checkout_is_built_from_its_commit_not_its_working_tree(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _tricky_checkout(tmp_path)
+    # The instrument: the working tree does hold what the build must not see.
+    assert (root / "gen" / "x.js").is_file() and (root / "link.py").is_symlink() and (root / "sub" / "inner.py").is_file()
+    assert (root / "helper.py").read_text() != _HELPER
+    store = FileStore(tmp_path / "store")
+    engine = _SnapshotsTheBuild(taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+    (row,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert row["provenance.joern.ok"] is True, row
+    assert row["provenance.joern.cache"] == "stored"
+    (build_root,) = engine.build_roots
+    ((files, links),) = engine.trees
+    assert build_root.resolve() != root.resolve() and root.resolve() not in build_root.resolve().parents, build_root
+    committed = _committed_blobs(root)
+    assert files == committed, sorted(set(files) ^ set(committed))
+    assert links == {}
+    assert files["helper.py"] == (_HELPER.encode("utf-8"), False) and files["run.sh"][1] is True
+    assert not any(name.startswith(("gen/", "sub/", ".git/")) or name == "link.py" for name in files), sorted(files)
+    # The bytes read are the graph's own files, read back from the export.
+    assert row["provenance.joern.bytes_read"] == len(PY_APP.encode("utf-8"))
+    gc.collect()
+    assert not build_root.exists(), "the export outlived the change"
+
+
+def test_a_dirty_checkout_is_built_from_its_working_tree_with_the_cache_off(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _tricky_checkout(tmp_path)
+    (root / "extra.py").write_text("def sanitize(name):\n    return name\n")
+    store = FileStore(tmp_path / "store")
+    engine = _SnapshotsTheBuild(taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+    (row,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    (build_root,) = engine.build_roots
+    assert build_root == root
+    ((files, _),) = engine.trees
+    assert "extra.py" in files and "gen/x.js" in files
+    assert row["provenance.joern.ok"] is True, row
+    assert row["provenance.joern.cache"] == "off_dirty_tree"
+
+
+class _PicksTheMajorityLanguage(_Counting):
+    """A counting engine whose graph holds the build tree's majority language, as joern-parse picks its frontend:
+    three JavaScript files and one Python file are graphed as JavaScript (debugger, run RY-ignored-js)."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.tree = None
+
+    def __call__(self, command, **kwargs):
+        parts = [str(part) for part in command]
+        if not any(part.endswith(".sc") for part in parts):
+            self.tree = Path(parts[2])
+        if any(part.endswith("/census.sc") for part in parts):
+            self.invocations += 1
+            self.commands.append(parts)
+            names = [path.relative_to(self.tree).as_posix() for path in sorted(self.tree.rglob("*")) if path.is_file()]
+            names = [name for name in names if not name.startswith(".git/")]
+            python = [name for name in names if name.endswith(".py")]
+            javascript = [name for name in names if name.endswith(".js")]
+            files = javascript if len(javascript) > len(python) else python
+            return self._fenced(command, {**_CENSUS, "files": str(len(files)), "file_names": files})
+        return super().__call__(command, **kwargs)
+
+
+def _ignored_checkout(root, target):
+    """Another checkout of the same commit and origin whose working tree holds git-ignored JavaScript files, ignored
+    by its own `.git/info/exclude`, so the commit is the same."""
+    subprocess.run(["git", "clone", "-q", "--no-hardlinks", str(root), str(target)], check=True, capture_output=True)
+    _git_in(target, "remote", "set-url", "origin", _ORIGIN)
+    (target / ".git" / "info").mkdir(exist_ok=True)
+    (target / ".git" / "info" / "exclude").write_text("gen/\n")
+    (target / "gen").mkdir()
+    for name in ("a", "b", "c"):
+        (target / "gen" / f"{name}.js").write_text(f"export function {name}(x) {{ return x + 1; }}\n")
+    assert _git_in(target, "rev-parse", "HEAD") == _git_in(root, "rev-parse", "HEAD")
+    assert _git_in(target, "status", "--porcelain", "--untracked-files=all") == ""
+    return target
+
+
+def test_two_checkouts_of_one_commit_share_one_key_and_one_row(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    clean, change = _cached_tree(tmp_path)
+    ignored = _ignored_checkout(clean, tmp_path / "ignored")
+    store = FileStore(tmp_path / "store")
+    # The checkout with the ignored files first: handed its working tree, this engine graphs JavaScript only.
+    first_engine = _PicksTheMajorityLanguage(taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+    (first,) = _run(monkeypatch, store, ignored, change, [("app.py", 4)], first_engine)
+    assert first_engine.invocations > 0
+    assert first["provenance.joern.ok"] is True, first
+    assert isinstance(first["feature.joern.flows"], list) and first["feature.joern.flows"]
+    assert first["provenance.joern.cache"] == "stored"
+    second_engine = _PicksTheMajorityLanguage(taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+    (second,) = _run(monkeypatch, store, clean, change, [("app.py", 4)], second_engine)
+    assert second_engine.invocations == 0
+    assert second["provenance.joern.cache"] == "hit", second
+    assert second["provenance.joern.cache_key"] == first["provenance.joern.cache_key"]
+    assert _features(second) == _features(first)
+    # And the stored row is the one the clean checkout computes for itself.
+    (own,) = _run(monkeypatch, None, clean, change, [("app.py", 4)], _PicksTheMajorityLanguage(taint=[_FLOW], dominance=_DOMINANCE_ROWS))
+    assert _features(own) == _features(first)
+
+
+def test_a_joern_parse_build_keys_every_frontend_it_may_run(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    _joern_installation(tmp_path, monkeypatch)
+    javascript = tmp_path / "joern-cli" / "frontends" / "jssrc2cpg" / "lib" / "io.joern.jssrc2cpg-4.0.625.jar"
+    javascript.parent.mkdir(parents=True)
+    javascript.write_bytes(b"jssrc2cpg 4.0.625")
+    root, change = _cached_tree(tmp_path, extra={"copy.py": PY_APP})
+    store = FileStore(tmp_path / "store")
+    first = _stored_then_hit(tmp_path, monkeypatch, store, root, change)
+    build = _key_of(tmp_path, first)["build"]
+    assert build["language"] == "python"
+    # The instrument: on this installation the declared frontend's identity and every frontend's differ.
+    every = cpg_backend.engine_runtime_identity(include_tests=True, include_build_configs=True, language=None)
+    assert every != cpg_backend.engine_runtime_identity(include_tests=True, include_build_configs=True, language="python")
+    assert build["engine"] == every
+    # joern-parse may run jssrc2cpg on a tree whose majority is JavaScript: a rebuilt jssrc2cpg is another key.
+    javascript.write_bytes(b"jssrc2cpg 4.0.625, rebuilt")
+    engine = _answers()
+    (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations > 0, "a changed frontend joern-parse may run must start the engine"
+    assert second["provenance.joern.cache"] == "stored"
+    assert second["provenance.joern.cache_key"] != first["provenance.joern.cache_key"]
+
+
+@pytest.mark.parametrize("path", [b"/etc/passwd", b"..", b"a/../../b.py", b"./a.py", b"a//b.py", b"a/", b".git/config", b"sub/.GIT/x"])
+def test_a_path_no_checkout_would_write_refuses_the_export(path):
+    with pytest.raises(module._ExportRefused, match="no checkout would write"):
+        module._export_path(path)
+
+
+def test_ordinary_paths_are_written_as_git_stores_them():
+    for path in (b"app.py", b"src/.gitignore", b".github/workflows/ci.yml", b"a/b/c.py", b"caf\xc3\xa9.py"):
+        assert module._export_path(path) == path
+
+
+def test_a_listed_path_that_escapes_refuses_the_export_before_anything_is_written(tmp_path, monkeypatch):
+    root, _ = _cached_tree(tmp_path)
+    revision = _git_in(root, "rev-parse", "HEAD")
+    blob = _git_in(root, "rev-parse", "HEAD:app.py").encode("ascii")
+    size = _git_in(root, "cat-file", "-s", "HEAD:app.py").encode("ascii")
+    real = module._git_bytes
+
+    def listing(where, *args, **kwargs):
+        printed = real(where, *args, **kwargs)
+        # A crafted tree: the commit's own blob once more, under a name that climbs out of the export.
+        return printed + b"100644 blob " + blob + b" " + size + b"\t../escaped.py\0" if "ls-tree" in args else printed
+
+    monkeypatch.setattr(module, "_git_bytes", listing)
+    exports = Path(tempfile.gettempdir())
+    before = set(exports.glob("ousast-export-*"))
+    with pytest.raises(module._ExportRefused, match="no checkout would write"):
+        module._export_commit(root, revision)
+    assert set(exports.glob("ousast-export-*")) == before
+    assert not any(exports.glob("escaped.py")) and not (tmp_path / "escaped.py").exists()
+
+
+def test_a_listing_that_is_not_one_refuses_the_export_and_raises_nothing_else(tmp_path, monkeypatch):
+    root, _ = _cached_tree(tmp_path)
+    revision = _git_in(root, "rev-parse", "HEAD")
+    blob = _git_in(root, "rev-parse", "HEAD:app.py").encode("ascii")
+    real = module._git_bytes
+
+    def listing(where, *args, **kwargs):
+        printed = real(where, *args, **kwargs)
+        # A blob entry without its size, as `ls-tree` without `-l` or a damaged object store prints it.
+        return printed + b"100644 blob " + blob + b" -\tcopy.py\0" if "ls-tree" in args else printed
+
+    monkeypatch.setattr(module, "_git_bytes", listing)
+    with pytest.raises(module._ExportRefused, match="no size"):
+        module._export_commit(root, revision)
+
+
+def _no_regular_file(monkeypatch):
+    # A commit of symbolic links and gitlinks only.
+    monkeypatch.setattr(module, "_export_entries", lambda root, revision: [])
+
+
+def _stream_stops(monkeypatch):
+    # git cat-file ends after the first blob: one file is written, the second never arrives.
+    real, written = module._write_blob, []
+
+    def stopping(stream, base, permissions, oid, size, path):
+        if written:
+            raise module._ExportRefused(f"git cat-file stopped inside blob {oid.decode()}")
+        written.append(path)
+        real(stream, base, permissions, oid, size, path)
+
+    monkeypatch.setattr(module, "_write_blob", stopping)
+
+
+def _no_room(monkeypatch):
+    # The file system under TMPDIR has no room for the commit's bytes.
+    real = shutil.disk_usage
+    monkeypatch.setattr(
+        module.shutil,
+        "disk_usage",
+        lambda path: real(path)._replace(free=0) if Path(path).name.startswith("ousast-export-") else real(path),
+    )
+
+
+_EXPORT_FAILURES = {"no-regular-file": _no_regular_file, "stream-stops": _stream_stops, "no-room": _no_room}
+
+
+@pytest.mark.parametrize("failure", sorted(_EXPORT_FAILURES))
+def test_an_export_that_fails_fails_the_row_and_is_never_stored(tmp_path, monkeypatch, failure):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path, extra={"copy.py": PY_APP})
+    store = FileStore(tmp_path / "store")
+    exports = Path(tempfile.gettempdir())
+    before = set(exports.glob("ousast-export-*"))
+    _EXPORT_FAILURES[failure](monkeypatch)
+    engine = _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+    (row,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations == 0, "no engine is pointed at an export that failed"
+    assert row["provenance.joern.ok"] is False, row
+    assert row["provenance.joern.reason"].startswith("source_unreadable: "), row["provenance.joern.reason"]
+    assert row["feature.joern.flows"] == "engine did not start" and row["feature.joern.dominance"] == "engine did not start"
+    assert row["provenance.joern.bytes_read"] == 0
+    assert row["provenance.joern.cache"] == "not_stored"
+    assert store.blob_names(module.JOERN_CACHE_PREFIX) == []
+    assert set(exports.glob("ousast-export-*")) == before, "a failed export left a directory behind"
+
+
+# ---- the model answer cache: request digest, sample index, model version ----
+
+_MODEL = "deepseek-chat@2025-12-01"
+
+
+def _request(mask=()):
+    change = {"id": "fixture", "repo": "fixture/app", "base": "a" * 40, "head": "b" * 40, "kind": "ordinary"}
+    return runner.input_digest(change, "program-1", mask)
+
+
+def test_the_model_answer_key_separates_request_sample_and_model():
+    base = module.answer_key(_request(), 0, _MODEL)
+    assert base == module.answer_key(_request(), 0, _MODEL)
+    assert len(base) == 64
+    assert module.answer_key(_request(mask=("joern",)), 0, _MODEL) != base
+    assert module.answer_key(_request(), 1, _MODEL) != base
+    assert module.answer_key(_request(), 0, "deepseek-chat@2026-01-15") != base
+    assert len({module.answer_key(_request(), sample, _MODEL) for sample in range(3)}) == 3
+
+
+@pytest.mark.parametrize(
+    ("request_digest", "sample", "model"),
+    [
+        ("abc", 0, _MODEL),
+        ("A" * 64, 0, _MODEL),
+        ("a" * 64, -1, _MODEL),
+        ("a" * 64, True, _MODEL),
+        ("a" * 64, "0", _MODEL),
+        ("a" * 64, 0, " "),
+    ],
+    ids=["short-digest", "upper-case-digest", "negative-sample", "bool-sample", "text-sample", "blank-model"],
+)
+def test_the_model_answer_key_refuses_a_malformed_part(request_digest, sample, model):
+    with pytest.raises(ValueError):
+        module.answer_key(request_digest, sample, model)
+
+
+def test_a_model_answer_round_trips_through_the_store(tmp_path):
+    store = FileStore(tmp_path / "store")
+    answer = {"findings": [{"path": "app.py", "line": 6, "family": "path"}], "raw": "path traversal at app.py:6"}
+    assert module.get_answer(store, _request(), 0, _MODEL) is None
+    name = module.put_answer(store, _request(), 0, _MODEL, answer)
+    assert name == module.answer_key(_request(), 0, _MODEL)
+    assert store.blob_names(module.ANSWER_CACHE_PREFIX) == [name]
+    assert module.get_answer(store, _request(), 0, _MODEL) == answer
+    # Another sample, model version or request is another entry.
+    assert module.get_answer(store, _request(), 1, _MODEL) is None
+    assert module.get_answer(store, _request(), 0, "deepseek-chat@2026-01-15") is None
+    assert module.get_answer(store, _request(mask=("joern",)), 0, _MODEL) is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"not json",
+        json.dumps({"content": "[]", "model": "deepseek-chat", "usage": {}}).encode("utf-8"),
+        json.dumps({"kind": "hunt_answer", "key": {"request": "0" * 64, "sample": 0, "model_version": _MODEL}, "answer": {}}).encode(),
+    ],
+    ids=["not-json", "foreign-response", "another-key"],
+)
+def test_an_unreadable_model_answer_fails_loudly(tmp_path, payload):
+    store = FileStore(tmp_path / "store")
+    store.put_blob(module.ANSWER_CACHE_PREFIX, payload, name=module.answer_key(_request(), 0, _MODEL))
+    with pytest.raises(module.CacheEntryUnreadable, match=module.answer_key(_request(), 0, _MODEL)):
+        module.get_answer(store, _request(), 0, _MODEL)
+
+
 # ---- the engine tests: the shipped image ----
 
 IMAGE = "openultrasast:dev"
@@ -1434,3 +3316,248 @@ def test_the_real_engine_keeps_same_tail_files_and_same_names_apart(tmp_path):
     flows = vulnerable["feature.joern.flows"]
     assert isinstance(flows, list) and flows, vulnerable
     assert all(" file views.py line 12 " in flow for flow in flows), flows
+
+
+# The cached producer in the image, over a store mounted at /store. Every process the producer starts is
+# recorded at `subprocess.Popen`, which both the engine's process edge and `subprocess.run` go through: its name,
+# and for a process handed an environment of its own, that environment's names and its LC_ALL. The process edge
+# hands Popen its arguments and environment as bytes, so both are decoded here before they are named.
+_CACHE_DRIVER = """import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+launched = []
+environments = []
+
+
+class _Recording(subprocess.Popen):
+    def __init__(self, args, *rest, **kwargs):
+        argv = args if isinstance(args, (list, tuple)) else [args]
+        launched.append([os.fsdecode(part) if isinstance(part, bytes) else str(part) for part in argv])
+        env = kwargs.get("env")
+        if env is not None:
+            named = {os.fsdecode(name): os.fsdecode(value) for name, value in env.items()}
+            environments.append({"name": Path(launched[-1][0]).name, "LC_ALL": named.get("LC_ALL"), "names": sorted(named)})
+        super().__init__(args, *rest, **kwargs)
+
+
+subprocess.Popen = _Recording
+
+from openultrasast.hunt import annotations
+from openultrasast.hunt.producers import Context
+from openultrasast.memory import FileStore
+
+mode, runs = sys.argv[4], int(sys.argv[5])
+if mode == "unresolved":
+    # Ask the real engine about a function name the graph does not hold; the span stays the real one.
+    import dataclasses
+
+    real_asked = annotations._asked
+    annotations._asked = lambda path, line, ctx: dataclasses.replace(real_asked(path, line, ctx), name="no_such_function")
+
+change = json.loads(sys.argv[1])
+root = Path("/case")
+producer = annotations.joern_producer(FileStore(Path("/store")))
+rows = []
+for _ in range(runs):
+    # One producer run each: a fresh Context, so nothing of the run before is reused but the store.
+    launched.clear()
+    environments.clear()
+    row = producer.compute(root, change, sys.argv[2], int(sys.argv[3]), Context(root, change))
+    row["_launched"] = [Path(argv[0]).name for argv in launched]
+    row["_engine_environments"] = list(environments)
+    row["_outer"] = {name: os.environ.get(name) for name in ("LC_ALL", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "JAVA_OPTS")}
+    row["_store_files"] = sorted(str(entry.relative_to("/store")) for entry in Path("/store").rglob("*") if entry.is_file())
+    rows.append(row)
+payload = {"rows": rows, "_module_sha256": hashlib.sha256(Path(annotations.__file__).read_bytes()).hexdigest()}
+print("---JOERN-ROW-BEGIN---")
+print(json.dumps(payload, sort_keys=True))
+print("---JOERN-ROW-END---")
+"""
+
+
+def _cached_rows_from_image(image, digest, root, store, change, path, line, mode="plain", runs=1, env=()):
+    """`runs` runs of the cached joern producer in one container of the shipped image: the fixture at /case, the store at
+    /store, and `env` (`NAME=value` items) set in the container."""
+    extra = [part for item in env for part in ("-e", item)]
+    command = [
+        "docker",
+        "run",
+        "--rm",
+        "-i",
+        "--init",
+        "--network",
+        "none",
+        "--memory",
+        "4g",
+        "--entrypoint",
+        "python",
+        "-v",
+        f"{root}:/case:ro",
+        "-v",
+        f"{store}:/store",
+        "-e",
+        f"OUSAST_ENGINE_IMAGE_DIGEST={digest}",
+        "-e",
+        "TMPDIR=/tmp",
+        *extra,
+        image,
+        "-",
+        json.dumps(change),
+        path,
+        str(line),
+        mode,
+        str(runs),
+    ]
+    done = subprocess.run(command, input=_CACHE_DRIVER, capture_output=True, text=True, timeout=2400, check=False)
+    tail = ((done.stdout or "") + (done.stderr or ""))[-2000:]
+    assert done.returncode == 0, f"the in-image producer run exited {done.returncode}:\n{tail}"
+    assert _ROW_BEGIN in (done.stdout or "") and _ROW_END in (done.stdout or ""), tail
+    payload = json.loads(done.stdout.split(_ROW_BEGIN, 1)[1].split(_ROW_END, 1)[0].strip())
+    on_disk = hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
+    assert payload["_module_sha256"] == on_disk, "the image holds an older producer: rebuild it from HEAD"
+    assert len(payload["rows"]) == runs
+    return payload["rows"]
+
+
+@pytest.mark.docker
+def test_a_second_run_in_the_image_starts_no_engine_and_returns_the_same_bytes(tmp_path):
+    image, digest = _shipped_image()
+    root, change = _cached_tree(tmp_path)
+    store = tmp_path / "store"
+    store.mkdir()
+    assert (root / "app.py").stat().st_size > 0
+    (first,) = _cached_rows_from_image(image, digest, root, store, change, "app.py", 4)
+    # The instrument: the first run started the real engine, read the tree and delivered a flow.
+    assert "joern" in first["_launched"], first["_launched"]
+    assert first["provenance.joern.ok"] is True, first
+    assert first["provenance.joern.exit_status"] == 0
+    assert first["provenance.joern.bytes_read"] > 0
+    assert first["provenance.joern.startup_seconds"] > 1.0, "a JVM takes seconds to start: this was no launch"
+    assert isinstance(first["feature.joern.flows"], list) and first["feature.joern.flows"], first
+    assert first["provenance.joern.cache"] == "stored"
+    key = first["provenance.joern.cache_key"]
+    assert first["_store_files"] == [f"{module.JOERN_CACHE_PREFIX}/{key}.json"]
+
+    (second,) = _cached_rows_from_image(image, digest, root, store, change, "app.py", 4)
+    assert set(second["_launched"]) <= {"git"}, f"the second run started more than git: {second['_launched']}"
+    assert second["provenance.joern.cache"] == "hit", second
+    assert second["provenance.joern.cache_key"] == key
+    assert _features(second) == _features(first)
+    assert second["provenance.joern.exit_status"] is None
+    assert second["provenance.joern.startup_seconds"] == 0.0 and second["provenance.joern.query_seconds"] == 0.0
+    assert second["provenance.joern.bytes_read"] == (root / "app.py").stat().st_size
+    assert second["_store_files"] == first["_store_files"]
+
+
+@pytest.mark.docker
+def test_an_absent_function_asked_twice_in_the_image_is_stored_once_and_starts_no_engine_again(tmp_path):
+    # Both producer runs in one container: the second has a fresh Context, so only the store carries over.
+    image, digest = _shipped_image()
+    root, change = _cached_tree(tmp_path)
+    store = tmp_path / "store"
+    store.mkdir()
+    first, second = _cached_rows_from_image(image, digest, root, store, change, "app.py", 4, mode="unresolved", runs=2)
+    # The instrument: the first run started the real engine, read the tree, and the graph lacked the function.
+    assert "joern" in first["_launched"], first["_launched"]
+    assert first["provenance.joern.ok"] is False, first
+    assert first["provenance.joern.reason"] == "dominance_function_unresolved"
+    assert first["provenance.joern.exit_status"] == 0
+    assert first["provenance.joern.bytes_read"] > 0
+    assert first["provenance.joern.startup_seconds"] > 1.0, "a JVM takes seconds to start: this was no launch"
+    assert first["provenance.joern.cache"] == "stored"
+    key = first["provenance.joern.cache_key"]
+    assert first["_store_files"] == [f"{module.JOERN_CACHE_PREFIX}/{key}.json"]
+
+    assert set(second["_launched"]) <= {"git"}, f"the second run started more than git: {second['_launched']}"
+    assert second["provenance.joern.cache"] == "hit", second
+    assert second["provenance.joern.cache_key"] == key
+    assert _features(second) == _features(first)
+    assert second["provenance.joern.ok"] is False
+    assert second["provenance.joern.reason"] == "dominance_function_unresolved"
+    assert second["provenance.joern.exit_status"] is None
+    assert second["provenance.joern.startup_seconds"] == 0.0 and second["provenance.joern.query_seconds"] == 0.0
+    assert second["_store_files"] == first["_store_files"]
+
+
+# A function name and a string literal with a non-ASCII letter: under `LC_ALL=C` the JVM read them as ASCII and the
+# graph held no `t?l?charger` (debugger, 2026-12-05, run R1: `dominance_function_unresolved`, stored).
+PY_ACCENTED = (
+    "import os\n\n\n"
+    "def t\u00e9l\u00e9charger(request):\n"
+    '    name = request.args.get("name")\n'
+    '    return open(os.path.join("/var/fichiers-\u00e9", name)).read()\n'
+)
+_JVM_NOISE = ("_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "JAVA_OPTS")
+
+
+def _the_engine_ran(row):
+    """The run that used the engine: it exited 0, read bytes, and took a JVM's seconds to start."""
+    assert "joern" in row["_launched"], row["_launched"]
+    assert row["provenance.joern.exit_status"] == 0, row
+    assert row["provenance.joern.bytes_read"] > 0, row
+    assert row["provenance.joern.startup_seconds"] > 1.0, "a JVM takes seconds to start: this was no launch"
+
+
+def _no_engine_ran(row, first):
+    """The run that read the store: it started nothing but git and returned the stored row byte for byte."""
+    assert set(row["_launched"]) <= {"git"}, f"the second run started more than git: {row['_launched']}"
+    assert row["provenance.joern.cache"] == "hit", row
+    assert row["provenance.joern.cache_key"] == first["provenance.joern.cache_key"]
+    assert _features(row) == _features(first)
+    assert row["provenance.joern.exit_status"] is None
+    assert row["_store_files"] == first["_store_files"]
+
+
+@pytest.mark.docker
+def test_a_foreign_locale_and_jvm_options_cannot_change_a_stored_answer_in_the_image(tmp_path):
+    image, digest = _shipped_image()
+    root, change = _cached_tree(tmp_path, text=PY_ACCENTED)
+    store = tmp_path / "store"
+    store.mkdir()
+    assert "t\u00e9l\u00e9charger" in (root / "app.py").read_text(encoding="utf-8")
+    noise = ("LC_ALL=C", "_JAVA_OPTIONS=-Dousast.leak=1", "JDK_JAVA_OPTIONS=-Dousast.leak=2", "JAVA_OPTS=-Dousast.leak=3")
+    (first,) = _cached_rows_from_image(image, digest, root, store, change, "app.py", 4, env=noise)
+    # The instrument: the noise reached the producer's process, and no engine process was handed any of it.
+    assert first["_outer"] == {
+        "LC_ALL": "C",
+        "_JAVA_OPTIONS": "-Dousast.leak=1",
+        "JDK_JAVA_OPTIONS": "-Dousast.leak=2",
+        "JAVA_OPTS": "-Dousast.leak=3",
+    }
+    engines = [launch for launch in first["_engine_environments"] if launch["name"] != "git"]
+    assert engines, first["_engine_environments"]
+    assert all(launch["LC_ALL"] == "C.UTF-8" and not set(_JVM_NOISE) & set(launch["names"]) for launch in engines), engines
+    _the_engine_ran(first)
+    assert first["provenance.joern.ok"] is True, first
+    flows = first["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, first
+    assert any("t\u00e9l\u00e9charger" in flow for flow in flows) and any("/var/fichiers-\u00e9" in flow for flow in flows), flows
+    assert first["provenance.joern.cache"] == "stored"
+
+    (second,) = _cached_rows_from_image(image, digest, root, store, change, "app.py", 4)
+    assert second["_outer"]["LC_ALL"] is None and second["_outer"]["_JAVA_OPTIONS"] is None
+    _no_engine_ran(second, first)
+
+
+@pytest.mark.docker
+def test_ignored_files_in_one_checkout_cannot_change_a_stored_answer_in_the_image(tmp_path):
+    image, digest = _shipped_image()
+    clean, change = _cached_tree(tmp_path)
+    ignored = _ignored_checkout(clean, tmp_path / "ignored")
+    store = tmp_path / "store"
+    store.mkdir()
+    # The instrument: the second checkout's working tree is three JavaScript files to one Python file.
+    assert len(list((ignored / "gen").glob("*.js"))) == 3 and (ignored / "app.py").stat().st_size > 0
+    (first,) = _cached_rows_from_image(image, digest, ignored, store, change, "app.py", 4)
+    assert "joern-parse" in first["_launched"], first["_launched"]
+    _the_engine_ran(first)
+    assert first["provenance.joern.ok"] is True, first
+    assert isinstance(first["feature.joern.flows"], list) and first["feature.joern.flows"], first
+    assert first["provenance.joern.cache"] == "stored"
+
+    (second,) = _cached_rows_from_image(image, digest, clean, store, change, "app.py", 4)
+    _no_engine_ran(second, first)
