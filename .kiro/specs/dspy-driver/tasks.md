@@ -187,8 +187,10 @@ by a green test.
   earliest end, then earliest start, then the exact name), then by an exact-name row that holds its first
   line. Lesson: a name match alone can give a false clean answer, which is worse than a false failure; and
   the gate now runs the complexity check explicitly
-  (`ruff check --select C901 --config 'lint.mccabe.max-complexity=10' src/openultrasast/hunt/`), since
-  plain `ruff check` does not enforce the cap of code-standards.md.
+  (`ruff check --select C901 --config 'lint.mccabe.max-complexity=10'` on the files a task touched), since
+  plain `ruff check` does not enforce the cap of code-standards.md. Over the cap elsewhere in `hunt/` on
+  2026-12-06, none touched by tasks 2.2 to 2.8: `book.py` `_check_change` (17, task 1.x of this spec),
+  `program.py` `render_rows` (11), and functions in ablation, accept, propose, prover, report and rounds.
 - 2.8, open: (a) the fallback could read clean only if a frontend drops a method while a same-named method
   touches its first line (not measured; for the maintainer); (b) ordering by start before end would be
   weakly safer in one unmeasured shape; (c) tests do not pin `_numbered`'s form (leading zero, any suffix);
