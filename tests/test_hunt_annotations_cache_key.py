@@ -77,11 +77,11 @@ def test_the_stored_entry_keeps_its_key_and_the_engine_run_that_made_it(tmp_path
         "backend": hashlib.sha256(Path(cpg_backend.__file__).read_bytes()).hexdigest(),
     }
     # What the graph is built from besides the tree: the language handed to the build, the installed engine with
-    # the frontend input policy and the operator's JVM options -- every frontend, since a Python build goes
-    # through joern-parse, which picks its frontend itself -- and the heap setting.
+    # the frontend input policy and the operator's JVM options -- the frontend that language names, since a Python
+    # build hands joern-parse `--language pythonsrc` (task 2.7) and runs pysrc2cpg alone -- and the heap setting.
     assert key["build"] == {
         "language": "python",
-        "engine": cpg_backend.engine_runtime_identity(include_tests=True, include_build_configs=True, language=None),
+        "engine": cpg_backend.engine_runtime_identity(include_tests=True, include_build_configs=True, language="python"),
         "heap_mb": "",
     }
     assert key["image_digest"] == "cd" * 32
@@ -391,6 +391,49 @@ def test_a_result_stored_under_one_build_language_is_not_served_under_another(tm
     assert languages == ["typescript"] and engine.frontends == ["jssrc2cpg"]
     assert second["provenance.joern.ok"] is False, second
     assert second["provenance.joern.reason"] == "source_file_absent_from_graph"
+    assert second["provenance.joern.cache"] == "stored"
+    assert second["provenance.joern.cache_key"] != first["provenance.joern.cache_key"]
+
+
+def _joern_parse_commands(engine):
+    return [command for command in engine.commands if command[0].rsplit("/", 1)[-1] == "joern-parse"]
+
+
+def test_a_python_change_in_a_typescript_majority_tree_hands_joern_parse_its_language(tmp_path, monkeypatch):
+    # Task 2.7: two TypeScript files to one Python file, and a change to app.py alone. Without the flag, joern-parse
+    # graphs the tree as JavaScript (measured in the image) and the asked file is absent from the graph.
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    _stub_frontends(tmp_path, monkeypatch)
+    root, _, narrow = _mixed_history(tmp_path)
+    store = FileStore(tmp_path / "store")
+    _, engine, languages = _language_run(monkeypatch, store, root, narrow)
+    assert languages == ["python"]
+    (parse,) = _joern_parse_commands(engine)
+    assert parse[parse.index("--language") + 1] == "pythonsrc", parse
+
+
+def test_a_change_that_declares_no_language_is_keyed_by_every_frontend(tmp_path, monkeypatch):
+    # A change whose diff holds no file of a known language hands the build no language: joern-parse then picks the
+    # frontend by the tree's majority, as it did before task 2.7, so every frontend's installation stays in the key.
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    _joern_installation(tmp_path, monkeypatch)
+    other = tmp_path / "joern-cli" / "frontends" / "jssrc2cpg" / "lib" / "io.joern.jssrc2cpg-4.0.625.jar"
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"jssrc2cpg 4.0.625")
+    root, change = _cached_tree(tmp_path, extra={"copy.py": PY_APP})
+    (root / "NOTES.md").write_text("notes\n")
+    _git_in(root, "add", "NOTES.md")
+    _git_in(root, "commit", "-qm", "notes")
+    change = {**change, "base": change["head"], "head": _git_in(root, "rev-parse", "HEAD")}
+    store = FileStore(tmp_path / "store")
+    first = _stored_then_hit(tmp_path, monkeypatch, store, root, change)
+    assert _key_of(tmp_path, first)["build"]["language"] == ""
+    other.write_bytes(b"jssrc2cpg 4.0.625, rebuilt")
+    engine = _answers()
+    (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations > 0, "any frontend can answer an undeclared build, so a changed one must start the engine"
+    parse = _joern_parse_commands(engine)
+    assert parse and all("--language" not in command for command in parse), engine.commands
     assert second["provenance.joern.cache"] == "stored"
     assert second["provenance.joern.cache_key"] != first["provenance.joern.cache_key"]
 

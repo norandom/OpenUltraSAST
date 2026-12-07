@@ -22,10 +22,12 @@ from hunt_annotations_fixtures import (
     _cached_tree,
     _decorator_change,
     _features,
+    _git_in,
     _ignored_checkout,
     repository,
 )
 
+from openultrasast.cpg import backend as cpg_backend
 from openultrasast.hunt import annotations as module
 
 TS_APP = """import * as fs from "fs";
@@ -161,6 +163,12 @@ def _row_from_image(image, digest, root, change, path, line, mode, env=(), optio
 
     `env` items are `NAME=value` set in the container, after the defaults; `options` are more `docker run` options.
     """
+    return _payload_from_image(image, digest, root, _IMAGE_DRIVER, [json.dumps(change), path, str(line), mode], env, options)
+
+
+def _payload_from_image(image, digest, root, driver, arguments, env=(), options=()):
+    """Run `driver` (Python source) inside the shipped image with `arguments`, the fixture mounted read-only at /case;
+    return the JSON it prints between the row fences."""
     extra = [*options, *(part for item in env for part in ("-e", item))]
     command = [
         "docker",
@@ -183,12 +191,9 @@ def _row_from_image(image, digest, root, change, path, line, mode, env=(), optio
         *extra,
         image,
         "-",
-        json.dumps(change),
-        path,
-        str(line),
-        mode,
+        *arguments,
     ]
-    done = subprocess.run(command, input=_IMAGE_DRIVER, capture_output=True, text=True, timeout=2400, check=False)
+    done = subprocess.run(command, input=driver, capture_output=True, text=True, timeout=2400, check=False)
     tail = ((done.stdout or "") + (done.stderr or ""))[-2000:]
     assert done.returncode == 0, f"the in-image producer run exited {done.returncode}:\n{tail}"
     assert _ROW_BEGIN in (done.stdout or "") and _ROW_END in (done.stdout or ""), tail
@@ -788,3 +793,117 @@ def test_ignored_files_in_one_checkout_cannot_change_a_stored_answer_in_the_imag
 
     (second,) = _cached_rows_from_image(image, digest, clean, store, change, "app.py", 4)
     _no_engine_ran(second, first)
+
+
+# Task 2.7: one repository, two changes to its head, each computed with a Context of its own so that each change's graph
+# is built for its own language; and before them the build a caller that declares no language gets.
+_MIXED_DRIVER = """import hashlib
+import json
+import sys
+from pathlib import Path
+
+from openultrasast.cpg import backend
+from openultrasast.hunt import annotations
+from openultrasast.hunt.annotations import JOERN
+from openultrasast.hunt.producers import Context
+
+root = Path("/case")
+undeclared = backend.JoernBackend().build(root)
+census = undeclared.run("census", {}) if undeclared is not None else None
+if undeclared is not None and undeclared.cleanup is not None:
+    undeclared.cleanup()
+rows = [JOERN.compute(root, change, path, line, Context(root, change)) for change, path, line in json.loads(sys.argv[1])]
+package = Path(annotations.__file__).parent
+payload = {
+    "undeclared_graph_files": census.get("file_names") if isinstance(census, dict) else None,
+    "rows": rows,
+    "_module_sha256": {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(package.glob("*.py"))},
+    "_backend_sha256": hashlib.sha256(Path(backend.__file__).read_bytes()).hexdigest(),
+}
+print("---JOERN-ROW-BEGIN---")
+print(json.dumps(payload, sort_keys=True))
+print("---JOERN-ROW-END---")
+"""
+
+
+_JS_HELPERS = {
+    "a.ts": "export function a(x: number): number {\n  return x + 1;\n}\n",
+    "b.ts": "export function b(x: number): number {\n  return x + 2;\n}\n",
+    "c.js": "function c(x) {\n  return x + 3;\n}\nmodule.exports = { c };\n",
+    "d.js": "function d(x) {\n  return x + 4;\n}\nmodule.exports = { d };\n",
+}
+
+
+def _python_among_javascript(tmp_path):
+    """One Python file among five JavaScript and TypeScript files, and two changes to one head: the Python change touches
+    app.py alone, the TypeScript change handler.ts alone. The graph is built for the changed files' language."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git_in(root, "init", "-q")
+    _git_in(root, "config", "user.name", "Fixture")
+    _git_in(root, "config", "user.email", "fixture@example.invalid")
+    for name, text in _JS_HELPERS.items():
+        (root / name).write_text(text)
+    (root / "app.py").write_text("x = 1\n")
+    (root / "handler.ts").write_text("export const pending = 1;\n")
+    _git_in(root, "add", ".")
+    _git_in(root, "commit", "-qm", "c0")
+    (root / "app.py").write_text(PY_APP)
+    _git_in(root, "commit", "-qam", "c1")
+    typescript_base = _git_in(root, "rev-parse", "HEAD")
+    (root / "handler.ts").write_text(TS_APP)
+    _git_in(root, "commit", "-qam", "head")
+    head = _git_in(root, "rev-parse", "HEAD")
+    # The Python change's base: the head with app.py as it was before, on a branch of its own.
+    branch = _git_in(root, "rev-parse", "--abbrev-ref", "HEAD")
+    _git_in(root, "checkout", "-q", "-b", "python-base")
+    (root / "app.py").write_text("x = 1\n")
+    _git_in(root, "commit", "-qam", "python base")
+    python_base = _git_in(root, "rev-parse", "HEAD")
+    _git_in(root, "checkout", "-q", branch)
+    assert _git_in(root, "rev-parse", "HEAD") == head and _git_in(root, "status", "--porcelain", "--untracked-files=all") == ""
+
+    def change(base, path, lines):
+        return dict(id="fixture", repo="fixture/app", kind="ordinary", base=base, head=head, files=[{"path": path, "head_lines": lines}])
+
+    return root, change(python_base, "app.py", [[4, 6]]), change(typescript_base, "handler.ts", [[3, 7]])
+
+
+@pytest.mark.docker
+def test_a_python_file_among_javascript_and_typescript_receives_its_own_flow_in_the_image(tmp_path):
+    # Task 2.7. Before it, joern-parse picked its frontend by the tree's majority: the Python change's row failed
+    # "source_file_absent_from_graph" with exit 0 and bytes read, every one of them from a JavaScript or TypeScript file.
+    image, digest = _shipped_image()
+    root, python_change, typescript_change = _python_among_javascript(tmp_path)
+    # The instrument and the precondition: the commit holds one Python file to five JavaScript and TypeScript files.
+    committed = sorted(_git_in(root, "ls-tree", "-r", "--name-only", "HEAD").splitlines())
+    assert committed == ["a.ts", "app.py", "b.ts", "c.js", "d.js", "handler.ts"]
+    assert all((root / name).stat().st_size > 0 for name in committed)
+    asks = [[python_change, "app.py", 4], [typescript_change, "handler.ts", 3]]
+    payload = _payload_from_image(image, digest, root, _MIXED_DRIVER, [json.dumps(asks)])
+    assert payload["_module_sha256"] == _package_sha256(), "the image holds an older producer: rebuild it from HEAD"
+    backend_on_disk = hashlib.sha256(Path(cpg_backend.__file__).read_bytes()).hexdigest()
+    assert payload["_backend_sha256"] == backend_on_disk, "the image holds an older backend: rebuild it from HEAD"
+    # A build that declares no language leaves the frontend to joern-parse, which graphs the majority: app.py is absent.
+    undeclared = payload["undeclared_graph_files"]
+    assert isinstance(undeclared, list) and "handler.ts" in undeclared and "app.py" not in undeclared, undeclared
+    python_row, typescript_row = payload["rows"]
+    for row in (python_row, typescript_row):
+        said = {name: row[f"provenance.joern.{name}"] for name in ("reason", "exit_status", "bytes_read", "startup_seconds")}
+        assert row["provenance.joern.ok"] is True, said
+        assert row["provenance.joern.exit_status"] == 0, row
+        assert row["provenance.joern.startup_seconds"] > 1.0, "a JVM takes seconds to start: this was no launch"
+        assert row["provenance.joern.query_seconds"] > 1.0, row
+        assert isinstance(row["feature.joern.dominance"], list), row
+    # Each graph read its own language's files: app.py alone, and the five JavaScript and TypeScript files.
+    assert python_row["provenance.joern.bytes_read"] == (root / "app.py").stat().st_size, python_row
+    scripts = sum((root / name).stat().st_size for name in committed if name != "app.py")
+    assert typescript_row["provenance.joern.bytes_read"] == scripts, typescript_row
+    flows = python_row["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, python_row
+    assert all(" file app.py line 6 method download" in flow for flow in flows), flows
+    assert any("source request.args" in flow and "sink open(" in flow for flow in flows), flows
+    flows = typescript_row["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, typescript_row
+    assert all(" file handler.ts line 5 method readConfig" in flow for flow in flows), flows
+    assert any("source req.query.name" in flow and "readFileSync(" in flow for flow in flows), flows

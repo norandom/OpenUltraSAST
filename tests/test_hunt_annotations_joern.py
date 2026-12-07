@@ -307,3 +307,18 @@ def test_a_build_the_backend_refused_by_name_keeps_the_backends_reason(tmp_path,
     assert row["provenance.joern.ok"] is False
     assert row["provenance.joern.reason"] == f"engine_build_refused: {why}"
     assert row["feature.joern.flows"] == "engine did not start"
+
+
+def test_a_change_whose_dominant_language_the_backend_cannot_name_starts_no_engine(tmp_path, monkeypatch):
+    # Task 2.7: the build is told the change's dominant language, here Go (two Go files to one Python file), for which
+    # the backend has no joern-parse value; it refuses by name rather than let joern-parse graph the tree's majority.
+    root, change = repository(tmp_path, PY_APP, extra={"a.go": GO_APP, "b.go": GO_APP}, lines=[[4, 4]], name="app.py")
+    engine = _ScriptedEngine(taint=[_FLOW])
+    monkeypatch.setattr(engine_edge, "_engine_call", engine)
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    row = JOERN.compute(root, change, "app.py", 4, Context(root, change))
+    assert engine.builds == 0 and engine.queries == []
+    reason = row["provenance.joern.reason"]
+    assert reason.startswith("engine_build_refused: joern-parse has no frontend named for the declared language 'go'"), reason
+    assert row["feature.joern.flows"] == "engine did not start"
+    assert reason not in module.JOERN_STORED_FAILURES

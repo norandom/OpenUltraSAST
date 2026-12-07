@@ -60,7 +60,7 @@ by a green test.
   - _Requirements: 2.2, 2.5_
   - _Design: Amendment 10_
   - _Depends: 2.6_
-- [ ] 2.7 The declared language reaches the frontend
+- [x] 2.7 The declared language reaches the frontend
   - `cpg/backend.py` passes the declared language to `joern-parse`, so the frontend is no longer chosen by the commit's majority language; this is the one change this spec makes to the backend, by the maintainer's word of 2026-12-06
   - Done when an in-image test on a mixed repository (a Python file among a JS/TS majority) receives the Python function's flow, the open-notebook book example 89eac04c no longer fails `source_file_absent_from_graph`, and the engine's own tests still pass
   - _Design: Amendment 9_
@@ -212,3 +212,22 @@ by a green test.
   arm A included; program ids of masks that keep the two inputs changed, so earlier runs are recomputed,
   never served stale; (d) a column mask on `feature.joern.dominance` alone does nothing; the record has no
   `inputs_absent`; a failed trace row shows an internal reason code to the model.
+- 2.7 (2026-12-07): approved on the first review. `cpg/backend.py` passes `--language` to `joern-parse`:
+  python is `pythonsrc`, java `javasrc`, c and c_cpp `newc`, php `php` (the values joern-parse guesses for a
+  one-language tree; `python` and `java` would name frontends that are absent or wrong). A declared
+  language with no value is refused, not guessed. A declared build keys its one frontend. Open point (a) of
+  the 2.3 notes is closed: open-notebook 89eac04c and f0ca1382 build a Python graph.
+- 2.7, measured for E0: open-notebook 89eac04c reads "no source-to-sink path" with an empty dominance
+  answer for the labelled `create_source`: its input is a FastAPI `Depends` parameter (not a source with
+  parameterSources false) and the `open` sink is in the callee `save_uploaded_file` (call depth 0,
+  Amendment 5).
+- 2.7, open for the maintainer before E0: (a) the producer builds one graph per change, for the change's
+  dominant language, each file counted once for added and once for removed lines, ties broken by the
+  alphabet. The book's mage-ai vulnerable example (access control, `mage_ai/server/terminal_server.py`,
+  `open`) changes one Python and one TSX file, ties 2:2, builds typescript, and will read "function not
+  found in graph"; so Amendment 9's "no other example" does not hold; (b) the documented in-image recipe
+  for the Joern tests uses `bash -lc`, whose login shell drops `/opt/joern-cli` from PATH: "5 passed, 28
+  skipped in 0.36s" looks clean and tested nothing; `bash -c` runs them (33 passed);
+  (c) `benchmarks/ranking/position.py` with a recipe whose language is "python, typescript" now records a
+  named refusal where it built a JS-only graph; (d) seven functions of `backend.py` are over the complexity
+  cap, none touched here.

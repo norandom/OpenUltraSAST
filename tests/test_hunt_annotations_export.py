@@ -206,9 +206,11 @@ def test_two_checkouts_of_one_commit_share_one_key_and_one_row(tmp_path, monkeyp
     assert _features(own) == _features(first)
 
 
-def test_a_joern_parse_build_keys_every_frontend_it_may_run(tmp_path, monkeypatch):
+def test_a_python_build_keys_the_one_frontend_joern_parse_is_told(tmp_path, monkeypatch):
+    # Task 2.7 reverses the rule of task 2.3 ("a joern-parse build keys every frontend it may run"): joern-parse is now
+    # handed `--language pythonsrc`, so a Python build runs pysrc2cpg and no other frontend, whatever the tree's majority.
     monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
-    _joern_installation(tmp_path, monkeypatch)
+    python = _joern_installation(tmp_path, monkeypatch)
     javascript = tmp_path / "joern-cli" / "frontends" / "jssrc2cpg" / "lib" / "io.joern.jssrc2cpg-4.0.625.jar"
     javascript.parent.mkdir(parents=True)
     javascript.write_bytes(b"jssrc2cpg 4.0.625")
@@ -218,16 +220,20 @@ def test_a_joern_parse_build_keys_every_frontend_it_may_run(tmp_path, monkeypatc
     build = _key_of(tmp_path, first)["build"]
     assert build["language"] == "python"
     # The instrument: on this installation the declared frontend's identity and every frontend's differ.
-    every = cpg_backend.engine_runtime_identity(include_tests=True, include_build_configs=True, language=None)
-    assert every != cpg_backend.engine_runtime_identity(include_tests=True, include_build_configs=True, language="python")
-    assert build["engine"] == every
-    # joern-parse may run jssrc2cpg on a tree whose majority is JavaScript: a rebuilt jssrc2cpg is another key.
+    declared = cpg_backend.engine_runtime_identity(include_tests=True, include_build_configs=True, language="python")
+    assert declared != cpg_backend.engine_runtime_identity(include_tests=True, include_build_configs=True, language=None)
+    assert build["engine"] == declared
+    # A rebuilt jssrc2cpg is no reason to start the engine for a Python build; a rebuilt pysrc2cpg is another key.
     javascript.write_bytes(b"jssrc2cpg 4.0.625, rebuilt")
     engine = _answers()
     (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
-    assert engine.invocations > 0, "a changed frontend joern-parse may run must start the engine"
-    assert second["provenance.joern.cache"] == "stored"
-    assert second["provenance.joern.cache_key"] != first["provenance.joern.cache_key"]
+    assert engine.invocations == 0 and second["provenance.joern.cache"] == "hit", second
+    python.write_bytes(b"pysrc2cpg 4.0.625, rebuilt")
+    engine = _answers()
+    (third,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations > 0, "a changed frontend of the build's own language must start the engine"
+    assert third["provenance.joern.cache"] == "stored"
+    assert third["provenance.joern.cache_key"] != first["provenance.joern.cache_key"]
 
 
 @pytest.mark.parametrize("path", [b"/etc/passwd", b"..", b"a/../../b.py", b"./a.py", b"a//b.py", b"a/", b".git/config", b"sub/.GIT/x"])

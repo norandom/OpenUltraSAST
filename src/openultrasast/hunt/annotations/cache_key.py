@@ -9,9 +9,9 @@ the export; the asked subject -- path, name, span and the file's spans -- with t
 (the span's lines with the decorators written above them, or the whole file for a module-level subject,
 which the file's span structure decides); the asked file's language; what the graph is built from besides the tree, which a change, not
 the tree, decides -- the language handed to `backend.build` (the changed files' dominant one, so one head
-is built by jssrc2cpg for one change and by joern-parse for another), the installed engine
-(`engine_runtime_identity`: every frontend for a build that can go through joern-parse, the declared one
-for jssrc2cpg) with the frontend input policy and the operator's `JAVA_TOOL_OPTIONS`, and the heap
+is built by jssrc2cpg for one change and by pysrc2cpg for another), the installed engine
+(`engine_runtime_identity`: the frontend the build language names, or every frontend when the change declares
+no language and joern-parse picks one) with the frontend input policy and the operator's `JAVA_TOOL_OPTIONS`, and the heap
 setting; the constructed engine environment but for HOME and TMPDIR; per question its family and the
 digests of the `.sc` file the backend runs, of the spec and of the parameters of the question as asked
 (`_requests`: `callDepth`, `parameterSources`, `contextEvidence` and the rest, with the source's name of the
@@ -210,28 +210,26 @@ def _module_digests() -> dict[str, str]:
     return {name: _file_digest(f"{_PACKAGE}.{name}") for name in names}
 
 
-# The build languages the backend hands to their own frontend and to no other (`cpg/backend.py`, `_build_impl`:
-# jssrc2cpg, and no joern-parse fallback). Every other language can reach `joern-parse`, which picks the frontend by
-# the tree's majority language -- PHP too, when its sharded php2cpg build yields no graph without naming a failure.
-_OWN_FRONTEND = frozenset({"javascript", "typescript"})
-
-
 def _build_identity(ctx: Context) -> dict[str, str]:
     """What the head revision's graph is built from besides the tree, once per change.
 
     The language `backend.build` is handed (`_build_language`), which picks the frontend and the build
     path; the installed engine as the backend's own graph cache names it (`engine_runtime_identity`: the
     launcher, the joern-cli jar, the frontends' jars and launchers, the jssrc2cpg retention adaptation and
-    astgen, the frontend input policy, and the operator's `JAVA_TOOL_OPTIONS`) -- for a build that can go
-    through `joern-parse`, every frontend (`language=None`), since joern-parse may run another frontend than
-    the declared one; and the heap setting the backend reads (`OPENULTRASAST_CPG_HEAP_MB`), because nothing here
+    astgen, the frontend input policy, and the operator's `JAVA_TOOL_OPTIONS`) -- for a declared language, the
+    one frontend it names: since task 2.7 joern-parse is told the language (`--language pythonsrc`), and every
+    other path of the build runs that same frontend (jssrc2cpg directly, php2cpg sharded, the frontend a failed
+    joern-parse is retried with), or none, when the backend refuses a language it cannot name. For a change that
+    declares no language, every frontend (`language=None`), since joern-parse then picks one by the tree's
+    majority. And the heap setting the backend reads (`OPENULTRASAST_CPG_HEAP_MB`), because nothing here
     shows that a JVM short of memory always fails rather than answering less. The heap also reaches the engine
     as the `-J-Xmx` flag on the command line, which the keyed environment does not carry, so it stays here.
     """
     if _BUILD_IDENTITY_KEY not in ctx.__dict__:
         language = _build_language(ctx)
-        frontend = language if language.lower() in _OWN_FRONTEND else None
-        engine = engine_runtime_identity(include_tests=_INCLUDE_TESTS, include_build_configs=_INCLUDE_BUILD_CONFIGS, language=frontend)
+        engine = engine_runtime_identity(
+            include_tests=_INCLUDE_TESTS, include_build_configs=_INCLUDE_BUILD_CONFIGS, language=language or None
+        )
         ctx.__dict__[_BUILD_IDENTITY_KEY] = {"language": language, "engine": engine, "heap_mb": (os.environ.get(HEAP_ENV) or "").strip()}
     identity: dict[str, str] = ctx.__dict__[_BUILD_IDENTITY_KEY]
     return identity

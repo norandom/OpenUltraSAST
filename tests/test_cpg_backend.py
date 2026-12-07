@@ -393,6 +393,92 @@ def test_an_unknown_language_has_nothing_to_retry_with(tmp_path: Path, monkeypat
     assert JoernBackend(runner=runner).build(tmp_path) is None
 
 
+def _launched_by_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **build: str):  # type: ignore[no-untyped-def]
+    """Every command one build launches, the build's result and the backend; every launcher answers 0 and writes its graph."""
+    from openultrasast.cpg.backend import JoernBackend
+
+    commands: list[list[str]] = []
+
+    def runner(command, **kwargs):  # type: ignore[no-untyped-def]
+        if _is_overlay(command):
+            return _overlaid(command, kwargs.get("cwd"))
+        commands.append([str(part) for part in command])
+        flag = "--output" if "--output" in command else "-o"
+        if flag in command:
+            Path(command[command.index(flag) + 1]).write_text("cpg")
+        return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
+
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    backend = JoernBackend(runner=runner)
+    return commands, backend.build(tmp_path, **build), backend
+
+
+def _joern_parse(commands: list[list[str]]) -> list[list[str]]:
+    return [command for command in commands if Path(command[0]).name == "joern-parse"]
+
+
+# Measured in the shipped image (Joern 4.0.625, task 2.7): `joern-parse --list-languages` names these values, and for
+# a tree of that language alone each is the language joern-parse guesses itself (PYTHONSRC, JAVASRC, NEWC for C and
+# for C++), building the same graph. On a tree of one Python file among five JavaScript and TypeScript files,
+# joern-parse guessed JavaScript and graphed only those five; with `--language pythonsrc` it graphed app.py alone.
+@pytest.mark.parametrize(
+    ("language", "value"), [("python", "pythonsrc"), ("Python", "pythonsrc"), ("java", "javasrc"), ("c", "newc"), ("c_cpp", "newc")]
+)
+def test_a_declared_language_names_the_frontend_joern_parse_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, language: str, value: str
+) -> None:
+    commands, result, _ = _launched_by_build(tmp_path, monkeypatch, language=language)
+    assert result is not None
+    (parse,) = _joern_parse(commands)
+    assert parse[parse.index("--language") + 1] == value, parse
+    # The input stays the third word, as in every frontend's command (`<launcher> <heap> <input> ...`).
+    assert parse[2] == str(tmp_path), parse
+
+
+@pytest.mark.parametrize("build", [{}, {"language": ""}])
+def test_a_build_with_no_declared_language_leaves_the_choice_to_joern_parse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build: dict[str, str]
+) -> None:
+    """A caller that declares nothing gets what it got before: joern-parse picks the frontend by the tree's majority."""
+    commands, result, _ = _launched_by_build(tmp_path, monkeypatch, **build)
+    assert result is not None
+    (parse,) = _joern_parse(commands)
+    assert "--language" not in parse, parse
+
+
+@pytest.mark.parametrize("language", ["cobol", "go", "cpp"])
+def test_a_declared_language_the_backend_cannot_name_is_refused_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, language: str
+) -> None:
+    """Never a guess for a declared language: a value joern-parse does not know exits 1 (measured: `go`, `cpp`, `bogus`),
+    and leaving the flag off would hand the choice back to the majority. So no engine is started, and the reason says why.
+    """
+    commands, result, backend = _launched_by_build(tmp_path, monkeypatch, language=language)
+    assert result is None
+    assert commands == [], "no frontend may be started for a language the backend cannot name"
+    assert f"'{language}'" in backend.last_failure and "joern-parse" in backend.last_failure, backend.last_failure
+
+
+def test_a_php_build_that_falls_through_to_joern_parse_names_php(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With no php2cpg to run, the sharded PHP build yields nothing without naming a failure, and the build goes on through
+    joern-parse: as PHP, not as whatever language the tree holds most of."""
+    monkeypatch.setattr("shutil.which", lambda name: None if name in {"php2cpg", "php"} else f"/opt/joern/{name}")
+    commands, result, _ = _launched_by_build(tmp_path, monkeypatch, language="php")
+    assert result is not None
+    assert [Path(command[0]).name for command in commands] == ["joern-parse"], commands
+    (parse,) = commands
+    assert parse[parse.index("--language") + 1] == "php", parse
+
+
+def test_javascript_and_typescript_still_build_through_their_own_frontend(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+    for language in ("javascript", "typescript"):
+        commands, result, _ = _launched_by_build(tmp_path, monkeypatch, language=language)
+        assert result is not None
+        assert [Path(command[0]).name for command in commands] == ["jssrc2cpg"], commands
+        assert "--language" not in commands[0]
+
+
 def test_a_batch_goes_through_a_file_not_the_command_line(tmp_path: Path) -> None:
     """Linux caps a SINGLE argument at MAX_ARG_STRLEN (128KB) whatever ARG_MAX says.
 

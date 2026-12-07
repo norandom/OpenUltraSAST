@@ -20,12 +20,12 @@ Known gaps outside this task, reported rather than papered over:
 * A flow's step text carries only the file's basename (`taint.sc`, `traced`), so a step of
   `packages/x/src/index.ts` reads `index.ts:main:4`. The producer places a flow by its sink's full
   path; the steps between source and sink are rendered as the engine printed them.
-* KNOWN GAP of task 2.2: `joern-parse` picks its frontend by the tree's majority language, not by the
-  language it is handed, so a Python file of a repository whose committed files are mostly JavaScript or
-  TypeScript is graphed as JavaScript and its row fails "source_file_absent_from_graph", stated "function
-  not found in graph" (stored: the same commit gives it again). The export removes ignored and untracked
-  files from that count, not committed ones. Forcing the frontend needs `cpg/backend.py` (`joern-parse
-  --language`, or the frontend directly) and is the maintainer's decision.
+* One graph per change, built for the changed files' dominant language (`engine_session._build_language`).
+  Since task 2.7 the backend tells `joern-parse` that language, so a Python change in a repository of mostly
+  JavaScript and TypeScript is graphed as Python (before, joern-parse picked the tree's majority and the row
+  failed "source_file_absent_from_graph"). A change whose files are of two languages is still graphed for the
+  dominant one only: a row of a file of the other language fails "source_file_absent_from_graph", stated
+  "function not found in graph", and a dominant language the backend cannot name is refused by name.
 """
 
 from __future__ import annotations

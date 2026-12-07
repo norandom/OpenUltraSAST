@@ -80,6 +80,18 @@ _FRONTENDS = {
     "c_cpp": "c2cpg",
 }
 
+# What `joern-parse --language` is told for each declared language this backend builds through it (task 2.7). Without
+# the option joern-parse picks the frontend by the majority language of the whole tree, so a Python file in a
+# repository of mostly JavaScript and TypeScript was graphed as JavaScript and was absent from its own graph, exit
+# status 0: measured on open-notebook at 89eac04c, 101 Python to 197 JavaScript and TypeScript files. Measured in the
+# shipped image (4.0.625): each value is one `joern-parse --list-languages` prints, and the one joern-parse guesses for
+# a tree of that language alone (PYTHONSRC, JAVASRC, NEWC for C and for C++, PHP), building the same graph. The names
+# that look right are other frontends: `python` is py2cpg, not installed (exit 1), and `java` is jimple2cpg, the
+# bytecode frontend. A value joern-parse does not know exits 1 with no graph, so a declared language missing here is
+# refused by name, never handed to joern-parse to guess. JavaScript and TypeScript never reach joern-parse: jssrc2cpg
+# runs directly (`_build_one_graph`).
+_PARSE_LANGUAGES = {"python": "pythonsrc", "php": "php", "java": "javasrc", "c": "newc", "c_cpp": "newc"}
+
 # Languages where the frontend is run DIRECTLY instead of through `joern-parse`, and how many times.
 #
 # `joern-parse` invokes the same frontend, but measured on one WordPress slice it succeeds far less often
@@ -573,8 +585,10 @@ class JoernBackend:
     def _build_impl(self, root: Path, *, language: str = "", exclude: Sequence[str] = ()) -> CpgResult | None:
         """Build a CPG for ``root``. ``None`` on any failure — the caller degrades, never guesses.
 
-        ``language`` lets a failed ``joern-parse`` retry through the frontend directly, which is what Joern
-        itself advises for a large codebase and what a 637-file WordPress plugin needed.
+        ``language`` names the frontend: ``joern-parse`` is told it (``_PARSE_LANGUAGES``), and a failed
+        ``joern-parse`` retries through that frontend directly, which is what Joern itself advises for a large
+        codebase and what a 637-file WordPress plugin needed. With no ``language`` joern-parse picks the frontend
+        by the tree's majority language, as it always did.
         """
         parse = shutil.which("joern-parse")
         if parse is None and os.environ.get("OPENULTRASAST_JOERN_PROBE", "").strip().lower() not in {"1", "on", "true", "yes"}:
@@ -609,58 +623,84 @@ class JoernBackend:
         if language.lower() in _PREFER_FRONTEND:
             self.last_failure = ""
             shards, unparsed = self._build_sharded(root, scratch, language, exclude=exclude)
-            if not shards and self.last_failure:
-                # A build that FAILED BY NAME is not one to retry through the other launcher: the graph the
-                # census could not load would be rebuilt the same and never asked again.
-                dispose()
-                return None
-            if shards:
-                if unparsed:
-                    logger.warning("the frontend could not parse %d file(s) under %s: %s", len(unparsed), root, ", ".join(unparsed[:5]))
-                if len(shards) > 1:
-                    logger.info("querying %d cpg shards for %s; flows that cross them are not visible", len(shards), root)
-                return CpgResult(
-                    cpg_path=shards[0],
-                    run=lambda query, params: self.query_across(shards, query, params),
-                    run_batch=lambda query, requests: self.query_batch_across(shards, query, requests),
-                    run_batch_once=lambda query, requests: self.query_batch_across(shards, query, requests, once=True),
-                    unparsed=unparsed,
-                    cleanup=dispose,
-                    execution_diagnostics=lambda: tuple(self._diagnostics),
-                )
-        if language.lower() in {"javascript", "typescript"}:
-            # Use the declared frontend rather than language autodetection. The versioned
-            # retention adaptation consumes the explicit include_tests subprocess policy.
-            direct = self._build_with_frontend(root, cpg_path, scratch, language, exclude)
-            if direct is None:
-                dispose()
-                return None
-            self._apply_overlays(cpg_path, scratch)
-            unparsed = direct
-        else:
-            command = [parse or "joern-parse", self._heap_flag(), str(root), "--output", str(cpg_path)]
-            completed = self._run(command, timeout=self.build_timeout, cwd=scratch)
-            unparsed = _unparsed_files(completed)
-            if completed is None or completed.returncode != 0 or not cpg_path.is_file():
-                detail = (completed.stderr or completed.stdout or "")[-400:] if completed is not None else "timeout"
-                logger.warning("cpg build failed for %s: %s", root, detail)
-                retried = self._build_with_frontend(root, cpg_path, scratch, language)
-                if retried is None:
-                    dispose()  # a failed build's scratch is nobody's to sweep six hours later
-                    return None
-                self._apply_overlays(cpg_path, scratch)
-                unparsed = retried
-        if unparsed:
-            logger.warning("the frontend could not parse %d file(s) under %s: %s", len(unparsed), root, ", ".join(unparsed[:5]))
+            if shards or self.last_failure:
+                return self._sharded_result(root, shards, unparsed, dispose)
+            # No graph and no named failure: the build goes on through joern-parse, told the declared language.
+        built = self._build_one_graph(parse or "joern-parse", root, cpg_path, scratch, language, exclude)
+        if built is None:
+            dispose()  # a failed build's scratch is nobody's to sweep six hours later
+            return None
+        if built:
+            logger.warning("the frontend could not parse %d file(s) under %s: %s", len(built), root, ", ".join(built[:5]))
         return CpgResult(
             cpg_path=cpg_path,
             run=lambda query, params: self.query(cpg_path, query, params),
             run_batch=lambda query, requests: self.query_batch(cpg_path, query, requests),
             run_batch_once=lambda query, requests: self._batch_once(cpg_path, query, requests),
+            unparsed=built,
+            cleanup=dispose,
+            execution_diagnostics=lambda: tuple(self._diagnostics),
+        )
+
+    def _sharded_result(
+        self, root: Path, shards: tuple[Path, ...], unparsed: tuple[str, ...], dispose: Callable[[], None]
+    ) -> CpgResult | None:
+        """The sharded build's result: its shards to query, or ``None`` when it built none and failed by name.
+
+        A build that FAILED BY NAME is not one to retry through the other launcher: the graph the census could not
+        load would be rebuilt the same and never asked again.
+        """
+        if not shards:
+            dispose()
+            return None
+        if unparsed:
+            logger.warning("the frontend could not parse %d file(s) under %s: %s", len(unparsed), root, ", ".join(unparsed[:5]))
+        if len(shards) > 1:
+            logger.info("querying %d cpg shards for %s; flows that cross them are not visible", len(shards), root)
+        return CpgResult(
+            cpg_path=shards[0],
+            run=lambda query, params: self.query_across(shards, query, params),
+            run_batch=lambda query, requests: self.query_batch_across(shards, query, requests),
+            run_batch_once=lambda query, requests: self.query_batch_across(shards, query, requests, once=True),
             unparsed=unparsed,
             cleanup=dispose,
             execution_diagnostics=lambda: tuple(self._diagnostics),
         )
+
+    def _build_one_graph(
+        self, parse: str, root: Path, cpg_path: Path, scratch: Path, language: str, exclude: Sequence[str]
+    ) -> tuple[str, ...] | None:
+        """Build one graph at ``cpg_path``: the files its frontend could not parse, or ``None`` when no graph was built."""
+        if language.lower() in {"javascript", "typescript"}:
+            # Use the declared frontend rather than language autodetection. The versioned
+            # retention adaptation consumes the explicit include_tests subprocess policy.
+            direct = self._build_with_frontend(root, cpg_path, scratch, language, exclude)
+            if direct is not None:
+                self._apply_overlays(cpg_path, scratch)
+            return direct
+        return self._build_with_parse(parse, root, cpg_path, scratch, language)
+
+    def _build_with_parse(self, parse: str, root: Path, cpg_path: Path, scratch: Path, language: str) -> tuple[str, ...] | None:
+        """Build through ``joern-parse``, told the declared language, then through that language's frontend if it fails.
+
+        A declared language with no ``--language`` value (``_PARSE_LANGUAGES``) is refused by name and nothing is started:
+        leaving the option off would hand the choice back to the tree's majority, the failure the option removes.
+        """
+        declared = _declared_language_option(language)
+        if declared is None:
+            self.last_failure = f"joern-parse has no frontend named for the declared language {language!r}, so no graph is built for it"
+            logger.error("cpg build refused for %s: %s", root, self.last_failure)
+            return None
+        command = [parse, self._heap_flag(), str(root), *declared, "--output", str(cpg_path)]
+        completed = self._run(command, timeout=self.build_timeout, cwd=scratch)
+        if completed is not None and completed.returncode == 0 and cpg_path.is_file():
+            return _unparsed_files(completed)
+        detail = (completed.stderr or completed.stdout or "")[-400:] if completed is not None else "timeout"
+        logger.warning("cpg build failed for %s: %s", root, detail)
+        retried = self._build_with_frontend(root, cpg_path, scratch, language)
+        if retried is not None:
+            self._apply_overlays(cpg_path, scratch)
+        return retried
 
     def _files_too_large_to_flow(self, root: Path, language: str) -> tuple[str, ...]:
         """Source files over `MAX_SOURCE_BYTES`, relative to the root, in the language the build is about."""
@@ -1677,6 +1717,18 @@ def _terminate_group(process: subprocess.Popen[str]) -> None:
 # The quotes are part of the line, which is what makes this safely greppable rather than a guess at column
 # positions. Several passes report the same file, so the caller de-duplicates.
 _UNPARSED = re.compile(r"Failed to process '([^']+)'")
+
+
+def _declared_language_option(language: str) -> list[str] | None:
+    """The ``--language`` option that tells joern-parse the declared language (``_PARSE_LANGUAGES``).
+
+    ``[]`` when no language is declared: joern-parse then picks the frontend by the tree's majority, as before
+    task 2.7. ``None`` when a language is declared that has no value here, so the caller refuses rather than guesses.
+    """
+    if not language:
+        return []
+    value = _PARSE_LANGUAGES.get(language.lower())
+    return ["--language", value] if value else None
 
 
 def _unparsed_files(completed: subprocess.CompletedProcess[str] | None) -> tuple[str, ...]:
