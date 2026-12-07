@@ -369,4 +369,24 @@ by a green test.
   open. The record is kept outside the repository until the pair of runs is done.
 - For the driver's progress line: its seconds add the checkout, the rows, the trace and the engine times,
   which overlap; the record and the report hold the parts and the wall time.
+- 4.3, diagnosis of the first E0 run (2026-12-07; written beside the record, outside the repository:
+  `examples.md` and `sessions.md`; no model call, recorded results reproduced first):
+  - Path 0 of 5 is what the instrument gives as specified: at call depth 0 with parameters not counted
+    as sources, no labelled function holds a spec source and a spec sink joined by data. No spec name is
+    missing. Parameter sources for route handlers reach 2 (open-notebook, changedetection); callee sinks
+    and flow through the function reach tiny-scientist and openhop; vibe-trading stays out.
+  - Every trace "to be read" is written at `trace_producer.py:133`: the producer looks for a cause in the
+    prover's `degradations`, and the prover writes its reasons only into whole-change counts, so the
+    closed cause list is not reachable on real prover output.
+  - The two covered access-control examples are covered by annotations about another operation
+    (trigger.dev: traces of other files' `action`; mage-ai: the OAuth lookup at line 71).
+  - All nine failed engine sessions ran out of resources; none is an engine error: the 2 GB heap, the
+    4 GiB container shared with the 848 MB driver process, astgen above 4 GB on trigger.dev. The eight
+    timeout rows follow from a heap failure in the overlay step: the backend keeps the raw graph and the
+    census then hits the 300 s query limit. Memory failures exit 1 like any other, so an exit status does
+    not separate deterministic from machine-dependent failures (Amendment 17 assumed it does). A timeout
+    row carries the exit status of an earlier call (`engine_edge.py:144-145`). The build logs keep the
+    last 400 characters of stderr, so the out-of-memory line is lost.
+  - The `ValueError` row: the tree-sitter TSX grammar rejects valid text in `page.tsx`; the producer
+    words it "engine did not start". The four "language not supported" rows are Markdown files.
 
