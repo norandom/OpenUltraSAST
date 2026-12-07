@@ -80,7 +80,7 @@ by a green test.
   - Done when scripted answers give the expected votes, and a live probe of three calls (inside the E1 ceiling) shows three distinct request records
   - _Requirements: 6.3_
   - _Boundary: hunt/sampling.py_
-- [ ] 3.2 One page per example (P)
+- [x] 3.2 One page per example (P)
   - Label, each annotation with byte count and provenance, the answers, the vote, hit or miss; the miss causes the records decide are set, the two that need a person are marked "to be read" and counted apart
   - Done when golden pages on fixtures match for a hit, each decidable miss cause, and an ordinary change that drew a suspicion
   - _Requirements: 3.1, 3.2, 3.3, 3.4_
@@ -237,3 +237,18 @@ by a green test.
   (c) `benchmarks/ranking/position.py` with a recipe whose language is "python, typescript" now records a
   named refusal where it built a JS-only graph; (d) seven functions of `backend.py` are over the complexity
   cap, none touched here.
+- 3.2 (2026-12-07): approved on the first review. `hunt/pages.py` renders one Markdown page per example and
+  arm from stored records only; it reuses `program.render_rows`, `labels.label_rows` and
+  `metric.search_outcome`, never votes and has no hit rule of its own; a raw reason is shown up to its
+  first colon. The causes the records decide, in this order: no annotation, wrong family, wrong location;
+  otherwise "to be read".
+- 3.2, to do when 3.1 is joined (owned here): `Answer` has no field for a failed call, so a failed sample
+  would read as "no findings" or "could not be parsed"; add it with a golden. Small wording points of the
+  review: quote the trace's own "to be read", the "changed lines at head" label, a fence longer than any
+  run of backticks in the text, the vote line of an instrument failure.
+- 3.2, open for the maintainer before E1: (a) a Joern row reading "no source-to-sink path" beside an empty
+  dominance list (the measured open-notebook row) counts as an annotation, so a miss on it reads "to be
+  read", while E0 will count it as not covering the function; requirement 2.3 and design "Pages" read one
+  way, design "Producer joern" the other; (b) which family a voted location carries when the answers
+  disagree; (c) arm A's misses are all "no annotation", the answer-side cause kept under "also holds" and
+  dropped by the tally; (d) an example whose three answers all failed is still scored.
