@@ -344,4 +344,10 @@ Decided by the maintainer on 2026-12-06 and 2026-12-07 (question menu), after th
     The hunter reads, per function: the annotation's text when it is there; `annotation failed:` and the
     closed-list statement when it failed; `dominance: none` for an empty answer; `(not computed)` when the
     producer did not run. These renderings are the designed behaviour and fix the prompt bytes of E1.
+14. **One graph per language of a change (adds to "Producer `joern`"; corrects Amendment 9).** The producer
+    built one graph per change, for the change's dominant language, each file counted once for added and
+    once for removed lines and ties broken by the alphabet. The book's mage-ai vulnerable example changes
+    one Python and one TSX file, ties, and was built as TypeScript, so "no other example" in Amendment 9
+    did not hold. Task 2.9: a graph is built for the language of each asked file, once per language in a
+    change. The key already names the build language, so rows of two languages never share an entry.
 

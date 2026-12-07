@@ -65,6 +65,12 @@ by a green test.
   - Done when an in-image test on a mixed repository (a Python file among a JS/TS majority) receives the Python function's flow, the open-notebook book example 89eac04c no longer fails `source_file_absent_from_graph`, and the engine's own tests still pass
   - _Design: Amendment 9_
   - _Depends: 2.4_
+- [ ] 2.9 A graph for the language of each asked file
+  - The Joern producer builds a graph for the language of each file it is asked about, once per language in a change and reused for that change's rows, so no row is asked of a graph that cannot hold its file; the change's dominant language no longer chooses the build
+  - Done when unit tests show a change with one Python and several TypeScript files starting one build per language and each row receiving its own answer, an in-image test shows the Python and the TypeScript row of one mixed change each receiving its flow, and the book's mage-ai vulnerable example (e16a6496) no longer reads "function not found in graph" for its labelled function
+  - _Requirements: 2.2, 2.5_
+  - _Design: Amendment 14_
+  - _Depends: 2.7_
 
 - [ ] 3. Reading a run
 - [ ] 3.1 Three answers and a vote (P)
