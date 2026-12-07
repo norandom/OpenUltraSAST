@@ -385,3 +385,22 @@ Decided by the maintainer on 2026-12-07 (question menu), after the reviews of ta
       location that two of three answers agree on. The count of locations is shown beside it, with voted
       lines within ten lines of each other in one file merged into one. Task 5.1 builds this.
 
+Decided by the maintainer on 2026-12-07 (question menus), during and after the first E0 run:
+
+17. **After the first E0 run.**
+    - The image stamp that enters the Joern cache key covers the engine path only: the engine, the JDK
+      and the Python environment without this project's own package and driver code. The producer's own
+      modules are in the key by their content already. The driver code and the package get their own
+      digest, checked at start and written in the record, outside the cache key, so adding E1's code does
+      not void the rows E0 stored.
+    - E1 registers temperature 0.7 for every arm.
+    - The answer key also holds the answer store's module (`annotations/cache.py`), the family list
+      (`model/taxonomy.py`) and the source readers behind the tools (`preprocess`, `source`).
+    - A failed engine build or query that is deterministic on the closed inputs (the engine exits with
+      an error) is stored with its cause and exit status and served on the next run. A timeout is not
+      stored, and neither is a failure that depends on the machine (a memory limit). The diagnosis of the
+      first run decides which recorded failures are which.
+    - Both families read not ready in the first E0 run (access control 2 of 5, path 0 of 5). Before E1
+      and before the second run, each of the ten vulnerable examples and the failed engine sessions are
+      diagnosed, read-only and with no model call (task 4.3).
+

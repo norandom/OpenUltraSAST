@@ -113,6 +113,19 @@ by a green test.
   - Done when the E0 record is published with the book's digest, the readiness of each family is stated, and the second run started no engine and gave the same bytes
   - _Requirements: 5.2, 5.4, 5.5, 5.7_
 
+- [ ] 4.3 Diagnose the first E0 run
+  - For each of the ten vulnerable examples: why the trace reads "to be read" or the Joern answer is empty or failed, from the source at the labelled function and the recorded row; which misses are limits of the instrument as specified (sink in a callee, source is a parameter, call depth 0) and which need engine work
+  - For the failed engine sessions (engine exit 1, timeout): the cause of each, and whether it is deterministic on the closed inputs or depends on the machine
+  - No model call, both API keys unset, book only; no change to the producers in this task
+  - Done when a cause table per example and per failed session is written beside the E0 record and the maintainer has read it
+  - _Requirements: 5.2, 5.4, 5.5_
+  - _Design: Amendment 17_
+- [ ] 4.4 Stamp, stored failures and the second run
+  - The image stamp in the Joern cache key covers the engine path only; deterministic engine failures are stored, timeouts and machine-dependent failures are not (design.md Amendment 17)
+  - Then E0 twice on the final image; task 4.2 closes on that pair of runs
+  - _Requirements: 2.6, 5.7_
+  - _Depends: 4.3_
+
 - [ ] 5. E1, the baseline
 - [ ] 5.1 The E1 manifest and its refusals
   - One registered manifest: the book's digest, the three masks, model and version, three samples, the 10 USD ceiling, the mark; a second difference between arms, a reserved repository, or a missing registration refuses the run; the ceiling stops it and keeps its records; an arm with more than one instrument failure in ten is "not read"
@@ -345,4 +358,15 @@ by a green test.
   or checks a path, and a handler whose path arrives as a route parameter can at most read "dominance
   only". "No labelled row" would read measured and failed, not "not measured"; the candidate walk always
   adds the fix site, so it does not arise on this book.
+- 4.2, first run (2026-12-07, image stamp 5d2b29e0..., commit 79597db8, no network, no key): exit 0,
+  30 changes measured, wall 12347 s, 191 engine processes. Access control 2 of 5 covered (trace 2, Joern
+  1), path 0 of 5: both not ready. Trace "to be read" on 8 of 10 vulnerable examples; Joern empty on 7,
+  failed on 2 (trigger.dev timeout, langflow exit 1), present on 1 (mage-ai, a dominance answer, no
+  flow). Of 62 Joern rows: 39 stored, 9 `engine_exit_1` and 8 `engine_timeout` not stored, 4 language not
+  supported, 1 `ValueError`, 1 answered and not stored. The second run was stopped at 20 of 30 changes by
+  my error (I did not check the clock before stopping it); it had rebuilt every failed session at full
+  cost, so "the second run started no engine" cannot hold while failures are not stored. Task 4.2 stays
+  open. The record is kept outside the repository until the pair of runs is done.
+- For the driver's progress line: its seconds add the checkout, the rows, the trace and the engine times,
+  which overlap; the record and the report hold the parts and the wall time.
 
