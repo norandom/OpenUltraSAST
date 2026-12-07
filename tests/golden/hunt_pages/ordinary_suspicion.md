@@ -62,14 +62,26 @@ no findings
 
 ## Vote
 
-- app.py:12 access_control: named by 2 of 3 answers, counts
+- app.py:12: named by 2 of 3 answers, counts; families: access_control (2)
+- app.py:13: named by 2 of 3 answers, counts; families: access_control (2)
 
 ## Outcome
 
 - outcome: suspicion
-- why: the vote carries 1 location on an ordinary change
+- why: the vote carries 2 locations on an ordinary change
 
 ### Suspicion at app.py:12, access_control
+
+- trace: masked in this arm
+- engine_flows at app.py::helper, line 11:
+
+```text
+# app.py::helper
+flows: no source-to-sink path
+dominance: none
+```
+
+### Suspicion at app.py:13, access_control
 
 - trace: masked in this arm
 - engine_flows at app.py::helper, line 11:

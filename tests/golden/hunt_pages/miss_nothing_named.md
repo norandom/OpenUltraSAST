@@ -26,7 +26,9 @@ masked in this arm: the hunter did not receive it
 
 ### engine_flows (producer joern)
 
-195 bytes shown to the hunter for this change
+64 bytes shown to the hunter for this change
+
+state of the labelled function's annotation: empty
 
 #### app.py::download, line 5, labelled
 
@@ -44,12 +46,7 @@ masked in this arm: the hunter did not receive it
 
 ```text
 # app.py::download
-flows 1:
-source request.args.get("name") kind framework
-step 1 app.py:download:5
-sink open(full) file app.py line 8 method download
-sanitizers none
-sanitized no
+flows: no source-to-sink path
 dominance: none
 ```
 
@@ -57,13 +54,17 @@ dominance: none
 
 ### Answer 1, sample 0
 
-no findings
+failed: unparseable; the answer could not be parsed, so it names nothing
 
 ### Answer 2, sample 1
+
+hits the label: no
 
 no findings
 
 ### Answer 3, sample 2
+
+hits the label: no
 
 no findings
 
@@ -71,8 +72,13 @@ no findings
 
 the answers name no location
 
+The vote is the answers' agreement; it decides no hit (each answer is read against the label).
+
 ## Outcome
 
 - outcome: miss
-- cause: to be read
-- why: the hunter received an annotation of the labelled function, and the vote carries no location of the label's family and none at the label; the records do not decide between "annotation wrong" and "annotation right and not used", so a person sets the cause
+- annotation of the labelled function: empty (joern: empty, trace: masked)
+- answers that hit the label: none, 0 of 3 (2 needed)
+- answer-side cause: nothing named
+- why: samples 1 and 2 name no location
+- also holds: none

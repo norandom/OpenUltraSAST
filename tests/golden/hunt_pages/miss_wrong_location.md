@@ -1,12 +1,12 @@
-# fixture-path-1, arm C
+# fixture-path-1, arm A
 
 - book digest: fixture-book-digest
 - repository: fixture/app
 - base: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 - head: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 - kind: vulnerability
-- producers masked in this arm: trace
-- inputs the hunter received: callers, change_summary, def_use, engine_flows, entry_points, families, function_text, hunks, obligations, roles
+- producers masked in this arm: joern, trace
+- inputs the hunter received: callers, change_summary, def_use, entry_points, families, function_text, hunks, obligations, roles
 - run status: hunt_covered
 - spend: 0.0042 USD
 
@@ -26,58 +26,45 @@ masked in this arm: the hunter did not receive it
 
 ### engine_flows (producer joern)
 
-195 bytes shown to the hunter for this change
-
-#### app.py::download, line 5, labelled
-
-- ok: true
-- reason: none
-- version: 3
-- bytes_read: 2048
-- image_digest: sha256:fixture-image
-- joern_version: 4.0.1
-- exit_status: 0
-- startup_seconds: 12.5
-- query_seconds: 1.25
-- cache: hit
-- cache_key: fixture-key
-
-```text
-# app.py::download
-flows 1:
-source request.args.get("name") kind framework
-step 1 app.py:download:5
-sink open(full) file app.py line 8 method download
-sanitizers none
-sanitized no
-dominance: none
-```
+masked in this arm: the hunter did not receive it
 
 ## Answers
 
 ### Answer 1, sample 0
+
+hits the label: no
 
 - app.py:40 path, confidence 0.8; at the labelled location: no; family of the label: yes
   rationale: Another open.
 
 ### Answer 2, sample 1
 
+hits the label: no
+
 - app.py:40 path, confidence 0.8; at the labelled location: no; family of the label: yes
   rationale: Another open.
 
 ### Answer 3, sample 2
 
+hits the label: yes
+
+- app.py:40 path, confidence 0.8; at the labelled location: no; family of the label: yes
+  rationale: Another open.
 - app.py:6 path, confidence 0.8; at the labelled location: yes; family of the label: yes
   rationale: The name reaches open unchecked.
 
 ## Vote
 
-- app.py:6 path: named by 1 of 3 answers, does not count
-- app.py:40 path: named by 2 of 3 answers, counts
+- app.py:6: named by 1 of 3 answers, does not count; families: path (1)
+- app.py:40: named by 3 of 3 answers, counts; families: path (3)
+
+The vote is the answers' agreement; it decides no hit (each answer is read against the label).
 
 ## Outcome
 
 - outcome: miss
-- cause: wrong location
-- why: the vote carries path at app.py:40, and no location it carries lies within 10 lines of the labelled function
+- annotation of the labelled function: masked (joern: masked, trace: masked)
+- answers that hit the label: sample 2, 1 of 3 (2 needed)
+- answer-side cause: wrong location
+- why: samples 0, 1 and 2 name the label's family (path), and fewer than 2 of 3 name it at the labelled location
 - also holds: none

@@ -10,10 +10,12 @@ blocked and an attempt fails the test (`no_network`).
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import importlib
 import json
 import os
-import socket
 import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -22,8 +24,8 @@ import pydantic  # noqa: E402
 from dspy._vendor.lm15.serde import request_to_dict  # noqa: E402
 from dspy.clients.cache import Cache  # noqa: E402
 from dspy.clients.execution import PreparedCall, _canonical  # noqa: E402
-from dspy.lm15 import Message, Response, TextPart, Usage  # noqa: E402
 from dspy.utils.exceptions import LMServerError  # noqa: E402
+from hunt_sampling_fixtures import ScriptedEngine, no_network  # noqa: E402, F401  (no_network: an autouse fixture)
 
 from openultrasast.hunt import program as hp  # noqa: E402
 from openultrasast.hunt import runner, sampling, sampling_request  # noqa: E402
@@ -55,52 +57,6 @@ TEXT = {"app.py": ["def first():", "    pass", "", "", "def second(name):", "   
 def _answer(*locations):
     findings = [{"path": path, "line": line, "family": family} for path, line, family in locations]
     return f"[[ ## findings ## ]]\n{json.dumps(findings)}\n\n[[ ## completed ## ]]"
-
-
-class ScriptedEngine:
-    """A canonical DSPy engine that records every request it receives and answers each with the next script line.
-
-    A script line that is an exception is raised instead of answered."""
-
-    def __init__(self, script):
-        self.script = list(script)
-        self.requests = []
-
-    def complete(self, request):
-        self.requests.append(request)
-        line = self.script.pop(0)
-        if isinstance(line, Exception):
-            raise line
-        return Response(
-            id=f"resp-{len(self.requests)}",
-            model="deepseek-flash-2026-12",
-            message=Message.assistant([TextPart(line)]),
-            finish_reason="stop",
-            usage=Usage(input_tokens=1000, output_tokens=100, total_tokens=1100),
-        )
-
-
-@pytest.fixture(autouse=True)
-def no_network(monkeypatch):
-    """No test here reaches a network, and an attempt fails the test even when the code that made it caught the error.
-
-    Sockets refuse to resolve or connect, no API key is in the environment, and DSPy reads its model price map from
-    its package: `dspy/clients/model_metadata/__init__.py` `_load` (line 44) otherwise fetches the map from GitHub on
-    the first priced call or capability read of the process, catches the failure and falls back to the same snapshot.
-    """
-    attempts: list[object] = []
-
-    def refuse(*args, **kwargs):
-        attempts.append(args[1] if len(args) > 1 and isinstance(args[0], socket.socket) else args[:1])
-        raise OSError("network blocked in tests/test_hunt_sampling.py")
-
-    for owner, name in ((socket.socket, "connect"), (socket.socket, "connect_ex"), (socket, "create_connection"), (socket, "getaddrinfo")):
-        monkeypatch.setattr(owner, name, refuse)
-    for name in [name for name in os.environ if "API_KEY" in name.upper()]:
-        monkeypatch.delenv(name)
-    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
-    yield attempts
-    assert attempts == [], f"a test tried the network: {attempts}"
 
 
 @pytest.fixture(autouse=True)
@@ -312,6 +268,58 @@ def test_ask_refuses_a_predictor_config_that_sets_the_rollout_id(tmp_path, value
     with pytest.raises(ValueError, match="rollout_id"):
         _ask(engine, program, _inputs(program), FileStore(tmp_path / "store"))
     assert engine.requests == []
+
+
+# Settings whose effect the stored answer's key does not hold. Headers leave the digest with the credentials
+# (`sampling_request._CREDENTIALS`), so a header that changes the answer would be served under the key of a request
+# without it; more than one completion per call is several answers under one sample index.
+HEADERS = {"headers": {"X-Route": "fast"}, "extra_headers": {"X-Route": "fast"}}
+COMPLETIONS = {"n": 2, "num_generations": 2}
+
+
+@pytest.mark.parametrize("name", sorted(HEADERS))
+def test_ask_refuses_headers_on_the_model(tmp_path, name):
+    """A custom engine refuses headers itself (they are client settings), so the model here has none: were it asked,
+    the blocked network would fail the test as well."""
+    lm = dspy.LM(MODEL, cache=False, num_retries=0, temperature=0.0, max_tokens=64, **{name: HEADERS[name]})
+    program = hp.HuntProgram()
+    with dspy.context(lm=lm, adapter=dspy.ChatAdapter(use_json_adapter_fallback=False)), pytest.raises(ValueError, match=f"ask: .*{name}"):
+        sampling.ask(program, _inputs(program), store=FileStore(tmp_path / "store"))
+
+
+@pytest.mark.parametrize("name", sorted(COMPLETIONS))
+def test_ask_refuses_more_than_one_completion_per_call_on_the_model(tmp_path, name):
+    program, engine = hp.HuntProgram(), ScriptedEngine(THREE * 2)
+    with pytest.raises(ValueError, match=f"ask: .*{name}"):
+        _ask(engine, program, _inputs(program), FileStore(tmp_path / "store"), **{name: COMPLETIONS[name]})
+    assert engine.requests == []
+
+
+@pytest.mark.parametrize("name", sorted(COMPLETIONS))
+def test_ask_refuses_more_than_one_completion_per_call_in_a_predictor_config(tmp_path, name):
+    """A predictor's `config` is merged over the model's settings for its calls (`predict/predict.py` line 157)."""
+    program, engine = hp.HuntProgram(), ScriptedEngine(THREE * 2)
+    program.hunt.config = {name: COMPLETIONS[name]}
+    with pytest.raises(ValueError, match=f"ask: .*{name}"):
+        _ask(engine, program, _inputs(program), FileStore(tmp_path / "store"))
+    assert engine.requests == []
+
+
+@pytest.mark.parametrize("name", sorted(HEADERS))
+def test_ask_refuses_headers_in_a_predictor_config(tmp_path, name):
+    """With a custom engine DSPy itself refuses a header at the call, so this model has none (as above): the refusal
+    must be `ask`'s, before the request is prepared."""
+    lm = dspy.LM(MODEL, cache=False, num_retries=0, temperature=0.0, max_tokens=64)
+    program = hp.HuntProgram()
+    program.hunt.config = {name: HEADERS[name]}
+    with dspy.context(lm=lm, adapter=NO_FALLBACK), pytest.raises(ValueError, match=f"ask: .*{name}"):
+        sampling.ask(program, _inputs(program), store=FileStore(tmp_path / "store"))
+
+
+def test_ask_accepts_one_completion_per_call(tmp_path):
+    program, engine = hp.HuntProgram(), ScriptedEngine(THREE)
+    answers = _ask(engine, program, _inputs(program), FileStore(tmp_path / "store"), n=1)
+    assert len(engine.requests) == 3 and _lines(answers) == [[6], [9], []]
 
 
 # ---- a program with tools: every sample starts with a fresh record of what its tools read --------------------------
@@ -594,6 +602,110 @@ def test_no_credential_enters_a_digest_input():
     text = json.dumps(sampling_request.request_parts(program, _inputs(program), lm=lm), default=str)
     assert "placeholder-not-a-key" not in text and "placeholder-header" not in text
     assert "http://127.0.0.1:9/v1" in text
+
+
+# ---- parts of the key that no request shows: the adapter, the program, the code that decides what is stored ---------
+
+NO_FALLBACK = dspy.ChatAdapter(use_json_adapter_fallback=False)
+
+
+def _parts(program, adapter=NO_FALLBACK):
+    return sampling_request.request_parts(program, _inputs(program), lm=_lm(ScriptedEngine([])), adapter=adapter)
+
+
+def _differing(one, other):
+    return {name for name in one if one[name] != other[name]}
+
+
+def test_the_adapter_is_in_the_key_where_no_request_shows_it(tmp_path):
+    """The JSON fallback is a second request that the first does not show: switching it on changes no byte of the
+    first request and none of a predictor's static request, so only the `adapter` part keeps the two keys apart."""
+    program, store = hp.HuntProgram(), FileStore(tmp_path / "store")
+    assert _differing(_parts(program), _parts(program, dspy.ChatAdapter())) == {"adapter"}
+    _ask(ScriptedEngine(THREE), program, _inputs(program), store)
+    engine = ScriptedEngine(THREE)
+    with dspy.context(lm=_lm(engine), adapter=dspy.ChatAdapter()):
+        answers = sampling.ask(program, _inputs(program), store=store)
+    assert len(engine.requests) == 3 and [answer.source for answer in answers] == ["model"] * 3
+
+
+class Confident(hp.HuntProgram):
+    """The requests of `HuntProgram`, another answer: findings below a confidence of 0.9 are dropped."""
+
+    def forward(self, **inputs):
+        prediction = super().forward(**inputs)
+        findings = [finding for finding in prediction.findings if finding.get("confidence", 0.0) >= 0.9]
+        return dspy.Prediction(**{**prediction.toDict(), "findings": findings})
+
+
+def test_the_program_is_in_the_key_where_no_request_shows_it(tmp_path):
+    plain, confident, store = hp.HuntProgram(), Confident(), FileStore(tmp_path / "store")
+    assert _differing(_parts(plain), _parts(confident)) == {"program"}
+    _ask(ScriptedEngine(THREE), plain, _inputs(plain), store)
+    engine = ScriptedEngine(THREE)
+    answers = _ask(engine, confident, _inputs(confident), store)
+    assert len(engine.requests) == 3 and [answer.source for answer in answers] == ["model"] * 3
+    assert _lines(answers) == [[], [], []]  # the scripted findings carry the default confidence of 0.5
+
+
+# The modules whose code decides what a stored answer holds, by the maintainer's word of 2026-12-07 (task 3.4), listed
+# here on their own: the key must hold each. `hunter_tools` is the package-level module `program.py` imports.
+DECIDES_WHAT_IS_STORED = (
+    "openultrasast.hunt.program",
+    "openultrasast.hunter_tools",
+    "openultrasast.hunt.sampling",
+    "openultrasast.hunt.sampling_request",
+)
+
+
+def test_the_key_holds_the_digest_of_each_module_that_decides_what_is_stored():
+    expected = {}
+    for name in DECIDES_WHAT_IS_STORED:
+        data = Path(str(importlib.import_module(name).__file__)).read_bytes()
+        assert len(data) > 1000, name  # the instrument: the module's file was read, not an empty stand-in
+        expected[name] = hashlib.sha256(data).hexdigest()
+    assert _parts(hp.HuntProgram())["modules"] == expected
+
+
+@pytest.mark.parametrize("name", DECIDES_WHAT_IS_STORED)
+def test_an_edited_module_that_decides_what_is_stored_is_a_miss(tmp_path, monkeypatch, name):
+    """One more line in one module, read through the key's own reader: no file is edited."""
+    store, program = FileStore(tmp_path / "store"), hp.HuntProgram()
+    first = _ask(ScriptedEngine(THREE), program, _inputs(program), store)
+    unedited = sampling_request._module_bytes
+
+    def edited(module):
+        return unedited(module) + (b"\n# edited: the same module with one more line\n" if module == name else b"")
+
+    monkeypatch.setattr(sampling_request, "_module_bytes", edited)
+    engine = ScriptedEngine(THREE)
+    second = _ask(engine, program, _inputs(program), store)
+    assert len(engine.requests) == 3 and [answer.source for answer in second] == ["model"] * 3
+    assert second[0].request_digest != first[0].request_digest
+
+
+def test_with_the_default_adapter_the_json_fallback_is_asked_under_the_samples_index(tmp_path):
+    """DSPy's default adapter (`settings.adapter` unset) is a ChatAdapter with the JSON fallback on, as is the adapter
+    `ousast-hunt` configures (`cli.py`, `dspy.ChatAdapter()`): an answer the chat format cannot parse is asked again as
+    JSON. The fallback carries the sample's rollout id, so a later run on the same DSPy cache reads both calls of that
+    sample from it; and the key is not the key with the fallback off. The adapter is unset here explicitly: other
+    tests configure one for the whole process."""
+    program = hp.HuntProgram()
+    fallback = json.dumps({"findings": [{"path": "app.py", "line": 7, "family": "path"}]})
+    engine = ScriptedEngine([_answer(A6), "not the chat format", fallback, _answer()])
+    with dspy.context(lm=_lm(engine), adapter=None):
+        assert dspy.settings.adapter is None
+        answers = sampling.ask(program, _inputs(program), store=FileStore(tmp_path / "store"))
+    assert len(engine.requests) == 4
+    assert _lines(answers) == [[6], [7], []] and [answer.failed for answer in answers] == [False] * 3
+    assert [answer.calls for answer in answers] == [1, 2, 1]
+    assert request_to_dict(engine.requests[1]) != request_to_dict(engine.requests[2])  # the fallback is another request
+    assert answers[0].request_digest != sampling.request_digest(program, _inputs(program), lm=_lm(ScriptedEngine([])), adapter=NO_FALLBACK)
+    silent = ScriptedEngine([])
+    with dspy.context(lm=_lm(silent), adapter=None):
+        again = sampling.ask(program, _inputs(program))
+    assert silent.requests == [] and _lines(again) == _lines(answers)
+    assert [answer.dspy_cache_hits for answer in again] == [1, 2, 1]
 
 
 # ---- failed answers --------------------------------------------------------------------------------------------

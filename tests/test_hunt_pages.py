@@ -1,22 +1,27 @@
-"""One page per example (task 3.2, Requirements 3.1 to 3.4; design.md "Pages").
+"""One page per example (tasks 3.2 and 3.4, Requirements 3.1 to 3.4, 4.7, 6.3; design.md "Pages", Amendment 15).
 
 A page is a pure function of stored records: the book example, the table rows of its change, the run record, the
-answers and the vote. No engine, no model, no clock. The pages are compared byte for byte with the goldens under
-`tests/golden/hunt_pages/`; a golden is the format, so a change of format is a change of a golden, read by a person.
+answers `sampling.ask` returned (filled in by `pages.page_inputs`, with `sampling.vote` over them) and the state of
+the labelled function's annotation per producer. No engine, no model, no clock. The pages are compared byte for byte
+with the goldens under `tests/golden/hunt_pages/`; a golden is the format, so a change of format is a change of a
+golden, read by a person. Every test here runs with sockets blocked (`no_network`).
 """
 
 from __future__ import annotations
 
+import json
 import random
 from pathlib import Path
 
 import pytest
 
-pytest.importorskip("dspy")
+dspy = pytest.importorskip("dspy")
 
-from openultrasast.hunt import pages  # noqa: E402
+from hunt_sampling_fixtures import ScriptedEngine, no_network  # noqa: E402, F401  (no_network: an autouse fixture)
+
+from openultrasast.hunt import pages, sampling  # noqa: E402
 from openultrasast.hunt import program as hp  # noqa: E402
-from openultrasast.hunt.pages import Answer, ExampleRun, VotedLocation  # noqa: E402
+from openultrasast.hunt.pages import ExampleRun  # noqa: E402
 
 GOLDEN = Path(__file__).parent / "golden" / "hunt_pages"
 DIGEST = "fixture-book-digest"
@@ -133,155 +138,305 @@ def _finding(line, family, rationale="", path="app.py", confidence=0.8):
     return {"path": path, "line": line, "family": family, "confidence": confidence, "rationale": rationale}
 
 
-def _answers(*findings_per_sample):
-    return tuple(Answer(sample=index, findings=tuple(findings)) for index, findings in enumerate(findings_per_sample))
+def _asked(*per_sample):
+    """Answers in the shape `sampling.ask` returns them: per sample a list of findings, or the failure code of a failed
+    sample (a failed answer names nothing, as `sampling._failed` makes it)."""
+    asked = []
+    for sample, said in enumerate(per_sample):
+        failure = said if isinstance(said, str) else None
+        findings = [] if failure else list(said)
+        asked.append({"sample": sample, "findings": findings, "failed": failure is not None, "failure": failure})
+    return asked
 
 
-def _run(change=LABEL, rows=None, mask=("trace",), answers=None, vote=(), arm="C", **record):
+def _states(mask, trace="present", joern="present"):
+    """The state of the labelled function's annotation per producer, as the caller hands it in (task 4.1 decides it)."""
+    return {"trace": "masked" if "trace" in mask else trace, "joern": "masked" if "joern" in mask else joern}
+
+
+def _run(change=LABEL, rows=None, mask=("trace",), said=((), (), ()), arm="C", annotation=None, **record):
+    inputs = pages.page_inputs(_asked(*said))
+    if annotation is None:
+        annotation = _states(mask) if change["kind"] == "vulnerability" else {}
     return ExampleRun(
         arm=arm,
         book_digest=DIGEST,
         change=change,
         rows=tuple(rows if rows is not None else (_download(),)),
         record=_record(change, mask, **record),
-        answers=answers if answers is not None else _answers((), (), ()),
-        vote=tuple(vote),
+        answers=inputs.answers,
+        vote=inputs.vote,
+        annotation=annotation,
     )
 
 
 AT_LABEL = _finding(6, "path", "The name reaches open unchecked.")
 ELSEWHERE = _finding(40, "path", "Another open.")
+EMPTY_JOERN = _joern_ok(flows=(), dominance=())  # "no source-to-sink path" beside an empty dominance list
 
-# One run per golden page: the name of the golden, the run, and the outcome and cause the records decide.
+# One run per golden page: the run, and the outcome, the answer-side cause and the annotation state it reads.
 CASES = {
-    "hit": (
-        _run(
-            answers=_answers([AT_LABEL], [AT_LABEL], []),
-            vote=[VotedLocation("app.py", 6, "path", agreeing=2, samples=3, counts=True)],
-        ),
-        "hit",
-        None,
-    ),
-    "miss_no_annotation": (
-        _run(
-            rows=(_download(joern=_joern_failed("source could not be read", UNREADABLE)),),
-            answers=_answers([_finding(6, "access_control")], [], [_finding(6, "access_control")]),
-            vote=[VotedLocation("app.py", 6, "access_control", agreeing=2, samples=3, counts=True)],
-        ),
-        "miss",
-        "no annotation",
-    ),
-    "miss_no_annotation_masked": (
-        _run(
-            mask=("joern", "trace"),
-            arm="A",
-            answers=_answers([ELSEWHERE], [ELSEWHERE], [ELSEWHERE]),
-            vote=[VotedLocation("app.py", 40, "path", agreeing=3, samples=3, counts=True)],
-        ),
-        "miss",
-        "no annotation",
-    ),
+    "hit": (_run(said=([AT_LABEL], [AT_LABEL], [])), "hit", None, "present"),
     "miss_wrong_family": (
         _run(
-            answers=_answers([_finding(7, "access_control")], [_finding(6, "access_control")], []),
-            vote=[VotedLocation("app.py", 6, "access_control", agreeing=2, samples=3, counts=True)],
+            rows=(_download(joern=_joern_failed("source could not be read", UNREADABLE)),),
+            said=([_finding(6, "access_control")], "APIConnectionError", [_finding(7, "access_control")]),
+            annotation=_states(("trace",), joern="failed"),
         ),
         "miss",
         "wrong family",
+        "failed",
     ),
     "miss_wrong_location": (
-        _run(
-            answers=_answers([ELSEWHERE], [ELSEWHERE], [AT_LABEL]),
-            vote=[
-                VotedLocation("app.py", 6, "path", agreeing=1, samples=3, counts=False),
-                VotedLocation("app.py", 40, "path", agreeing=2, samples=3, counts=True),
-            ],
-        ),
+        _run(mask=("joern", "trace"), arm="A", said=([ELSEWHERE], [ELSEWHERE], [ELSEWHERE, AT_LABEL])),
         "miss",
         "wrong location",
+        "masked",
     ),
-    "to_be_read_nothing_named": (_run(), "miss", "to be read"),
-    "to_be_read_vote_did_not_carry": (
-        _run(
-            answers=_answers([AT_LABEL], [_finding(40, "access_control")], []),
-            vote=[
-                VotedLocation("app.py", 6, "path", agreeing=1, samples=3, counts=False),
-                VotedLocation("app.py", 40, "access_control", agreeing=1, samples=3, counts=False),
-            ],
-        ),
+    "miss_nothing_named": (
+        _run(rows=(_download(joern=EMPTY_JOERN),), said=("unparseable", [], []), annotation=_states(("trace",), joern="empty")),
         "miss",
-        "to be read",
+        "nothing named",
+        "empty",
     ),
+    "miss_to_be_read": (_run(said=([AT_LABEL], [_finding(40, "access_control")], [])), "miss", "to be read", "present"),
     "ordinary_suspicion": (
         _run(
             change=ORDINARY,
             rows=(_row(*HELPER, _joern_ok(flows=(), dominance=()), _trace("no entry recognised")),),
-            answers=_answers([_finding(12, "access_control", "No check.")], [_finding(13, "access_control")], []),
-            vote=[VotedLocation("app.py", 12, "access_control", agreeing=2, samples=3, counts=True)],
+            said=([_finding(12, "access_control", "No check.")], [_finding(13, "access_control")], []),
         ),
         "suspicion",
+        None,
         None,
     ),
     "ordinary_no_suspicion": (
         _run(change=ORDINARY, rows=(_row(*HELPER, _joern_ok(flows=(), dominance=()), _trace("no entry recognised")),)),
         "no suspicion",
         None,
+        None,
     ),
-    "instrument_failure": (_run(status="instrument_failure", failure="head_mismatch", answers=()), "instrument failure", None),
+    "instrument_failure": (_run(status="instrument_failure", failure="head_mismatch", said=()), "instrument failure", None, None),
+    "instrument_failure_failed_answers": (
+        _run(said=("RateLimitError", "unparseable", [AT_LABEL])),
+        "instrument failure",
+        None,
+        None,
+    ),
 }
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
-def test_the_records_decide_the_outcome_and_the_cause(name):
-    run, outcome, cause = CASES[name]
+def test_the_records_decide_the_outcome_the_answer_side_cause_and_the_annotation_state(name):
+    run, outcome, cause, annotation = CASES[name]
     verdict = pages.decide(run)
-    assert (verdict.outcome, verdict.cause) == (outcome, cause)
+    assert (verdict.outcome, verdict.cause, verdict.annotation) == (outcome, cause, annotation)
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_the_page_matches_its_golden(name):
-    run, _, _ = CASES[name]
+    run = CASES[name][0]
     assert pages.render_page(run) == (GOLDEN / f"{name}.md").read_text(encoding="utf-8")
 
 
-def test_the_decided_causes_are_checked_in_the_order_of_the_list():
-    """A failed annotation and an answer of the wrong family at the label: "no annotation" is set, the other is kept."""
-    verdict = pages.decide(CASES["miss_no_annotation"][0])
-    assert (verdict.cause, verdict.also) == ("no annotation", ("wrong family",))
-    masked = pages.decide(CASES["miss_no_annotation_masked"][0])
-    assert (masked.cause, masked.also) == ("no annotation", ("wrong location",))
+def test_the_goldens_show_every_annotation_state_and_every_answer_side_cause():
+    misses = [(cause, annotation) for _, outcome, cause, annotation in CASES.values() if outcome == "miss"]
+    assert {annotation for _, annotation in misses} == set(pages.ANNOTATION_STATES)
+    assert {cause for cause, _ in misses} == {*pages.ANSWER_CAUSES, pages.TO_BE_READ}
 
 
-def test_a_cause_statement_in_place_of_a_trace_is_no_annotation():
-    run = _run(rows=(_download(trace=_trace("no entry recognised")),), mask=("joern",), arm="B")
-    assert (pages.decide(run).outcome, pages.decide(run).cause) == ("miss", "no annotation")
+# ---- the hit rule (Amendment 15): two of three answers each hit the label by the metric's rule -------------------
+
+LABEL_AT_15 = {"case_id": "at-15", "kind": "vulnerability", "family": "path", "path": "app.py", "function": "f",
+               "files": [{"path": "app.py", "head_lines": [[15, 15]]}]}  # fmt: skip
 
 
-def test_no_path_with_a_dominance_answer_is_an_annotation_and_not_no_annotation():
-    """design.md: "no source-to-sink path" is the result of a query that ran; the person reads such a miss."""
-    run = _run(rows=(_download(joern=_joern_ok(flows=(), dominance=())),))
-    assert pages.decide(run).cause == "to be read"
+def _at(*lines, family="path"):
+    return [_finding(line, family) for line in lines]
 
 
-def test_a_labelled_function_without_a_row_is_no_annotation():
-    run = _run(rows=(_row("app.py", 30, "helper", [28, 33], _joern_ok(), _trace([TRACE])),))
-    assert pages.decide(run).cause == "no annotation"
+# name -> (answers, found by the hit rule, the lines the vote counts): the cases where agreement and the label disagree.
+HIT_RULE = {
+    "around-the-label-and-apart": ((_at(6), _at(24), []), True, []),
+    "agree-away-from-the-label": ((_at(40), _at(42), []), False, [40, 42]),
+    "chain-through-the-label": ((_at(5), _at(15), _at(25)), True, [5, 15, 25]),
+    "chain-beside-the-label": ((_at(26), _at(36), _at(46)), False, [26, 36, 46]),
+    "agree-at-the-label-in-another-family": ((_at(15, family="access_control"), _at(16, family="access_control"), []), False, [15, 16]),
+    "one-answer-names-the-label-twice": ((_at(14, 16), [], []), False, []),
+    "two-hits-beside-a-failed-answer": ((_at(15), "RateLimitError", _at(20)), True, [15, 20]),
+    "eleven-lines-off-is-not-a-hit": ((_at(4), _at(26), _at(4)), False, [4]),
+}
 
 
-def test_the_two_causes_that_need_a_person_are_counted_apart():
-    verdicts = [pages.decide(run) for run, _, _ in CASES.values()]
+@pytest.mark.parametrize("name", HIT_RULE)
+def test_the_hit_rule_and_the_vote_where_they_disagree(name):
+    said, found, counted = HIT_RULE[name]
+    asked = _asked(*said)
+    assert sampling.found(LABEL_AT_15, asked) is found
+    assert [location.line for location in sampling.vote(asked).counted] == counted
+    run = _run(change=LABEL_AT_15, rows=(), mask=("joern", "trace"), arm="A", said=said)
+    assert (pages.decide(run).outcome == "hit") is found
+
+
+def test_an_answer_hits_by_the_metrics_rule_including_the_labelled_function():
+    """The metric's location rule holds a finding inside the labelled function's lines as at the label."""
+    asked = _asked(_at(9), _at(4), [])
+    assert sampling.hits(LABEL, asked) == (0, 1) and sampling.found(LABEL, asked)
+
+
+# ---- the two columns of a miss ---------------------------------------------------------------------------------
+
+
+def test_the_answer_side_causes_are_checked_in_the_order_of_the_list():
+    """Two answers name the labelled location in another family and the label's family elsewhere: both hold."""
+    both = [_finding(6, "access_control"), _finding(40, "path")]
+    verdict = pages.decide(_run(said=(both, both, [])))
+    assert (verdict.cause, verdict.also) == ("wrong family", ("wrong location",))
+
+
+@pytest.mark.parametrize("state", ["empty", "failed", "masked"])
+def test_a_miss_without_a_present_annotation_is_not_to_be_read_when_its_answers_decide(state):
+    """Amendment 15: an empty annotation is its own state, so a miss on it is never "to be read" for lack of a
+    cause; the answers that name nothing read "nothing named" whatever the annotation's state."""
+    mask = ("joern", "trace") if state == "masked" else ("trace",)
+    rows = (_download(joern=EMPTY_JOERN),)
+    verdict = pages.decide(_run(rows=rows, mask=mask, annotation=_states(mask, joern=state)))
+    assert (verdict.outcome, verdict.cause, verdict.annotation) == ("miss", "nothing named", state)
+
+
+def test_answers_that_decide_nothing_are_read_by_a_person_and_only_a_present_annotation_asks_about_the_annotation():
+    said = ([AT_LABEL], [_finding(40, "access_control")], [])
+    present = pages.decide(_run(said=said))
+    empty = pages.decide(_run(rows=(_download(joern=EMPTY_JOERN),), said=said, annotation=_states(("trace",), joern="empty")))
+    assert (present.cause, empty.cause) == ("to be read", "to be read")
+    assert "annotation wrong" in present.why and "annotation wrong" not in empty.why
+
+
+def test_the_annotation_state_is_taken_as_given_and_never_decided_by_the_page():
+    """The page has no rule of its own for the state: the same rows read as the state they are handed."""
+    rows = (_download(joern=EMPTY_JOERN),)
+    for state in ("present", "empty", "failed"):
+        assert pages.decide(_run(rows=rows, annotation=_states(("trace",), joern=state))).annotation == state
+
+
+@pytest.mark.parametrize(
+    "trace, joern, overall",
+    [("present", "failed", "present"), ("empty", "failed", "failed"), ("empty", "empty", "empty"), ("failed", "present", "present")],
+)
+def test_an_arm_that_shows_both_annotations_reads_one_state_and_never_hides_a_failure_behind_an_empty_answer(trace, joern, overall):
+    run = _run(mask=(), arm="full", annotation={"trace": trace, "joern": joern})
+    assert pages.decide(run).annotation == overall
+
+
+@pytest.mark.parametrize(
+    "annotation, match",
+    [
+        ({"trace": "masked", "joern": "masked"}, "joern"),
+        ({"trace": "present", "joern": "present"}, "trace"),
+        ({"trace": "masked"}, "joern"),
+        ({"trace": "masked", "joern": "covered"}, "covered"),
+    ],
+    ids=["shown-input-read-as-masked", "masked-input-read-as-present", "state-missing", "not-a-state"],
+)
+def test_a_page_refuses_an_annotation_state_that_is_not_of_its_arm(annotation, match):
+    with pytest.raises(ValueError, match=match):
+        pages.decide(_run(annotation=annotation))
+
+
+def test_the_tally_keeps_both_columns():
+    verdicts = [pages.decide(case[0]) for case in CASES.values()]
     assert pages.tally(verdicts) == {
+        "examples": 9,
         "hit": 1,
-        "miss: no annotation": 2,
         "miss: wrong family": 1,
         "miss: wrong location": 1,
+        "miss: nothing named": 1,
         "miss: annotation wrong": 0,
         "miss: annotation right and not used": 0,
-        "miss: to be read": 2,
+        "miss: to be read": 1,
+        "miss, annotation present": 1,
+        "miss, annotation empty": 1,
+        "miss, annotation failed": 1,
+        "miss, annotation masked": 1,
         "ordinary: suspicion": 1,
         "ordinary: no suspicion": 1,
-        "instrument failure": 1,
+        "instrument failure": 2,
     }
+
+
+# ---- failed answers --------------------------------------------------------------------------------------------
+
+
+def test_a_failed_answer_is_shown_failed_with_its_code_and_never_as_no_findings():
+    page = pages.render_page(CASES["miss_wrong_family"][0])
+    answer = page.split("### Answer 2, sample 1\n\n", 1)[1].split("###", 1)[0]
+    assert "failed: APIConnectionError" in answer and "no findings" not in answer
+    unparseable = pages.render_page(CASES["miss_nothing_named"][0]).split("### Answer 1, sample 0\n\n", 1)[1].split("###", 1)[0]
+    assert "failed: unparseable" in unparseable and "no findings" not in unparseable
+
+
+@pytest.mark.parametrize("change", [LABEL, ORDINARY], ids=["vulnerable", "ordinary"])
+def test_two_failed_answers_of_three_are_an_instrument_failure_shown_and_not_scored(change):
+    rows = (_download(),) if change is LABEL else (_row(*HELPER, _joern_ok(), _trace([TRACE])),)
+    run = _run(change=change, rows=rows, said=("RateLimitError", [_finding(12, "path")], "unparseable"))
+    verdict = pages.decide(run)
+    assert (verdict.outcome, verdict.cause, verdict.annotation) == ("instrument failure", None, None)
+    assert "2 of 3 answers failed" in verdict.why
+    counts = pages.tally([verdict])
+    assert counts["instrument failure"] == 1 and counts["examples"] == 1
+    assert sum(value for key, value in counts.items() if key not in ("instrument failure", "examples")) == 0
+    page = pages.render_page(run)
+    assert "failed: RateLimitError" in page and "app.py:12" in page  # shown: the answers and the vote stay on the page
+
+
+def test_one_failed_answer_of_three_is_scored():
+    verdict = pages.decide(_run(said=([AT_LABEL], "RateLimitError", [AT_LABEL])))
+    assert verdict.outcome == "hit" and verdict.hits == (0, 2)
+
+
+# ---- the vote on the page --------------------------------------------------------------------------------------
+
+
+def test_a_voted_location_shows_every_family_its_answers_named():
+    run = _run(said=([_finding(6, "path")], [_finding(7, "access_control")], []))
+    (first, second) = run.vote
+    assert (first.line, first.families, first.agreeing, first.counts) == (6, (("access_control", 1), ("path", 1)), 2, True)
+    assert "- app.py:6: named by 2 of 3 answers, counts; families: access_control (1), path (1)" in pages.render_page(run)
+
+
+def test_the_page_inputs_are_ask_and_vote_without_a_second_rule(tmp_path):
+    """The page is filled from what `sampling.ask` returns, and its vote is `sampling.vote` over those answers."""
+    program = hp.HuntProgram(mask=["trace"])
+    inputs = hp.render_rows(LABEL, (_download(),), {}, mask=program.mask)
+    script = [_chat(AT_LABEL), RuntimeError("provider said sk-secret"), _chat(_finding(8, "path"))]
+    engine = ScriptedEngine(script)
+    lm = dspy.LM("openai/deepseek-flash", engine=engine, cache=False, temperature=0.0, max_tokens=512, num_retries=0)
+    with dspy.context(lm=lm, adapter=dspy.ChatAdapter(use_json_adapter_fallback=False)):
+        asked = sampling.ask(program, inputs)
+    filled = pages.page_inputs(asked)
+    result = sampling.vote(asked)
+    assert len(engine.requests) == 3
+    code = asked[1].failure  # the type of the error DSPy raised for the provider's (it wraps it), as `ask` kept it
+    assert code and "sk-secret" not in code
+    assert [(answer.sample, answer.failed, answer.failure) for answer in filled.answers] == [
+        (0, False, None),
+        (1, True, code),
+        (2, False, None),
+    ]
+    assert [(location.path, location.line, location.agreeing, location.counts, location.families) for location in filled.vote] == [
+        (location.path, location.line, len(location.answers), location.counts, location.families) for location in result.locations
+    ]
+    run = ExampleRun("C", DIGEST, LABEL, (_download(),), _record(LABEL, ("trace",)), filled.answers, filled.vote, _states(("trace",)))
+    verdict = pages.decide(run)
+    assert verdict.outcome == "hit" and sampling.found(LABEL, asked) and verdict.hits == sampling.hits(LABEL, asked)
+    assert f"failed: {code}" in pages.render_page(run) and "sk-secret" not in pages.render_page(run)
+
+
+def _chat(*findings):
+    return f"[[ ## findings ## ]]\n{json.dumps(list(findings))}\n\n[[ ## completed ## ]]"
+
+
+# ---- unchanged from task 3.2 -----------------------------------------------------------------------------------
 
 
 def test_the_byte_count_is_of_the_text_the_hunter_received_in_this_arm():
@@ -291,7 +446,7 @@ def test_the_byte_count_is_of_the_text_the_hunter_received_in_this_arm():
 
 
 def test_a_raw_reason_shows_its_code_only_and_no_host_path():
-    page = pages.render_page(CASES["miss_no_annotation"][0])
+    page = pages.render_page(CASES["miss_wrong_family"][0])
     assert "source_unreadable" in page
     assert "/home/" not in page
     assert "Permission denied" not in page
@@ -313,3 +468,10 @@ def test_a_page_refuses_a_record_whose_inputs_are_not_those_of_its_mask():
     other_arm = ExampleRun(**{**run.__dict__, "record": {**run.record, "inputs_present": _record(LABEL, ("joern",))["inputs_present"]}})
     with pytest.raises(ValueError, match="inputs"):
         pages.render_page(other_arm)
+
+
+def test_an_annotation_text_with_backticks_keeps_its_fence():
+    """A fence is longer than any run of backticks in the text it holds, so the text cannot close it."""
+    flow = FLOW + "\nnote ```quoted``` and ````four````"
+    page = pages.render_page(_run(rows=(_download(joern=_joern_ok(flows=(flow,))),)))
+    assert "`````text\n" in page and "note ```quoted``` and ````four````" in page

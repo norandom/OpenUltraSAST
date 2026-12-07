@@ -28,7 +28,7 @@ none: the run failed before the hunter was asked
 
 ## Vote
 
-the answers name no location
+none: the run failed before the hunter was asked
 
 ## Outcome
 

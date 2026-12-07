@@ -85,7 +85,7 @@ by a green test.
   - Done when golden pages on fixtures match for a hit, each decidable miss cause, and an ordinary change that drew a suspicion
   - _Requirements: 3.1, 3.2, 3.3, 3.4_
   - _Boundary: hunt/pages.py_
-- [ ] 3.4 Answers, vote and page joined
+- [x] 3.4 Answers, vote and page joined
   - An example is found when at least two of its three answers hit the label by the existing metric rule (requirement 6.3 word for word); the vote stays as the agreement view on the page and counts suspicions on ordinary changes; a voted location shows every family its answers named
   - The annotation of the labelled function has one of four states in every arm: present, empty (the engine ran and found nothing), failed, masked; a miss also carries its answer-side cause (wrong family, wrong location, nothing named, to be read) in every arm, arm A included; the tally keeps both columns
   - An example with two or more failed answers of three is an instrument failure: shown, counted apart, not scored, and counted toward the rule of requirement 4.7; a failed answer is shown as failed with its code, never as "no findings"
@@ -302,4 +302,20 @@ by a green test.
   not show whether a higher temperature spreads the answers of a hunt; that is still to be read from E1.
   The model reasons before it answers: 18 to 21 reasoning tokens were billed beyond `max_tokens` 16, so a
   token cap does not bound the cost of a call on this model.
+- 3.4 (2026-12-07): approved on the first review. `pages.page_inputs(predictions)` fills the page from
+  what `sampling.ask` returns; `sampling.found` applies the metric's rule to each answer (two of three);
+  the vote is the agreement view. The page takes the annotation state per producer as given and refuses a
+  "masked" that does not fit the arm; the rule for the state is `hunt/annotation_state.py` (task 4.1). The
+  answer key holds the digest of `hunt/program.py`, `hunter_tools.py`, `hunt/sampling.py`,
+  `hunt/sampling_request.py` (and the split-off vote module), so every answer stored before is void.
+- 3.4, to do in 5.1: check the given state against `annotation_state.labelled_state(rows)` and pass
+  "masked" for the producers the arm's mask drops; one shared constant for the order of states; read the
+  module bytes of the answer key once at import, not at each `ask` (a live-mounted source edited during a
+  run would otherwise key old code's answers under the new digest).
+- 3.4, open for the maintainer: (a) the vote counts each named line as a location, so answers at lines 12
+  and 13 of an ordinary change are two suspicions (so since 3.1); E1 reports suspicions per ordinary
+  change; (b) a miss whose answers decide nothing reads answer-side "to be read" in every annotation
+  state, and the tally does not split those by state; (c) on the answer path but not in the key:
+  `annotations/cache.py` (stored body), `model/taxonomy.FAMILY_IDS`, `preprocess`/`source` behind the
+  tools.
 

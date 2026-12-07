@@ -25,13 +25,23 @@ with its own `config`). Beside those: the inputs as passed, the loop bounds, the
 fallback is a second request the first does not show), the program's class, the checkout the tools read (named by
 the caller: repository and head), and the DSPy version that formats and converts. The mask is not a part: two arms
 that render the same bytes ask the same question.
+
+No request shows our own code that turns a model's text into the stored answer: the program's answer check
+(`program.check`), its tools, how `ask` reads and keeps an answer, and this digest. So the digest also holds the
+digest of each module that decides what is stored (`modules`, `ANSWER_CODE_MODULES`, by the maintainer's word of
+2026-12-07, task 3.4): `hunt/program.py`, `hunter_tools.py` (the package-level module the tools call), `hunt/sampling.py`
+and this module, read from where the interpreter loaded them each time a digest is taken, as `annotations/cache_key.py`
+keys the Joern producer's modules. An edit of any of them voids every stored answer. Reading the stored answers
+(`sampling_vote`, the pages) decides nothing that is stored and is not a part.
 """
 
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import dspy
@@ -43,6 +53,13 @@ _CREDENTIALS = frozenset({"api_key", "headers", "extra_headers", "azure_ad_token
 # The sample index: the answer key holds it (`sampling.rollout_id_for`); the question is the same for every sample.
 _SAMPLE_INDEX = "rollout_id"
 _PLACEHOLDER = "..."
+# The modules whose code decides what a stored answer holds (module docstring), by module name.
+ANSWER_CODE_MODULES = (
+    "openultrasast.hunt.program",
+    "openultrasast.hunter_tools",
+    "openultrasast.hunt.sampling",
+    "openultrasast.hunt.sampling_request",
+)
 
 
 def _plain(value: object) -> Any:
@@ -147,6 +164,16 @@ def _adapter(adapter: Any) -> dict[str, Any]:
     return {"class": f"{type(adapter).__module__}.{type(adapter).__qualname__}", "settings": settings}
 
 
+def _module_bytes(name: str) -> bytes:
+    """The bytes of a loaded module's file, read now from where the interpreter loaded it (its `__file__`)."""
+    return Path(str(importlib.import_module(name).__file__)).read_bytes()
+
+
+def module_digests() -> dict[str, str]:
+    """The digest of each module that decides what a stored answer holds, by module name."""
+    return {name: hashlib.sha256(_module_bytes(name)).hexdigest() for name in ANSWER_CODE_MODULES}
+
+
 def loops(program: dspy.Module) -> list[tuple[str, int]]:
     return [(name, module.max_iters) for name, module in program.named_sub_modules() if isinstance(module, dspy.ReAct)]
 
@@ -165,6 +192,7 @@ def request_parts(
         "program": f"{type(program).__module__}.{type(program).__qualname__}",
         "checkout": checkout,
         "dspy": dspy.__version__,
+        "modules": module_digests(),
     }
 
 

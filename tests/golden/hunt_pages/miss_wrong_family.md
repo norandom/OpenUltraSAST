@@ -26,54 +26,59 @@ masked in this arm: the hunter did not receive it
 
 ### engine_flows (producer joern)
 
-195 bytes shown to the hunter for this change
+62 bytes shown to the hunter for this change
+
+state of the labelled function's annotation: failed
 
 #### app.py::download, line 5, labelled
 
-- ok: true
-- reason: none
+- ok: false
+- reason: source_unreadable (the rest of the reason is in the stored row)
 - version: 3
-- bytes_read: 2048
+- bytes_read: 0
 - image_digest: sha256:fixture-image
 - joern_version: 4.0.1
-- exit_status: 0
-- startup_seconds: 12.5
-- query_seconds: 1.25
-- cache: hit
-- cache_key: fixture-key
+- exit_status: none
+- startup_seconds: 0.0
+- query_seconds: 0.0
+- cache: unreadable
+- cache_key: none
 
 ```text
 # app.py::download
-flows 1:
-source request.args.get("name") kind framework
-step 1 app.py:download:5
-sink open(full) file app.py line 8 method download
-sanitizers none
-sanitized no
-dominance: none
+annotation failed: source could not be read
 ```
 
 ## Answers
 
 ### Answer 1, sample 0
 
-- app.py:7 access_control, confidence 0.8; at the labelled location: yes; family of the label: no
-
-### Answer 2, sample 1
+hits the label: no
 
 - app.py:6 access_control, confidence 0.8; at the labelled location: yes; family of the label: no
 
+### Answer 2, sample 1
+
+failed: APIConnectionError; the call gave no answer, so it names nothing
+
 ### Answer 3, sample 2
 
-no findings
+hits the label: no
+
+- app.py:7 access_control, confidence 0.8; at the labelled location: yes; family of the label: no
 
 ## Vote
 
-- app.py:6 access_control: named by 2 of 3 answers, counts
+- app.py:6: named by 2 of 3 answers, counts; families: access_control (2)
+- app.py:7: named by 2 of 3 answers, counts; families: access_control (2)
+
+The vote is the answers' agreement; it decides no hit (each answer is read against the label).
 
 ## Outcome
 
 - outcome: miss
-- cause: wrong family
-- why: the vote carries app.py:6 at the labelled location as access_control, not path
+- annotation of the labelled function: failed (joern: failed, trace: masked)
+- answers that hit the label: none, 0 of 3 (2 needed)
+- answer-side cause: wrong family
+- why: samples 0 and 2 name the labelled location, and fewer than 2 of 3 name it with the label's family (path)
 - also holds: none

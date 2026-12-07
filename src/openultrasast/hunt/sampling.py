@@ -1,6 +1,8 @@
-"""Three answers to one question, and the vote over them (design.md "Sampling", Amendment 1; Requirement 6.3).
+"""Three answers to one question, and the vote over them (design.md "Sampling", Amendments 1 and 15; Requirement 6.3).
 
-`ask` asks a program k times, each with its own sample index, and keeps every answer. The index reaches DSPy as
+`ask` asks a program k times, each with its own sample index, and keeps every answer. Reading the answers is
+`sampling_vote` (the hit rule `found`, the agreement view `vote`), re-exported here under the same names. The index
+reaches DSPy as
 `rollout_id` on a copy of the configured LM (`sample_lm`), taken from the stored answer's key (`rollout_id_for`), so
 DSPy's cache can serve an answer only under the key the store would serve it under. In the pinned DSPy 3.4.1
 `rollout_id` is part of DSPy's cache key (`clients/execution.py` `PreparedCall.key`, line 58) and is never sent
@@ -8,7 +10,9 @@ DSPy's cache can serve an answer only under the key the store would serve it und
 requests with the same bytes and three cache entries; without it the second and third are cache hits of the first
 (`tests/test_hunt_sampling.py` shows both). At temperature 0 the provider may still return one text for the three
 requests: its sampling, not a cache. A predictor whose `config` names a rollout id, or whose own LM would replace the
-sample's, is refused.
+sample's, is refused. So are headers on the model or in a predictor's `config` (the digest drops every header with the
+credentials, so a header that changed the answer would be served under the key of a request without it) and more than
+one completion per call (`n`, `num_generations`: several answers under one sample index).
 
 The k samples are asked of one program object, and each starts with fresh per-hunt state (`_fresh_hunt`): the
 record of the lines its tools read (`HuntProgram.seen`) is cleared in place, because the tools write into that dict
@@ -39,9 +43,7 @@ import logging
 import os
 import sys
 import tempfile
-from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -55,12 +57,17 @@ from .annotations import answer_key, get_answer, put_answer
 from .program import build_lm
 from .runner import spent_since
 from .sampling_request import request_digest
+from .sampling_vote import TOLERANCE, NamedLocation, Vote, found, hits, majority, vote
+
+__all__ = ["SAMPLES", "TOLERANCE", "NamedLocation", "Vote", "ask", "found", "hits", "majority", "probe", "request_digest", "vote"]
 
 log = logging.getLogger(__name__)
 
 SAMPLES = 3
-TOLERANCE = 10
 ANSWER_SOURCES = ("model", "store")
+# Settings refused on the model and in a predictor's `config` (module docstring): headers, and completions per call.
+_HEADERS = ("headers", "extra_headers")
+_COMPLETIONS = ("n", "num_generations")
 
 
 def _plain(value: object) -> Any:
@@ -88,6 +95,7 @@ def _check_askable(program: dspy.Module, lm: Any, k: int, checkout: str | None) 
         raise ValueError("ask: no model is configured (dspy.settings.lm)")
     if isinstance(k, bool) or not isinstance(k, int) or k < 1:
         raise ValueError("ask: k is a positive number of samples")
+    _check_settings("the model", getattr(lm, "kwargs", None) or {})
     _check_predictors(program)
     if asked_request.loops(program) and not checkout:
         raise ValueError("ask: a program with tools reads a checkout; name it (repository and head) for the key")
@@ -99,8 +107,20 @@ def _check_predictors(program: dspy.Module) -> None:
     for name, predictor in program.named_predictors():
         if predictor.lm is not None:
             raise ValueError(f"ask: predictor {name} has its own model, which would bypass the sample index")
-        if "rollout_id" in (getattr(predictor, "config", None) or {}):
+        config = getattr(predictor, "config", None) or {}
+        if "rollout_id" in config:
             raise ValueError(f"ask: predictor {name} sets rollout_id in its config, which would replace the sample index")
+        _check_settings(f"the config of predictor {name}", config)
+
+
+def _check_settings(owner: str, settings: Mapping[str, Any]) -> None:
+    """Refuse headers (the digest drops them with the credentials) and more than one completion per call."""
+    headers = [name for name in _HEADERS if settings.get(name)]
+    if headers:
+        raise ValueError(f"ask: {owner} sets {', '.join(headers)}, which the stored answer's key does not hold")
+    for name in _COMPLETIONS:
+        if settings.get(name) not in (None, 1):
+            raise ValueError(f"ask: {owner} sets {name} to {settings[name]!r}; one call is one sample, so one completion")
 
 
 def ask(
@@ -205,103 +225,6 @@ def _keep(store: MemoryStore | None, digest: str, sample: int, version: str, ans
         log.warning("answer store: keeping sample %d of %s failed (%s)", sample, digest[:12], type(error).__name__)
         return False
     return True
-
-
-# --- The vote ---------------------------------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class NamedLocation:
-    """One (path, line) some answer named, the answers that name it within the tolerance, and their families."""
-
-    path: str
-    line: int
-    answers: tuple[int, ...]
-    share: float
-    counts: bool
-    families: tuple[tuple[str, int], ...]
-
-    def as_dict(self) -> dict[str, Any]:
-        return {"path": self.path, "line": self.line, "answers": list(self.answers), "share": self.share,
-                "counts": self.counts, "families": dict(self.families)}  # fmt: skip
-
-
-@dataclass(frozen=True)
-class Vote:
-    answers: int
-    failed: int
-    need: int
-    tolerance: int
-    unlocated: int
-    locations: tuple[NamedLocation, ...]
-
-    @property
-    def counted(self) -> tuple[NamedLocation, ...]:
-        return tuple(location for location in self.locations if location.counts)
-
-    def as_dict(self) -> dict[str, Any]:
-        head = {"answers": self.answers, "failed": self.failed, "need": self.need, "tolerance": self.tolerance}
-        return {**head, "unlocated": self.unlocated, "locations": [location.as_dict() for location in self.locations]}
-
-
-Named = list[set[tuple[str, int, str]]]
-
-
-def _field(value: object, name: str, default: Any = None) -> Any:
-    return value.get(name, default) if isinstance(value, Mapping) else getattr(value, name, default)
-
-
-def _is_location(path: object, line: object) -> bool:
-    return isinstance(path, str) and bool(path) and isinstance(line, int) and not isinstance(line, bool) and line > 0
-
-
-def _named(predictions: Sequence[Any]) -> tuple[Named, int, int]:
-    """Per answer the set of (path, line, family) it names; a failed answer names nothing. Also failed and unlocated."""
-    named: Named = []
-    failed = unlocated = 0
-    for prediction in predictions:
-        places: set[tuple[str, int, str]] = set()
-        if _field(prediction, "failed", False):
-            failed += 1
-        else:
-            for finding in _field(prediction, "findings", None) or []:
-                path, line = _field(finding, "path"), _field(finding, "line")
-                if _is_location(path, line):
-                    places.add((path, line, str(_field(finding, "family") or "unknown")))
-                else:
-                    unlocated += 1
-        named.append(places)
-    return named, failed, unlocated
-
-
-def _location(path: str, line: int, named: Named, tolerance: int, need: int) -> NamedLocation:
-    families: Counter[str] = Counter()
-    answers = []
-    for index, places in enumerate(named):
-        near = {family for place_path, place_line, family in places if place_path == path and abs(place_line - line) <= tolerance}
-        if near:
-            answers.append(index)
-            families.update(near)
-    return NamedLocation(path, line, tuple(answers), len(answers) / len(named), len(answers) >= need, tuple(sorted(families.items())))
-
-
-def vote(predictions: Sequence[Any], tolerance: int = TOLERANCE) -> Vote:
-    """Every location any answer names, with the share of answers that name it within `tolerance` lines.
-
-    A location counts when a strict majority of the answers name it (two of three): same path, lines at most
-    `tolerance` apart -- the line rule of `metric.search_outcome` (`start - tolerance <= line <= end + tolerance`)
-    with one line on each side. Each named (path, line) is its own location and its support is read directly, never
-    through a third location: of 10, 19 and 28, 10 and 28 do not agree, so 10 and 28 count with two answers each and
-    19 with three. An answer counts once per location however often it names it. A failed answer names nothing and
-    still counts among the answers. A finding without a path or a positive line names no location (`unlocated`).
-    Function names are not read: the program's answer names a path and a line. Ordered by path, then line."""
-    if tolerance < 0:
-        raise ValueError("location tolerance cannot be negative")
-    named, failed, unlocated = _named(predictions)
-    need = len(named) // 2 + 1
-    places = sorted({(path, line) for answer in named for path, line, _ in answer})
-    locations = tuple(_location(path, line, named, tolerance, need) for path, line in places)
-    return Vote(len(named), failed, need, tolerance, unlocated, locations)
 
 
 # --- The live probe ---------------------------------------------------------------------------------------------

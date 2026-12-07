@@ -28,6 +28,8 @@ masked in this arm: the hunter did not receive it
 
 195 bytes shown to the hunter for this change
 
+state of the labelled function's annotation: present
+
 #### app.py::download, line 5, labelled
 
 - ok: true
@@ -57,24 +59,34 @@ dominance: none
 
 ### Answer 1, sample 0
 
+hits the label: yes
+
 - app.py:6 path, confidence 0.8; at the labelled location: yes; family of the label: yes
   rationale: The name reaches open unchecked.
 
 ### Answer 2, sample 1
 
+hits the label: no
+
 - app.py:40 access_control, confidence 0.8; at the labelled location: no; family of the label: no
 
 ### Answer 3, sample 2
+
+hits the label: no
 
 no findings
 
 ## Vote
 
-- app.py:6 path: named by 1 of 3 answers, does not count
-- app.py:40 access_control: named by 1 of 3 answers, does not count
+- app.py:6: named by 1 of 3 answers, does not count; families: path (1)
+- app.py:40: named by 1 of 3 answers, does not count; families: access_control (1)
+
+The vote is the answers' agreement; it decides no hit (each answer is read against the label).
 
 ## Outcome
 
 - outcome: miss
-- cause: to be read
-- why: the hunter received an annotation of the labelled function, and the vote carries no location of the label's family and none at the label; the records do not decide between "annotation wrong" and "annotation right and not used", so a person sets the cause
+- annotation of the labelled function: present (joern: present, trace: masked)
+- answers that hit the label: sample 0, 1 of 3 (2 needed)
+- answer-side cause: to be read
+- why: no answer-side cause holds for 2 of 3 answers (named the labelled location: sample 0; named the label's family: sample 0; named no location: sample 2); the records do not decide between "annotation wrong" and "annotation right and not used", so a person sets the cause

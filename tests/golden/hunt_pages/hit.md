@@ -28,6 +28,8 @@ masked in this arm: the hunter did not receive it
 
 195 bytes shown to the hunter for this change
 
+state of the labelled function's annotation: present
+
 #### app.py::download, line 5, labelled
 
 - ok: true
@@ -57,23 +59,33 @@ dominance: none
 
 ### Answer 1, sample 0
 
+hits the label: yes
+
 - app.py:6 path, confidence 0.8; at the labelled location: yes; family of the label: yes
   rationale: The name reaches open unchecked.
 
 ### Answer 2, sample 1
+
+hits the label: yes
 
 - app.py:6 path, confidence 0.8; at the labelled location: yes; family of the label: yes
   rationale: The name reaches open unchecked.
 
 ### Answer 3, sample 2
 
+hits the label: no
+
 no findings
 
 ## Vote
 
-- app.py:6 path: named by 2 of 3 answers, counts
+- app.py:6: named by 2 of 3 answers, counts; families: path (2)
+
+The vote is the answers' agreement; it decides no hit (each answer is read against the label).
 
 ## Outcome
 
 - outcome: hit
-- why: a location the vote carries lies within 10 lines of the labelled function, with the label's family
+- annotation of the labelled function: present (joern: present, trace: masked)
+- answers that hit the label: samples 0 and 1, 2 of 3 (2 needed)
+- why: a majority of the answers each hit the label by the metric's rule: a finding of the label's family within 10 lines of the labelled location
