@@ -42,6 +42,13 @@ COPY --chown=1000 src ./src
 RUN --mount=type=cache,target=/root/.cache/pip \
     /venv/bin/pip install --no-deps --no-cache-dir .
 COPY --chown=1000 benchmarks ./benchmarks
+# The image stamp of the dspy driver (benchmarks/driver/image_stamp.py; design.md, Amendment 8): the digest of the
+# engine, the Java runtime, the Python environment and the driver's benchmarks, with the base image the build names.
+# Written last, as root, so no layer after it changes what it digests and the runtime user cannot rewrite it. E0
+# refuses to run unless OUSAST_ENGINE_IMAGE_DIGEST names it (`python -m benchmarks.driver.image_stamp show`).
+ARG TASK_BASE_TAG
+ARG TASK_BASE_DIGEST
+RUN PYTHONDONTWRITEBYTECODE=1 python -m benchmarks.driver.image_stamp write
 USER ousast
 ENTRYPOINT ["python", "-m", "openultrasast.cli"]
 CMD ["--help"]

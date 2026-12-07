@@ -1,0 +1,69 @@
+"""E0 in the shipped image (marker docker): the stamp is there, it describes the files, and E0 refuses as it says.
+
+Cheap: no engine runs and no book is read. It proves what the unit tests cannot: that the image built from this
+checkout carries a stamp its own files digest to, holds the driver's modules as they are on disk, and that E0 in it
+admits the stamp's digest and refuses another, refuses a key, and refuses a guard whose sources are not mounted.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+IMAGE = "openultrasast:dev"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+MODULES = ("__init__.py", "e0.py", "e0_change.py", "e0_report.py", "image_stamp.py")
+
+
+def _in_image(*arguments: str, env: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
+    command = ["docker", "run", "--rm", "--network", "none", "--memory", "1g", "--entrypoint", "python"]
+    command += [part for item in env for part in ("-e", item)]
+    try:
+        return subprocess.run([*command, IMAGE, *arguments], capture_output=True, text=True, timeout=300, check=False)
+    except (OSError, subprocess.SubprocessError) as error:
+        pytest.skip(f"no docker daemon to run the shipped image: {error}")
+
+
+@pytest.fixture(scope="module")
+def stamp_digest() -> str:
+    try:
+        found = subprocess.run(["docker", "image", "inspect", IMAGE], capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError) as error:
+        pytest.skip(f"no docker daemon to run the shipped image: {error}")
+    if found.returncode != 0:
+        pytest.skip(f"the {IMAGE} image is absent: {(found.stderr or '').strip()[:160]}")
+    shown = _in_image("-m", "benchmarks.driver.image_stamp", "show")
+    assert shown.returncode == 0, shown.stderr[-2000:]
+    digest = shown.stdout.strip()
+    assert re.fullmatch(r"[0-9a-f]{64}", digest), shown.stdout
+    return digest
+
+
+@pytest.mark.docker
+def test_the_image_holds_the_driver_as_it_is_on_disk(stamp_digest):
+    script = (
+        "import hashlib, pathlib, json; driver = pathlib.Path('/app/benchmarks/driver'); "
+        f"print(json.dumps({{name: hashlib.sha256((driver / name).read_bytes()).hexdigest() for name in {MODULES!r}}}))"
+    )
+    done = _in_image("-c", script)
+    assert done.returncode == 0, done.stderr[-2000:]
+    disk = {name: hashlib.sha256((REPO_ROOT / "benchmarks/driver" / name).read_bytes()).hexdigest() for name in MODULES}
+    assert json.loads(done.stdout) == disk
+
+
+@pytest.mark.docker
+def test_e0_in_the_image_admits_its_stamp_and_refuses_the_rest(stamp_digest):
+    run = ("-m", "benchmarks.driver.e0", "--store", "/tmp/store", "--out", "/tmp/out")
+    # The stamp's digest is admitted, and the run stops at the guard, whose sources the image leaves out.
+    admitted = _in_image(*run, env=(f"OUSAST_ENGINE_IMAGE_DIGEST={stamp_digest}", "DEEPSEEK_API_KEY=", "OPENROUTER_API_KEY="))
+    assert admitted.returncode == 2, admitted.stderr[-2000:]
+    assert "the reserved-repository guard cannot run" in admitted.stderr
+    other = _in_image(*run, env=("OUSAST_ENGINE_IMAGE_DIGEST=" + "ab" * 32,))
+    assert other.returncode == 2 and "does not match the image stamp" in other.stderr
+    keyed = _in_image(*run, env=(f"OUSAST_ENGINE_IMAGE_DIGEST={stamp_digest}", "OPENROUTER_API_KEY=not-a-key"))
+    assert keyed.returncode == 2 and "OPENROUTER_API_KEY set" in keyed.stderr and "not-a-key" not in keyed.stderr

@@ -100,7 +100,7 @@ by a green test.
   - _Requirements: 3.5, 3.6_
 
 - [ ] 4. E0, the delivery check
-- [ ] 4.1 The E0 command
+- [x] 4.1 The E0 command
   - Both producers over the frozen book, no model call, both API keys unset; the report per family and language of vulnerable examples whose annotation covers the labelled function, the causes for the rest, the count for ordinary examples, and the producer times
   - The cause table groups by the recorded reason, not only by the statement; each access-control example states whether the labelled function's guard is a decorator (design.md Amendment 11)
   - An annotation that is empty (the engine ran and found nothing: "no source-to-sink path" beside an empty dominance list, a trace with no step) does not cover the labelled function and is counted apart from a failed one (design.md Amendment 15)
@@ -318,4 +318,18 @@ by a green test.
   state, and the tally does not split those by state; (c) on the answer path but not in the key:
   `annotations/cache.py` (stored body), `model/taxonomy.FAMILY_IDS`, `preprocess`/`source` behind the
   tools.
+- 4.1 (2026-12-07): approved on the first review. `python -m benchmarks.driver.e0 --store S --out O` in
+  the image; the single rule for the state of an annotation is `hunt/annotation_state.py`. The image stamp
+  (Amendment 8) is a digest of the files under the engine, the JDK, the Python environment and the driver
+  code, written at build time; an image cannot hold its own id, so `OUSAST_ENGINE_IMAGE_DIGEST` names the
+  stamp digest (`python -m benchmarks.driver.image_stamp show`) and the Joern cache key carries it. The
+  run refuses with exit 2 on a key with a value, a stamp that does not match, code outside the stamped
+  roots, an absent guard, a book that is not the frozen one, a missing clone.
+- 4.1, how 4.2 is run: image rebuilt from committed HEAD and pinned by id for both runs; plain
+  `docker run --network none --memory 4g -w /app`, not docker-compose (its `/work`, its tmpfs TMPDIR, its
+  6 GB limit and its key pass-through do not fit); clones writable; store and scratch on disk; guard
+  sources mounted read-only; same heap and JAVA_TOOL_OPTIONS in both runs; a separate `--out` per run.
+- 4.1, open for the maintainer: (a) readiness is stated per family and producer; requirement 5.4 reads
+  as one verdict per family; (b) the trace producer never puts out an empty trace: each of its cause
+  statements counts as failed; (c) a path example with a dominance answer and no flow counts as covered.
 
