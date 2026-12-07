@@ -43,6 +43,7 @@ from ..producers import Change, Context, Producer
 from . import shared
 from .cache_key import _cache_slot, _CacheSlot, _canonical, _sha256
 from .engine_row import _engine_row
+from .engine_session import _row_session
 
 # The producer's logger, under the name it had before the split (the package's).
 log = logging.getLogger(__name__.rpartition(".")[0])
@@ -200,23 +201,25 @@ def _cached_row(slot: _CacheSlot, path: str, ctx: Context) -> dict[str, object] 
     return _hit_row(columns, reason, key.parts, path, ctx)
 
 
-def _outcome_count(ctx: Context) -> int:
-    """How many engine outcomes the meter holds before this row: where the row's own invocations start."""
-    session = ctx.__dict__.get(shared._ENGINE_KEY)
+def _outcome_count(ctx: Context, path: str) -> int:
+    """How many engine outcomes the row's own session's meter holds before this row: where the row's own invocations
+    start (none while no row of its build language started the session)."""
+    session = _row_session(ctx, path)
     return len(session.meter.outcomes) if session is not None else 0
 
 
-def _clean_work(ctx: Context, since: int) -> bool:
+def _clean_work(ctx: Context, path: str, since: int) -> bool:
     """Did every engine invocation the row stands on come back "ok", over a whole graph?
 
-    The row stands on the revision's start-up (build, overlays, census: a build retried after a failed
+    The row stands on its own session's start-up (build, overlays, census: a build retried after a failed
     attempt is not clean) and on its own questions, the invocations from `since` on; another row's
-    timeout is not this row's. A graph the frontend dropped a file from (`CpgResult.unparsed`) is not
-    whole, and the drop can be intermittent (`cpg/backend.py`, `_unparsed_files`): the backend's own
-    graph cache refuses to seal such a graph, and neither a result nor a failure over one is stored.
-    Nonzero source bytes are the entry's own check (`_stored`), made before anything is stored.
+    timeout is not this row's, and another language's session is not this row's. A graph the frontend
+    dropped a file from (`CpgResult.unparsed`) is not whole, and the drop can be intermittent
+    (`cpg/backend.py`, `_unparsed_files`): the backend's own graph cache refuses to seal such a graph, and
+    neither a result nor a failure over one is stored. Nonzero source bytes are the entry's own check
+    (`_stored`), made before anything is stored.
     """
-    session = ctx.__dict__.get(shared._ENGINE_KEY)
+    session = _row_session(ctx, path)
     if session is None or session.result is None or session.result.unparsed:
         return False
     outcomes = session.meter.outcomes
@@ -283,9 +286,9 @@ def joern_producer(store: MemoryStore | None = None) -> Producer:
         slot = _cache_slot(store, root, path, line, ctx)
         row = _cached_row(slot, path, ctx)
         if row is None:
-            since = _outcome_count(ctx)
+            since = _outcome_count(ctx, path)
             row = _engine_row(root, change, path, line, ctx)
-            _keep(slot, row, _clean_work(ctx, since))
+            _keep(slot, row, _clean_work(ctx, path, since))
         row["provenance.joern.cache"] = slot.state
         row["provenance.joern.cache_key"] = slot.key.name if slot.key is not None else None
         return row

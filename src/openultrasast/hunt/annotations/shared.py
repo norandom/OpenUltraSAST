@@ -77,6 +77,7 @@ JOERN_CAUSES = (
     "source could not be read",
 )
 JOERN_IMAGE_ENV = "OUSAST_ENGINE_IMAGE_DIGEST"
+# On the Context: the change's engine sessions by build language (`engine_session._engine_session`, task 2.9).
 _ENGINE_KEY = "joern_engine"
 # The two questions of a row: the `path` taint family and the `access_control` dominance family.
 _TAINT_FAMILY = "path"

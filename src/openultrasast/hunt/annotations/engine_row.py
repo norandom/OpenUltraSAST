@@ -1,9 +1,9 @@
 """The Joern producer's row computed by the engine (design.md, "Producer `joern`").
 
-The `joern` producer builds the head revision's graph once per revision through `JoernBackend` (`engine_session`)
-and asks, per changed function, the taint query with the `path` spec of the file's language and the dominance
-query with the `access_control` spec. It hands the driver either the ordered text (`engine_answers`) or one cause
-from its closed list (`shared`). The cache around this row is `cache_key` and `cache`.
+The `joern` producer builds the head revision's graph once per build language of a change through `JoernBackend`
+(`engine_session`) and asks, per changed function, the taint query with the `path` spec of the file's language and
+the dominance query with the `access_control` spec. It hands the driver either the ordered text (`engine_answers`) or
+one cause from its closed list (`shared`). The cache around this row is `cache_key` and `cache`.
 
 The reason names the failure that produced the row: the instrument keeps every invocation's
 outcome in order, and a row is failed by the last failed invocation of its own work (the session's
@@ -20,12 +20,13 @@ Known gaps outside this task, reported rather than papered over:
 * A flow's step text carries only the file's basename (`taint.sc`, `traced`), so a step of
   `packages/x/src/index.ts` reads `index.ts:main:4`. The producer places a flow by its sink's full
   path; the steps between source and sink are rendered as the engine printed them.
-* One graph per change, built for the changed files' dominant language (`engine_session._build_language`).
-  Since task 2.7 the backend tells `joern-parse` that language, so a Python change in a repository of mostly
-  JavaScript and TypeScript is graphed as Python (before, joern-parse picked the tree's majority and the row
-  failed "source_file_absent_from_graph"). A change whose files are of two languages is still graphed for the
-  dominant one only: a row of a file of the other language fails "source_file_absent_from_graph", stated
-  "function not found in graph", and a dominant language the backend cannot name is refused by name.
+
+The graph that answers a row is the one built for the row's own file's language (task 2.9,
+`engine_session._asked_build`), once per build language of a change: a Python row and a TypeScript row of one change
+are each asked of a graph that can hold their file. Since task 2.7 the backend tells `joern-parse` the declared
+language, so a Python file in a repository of mostly JavaScript and TypeScript is graphed as Python. A language the
+backend cannot name is refused by name for its own rows only ("engine_build_refused: ..."), and the row's record
+(bytes read, exit status, start-up) is that of its own session, or empty when no session answered it.
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ from ..producers import Change, Context, _Absent
 from . import asked_subject, shared
 from .engine_answers import _dominance, _flows
 from .engine_edge import _EngineMeter, _failure_reason
-from .engine_session import _engine_session, _file_in_graph
+from .engine_session import _asked_build, _engine_session, _file_in_graph, _row_session
 
 
 def _own_failure(meter: _EngineMeter, since: int) -> str | None:
@@ -56,7 +57,7 @@ def _joern(root: Path, change: Change, path: str, line: int, ctx: Context) -> di
     dominance_spec = shared.dominance_specs(language=language).get(shared._DOMINANCE_FAMILY)
     if taint_spec is None or dominance_spec is None:
         raise _Absent("language_unsupported")
-    session = _engine_session(root, ctx)
+    session = _engine_session(root, ctx, _asked_build(ctx, path))
     if session.result is None:
         raise _Absent(session.reason or "engine_did_not_start")
     if session.source_bytes == 0:
@@ -91,14 +92,15 @@ def _joern(root: Path, change: Change, path: str, line: int, ctx: Context) -> di
 def _engine_row(root: Path, change: Change, path: str, line: int, ctx: Context) -> dict[str, object]:
     """One row computed by the engine: the two columns and the instrument Requirement 2.4 records.
 
-    Start-up seconds are the session's once-per-revision engine work, so every row of a revision
-    records the same start-up beside its own query seconds. The instrument columns are filled from
-    the session the compute left on the Context even when the compute failed, because a failed run
-    is exactly the one whose bytes, exit status and times have to be shown.
+    Start-up seconds are the session's once-per-build engine work, so every row answered by one session
+    records that session's start-up beside its own query seconds, and a row of another language records
+    its own session's. The instrument columns are filled from the row's own session (`_row_session`)
+    even when the compute failed, because a failed run is exactly the one whose bytes, exit status and
+    times have to be shown; a row no session answered (an unsupported language) shows none.
     """
     result: dict[str, object] = dict.fromkeys(f"feature.joern.{name}" for name in shared.JOERN_COLUMNS)
     reason: str | None = None
-    before = _query_seconds(ctx)
+    before = _query_seconds(ctx, path)
     try:
         values = _joern(root, change, path, line, ctx)
         if set(values) != set(shared.JOERN_COLUMNS):
@@ -110,7 +112,7 @@ def _engine_row(root: Path, change: Change, path: str, line: int, ctx: Context) 
         reason = _unreadable_source(error)
     except Exception as error:
         reason = error.reason if isinstance(error, _Absent) else type(error).__name__
-    session = ctx.__dict__.get(shared._ENGINE_KEY)
+    session = _row_session(ctx, path)
     meter = session.meter if session is not None else None
     bytes_read = session.source_bytes if session is not None else 0
     if reason is None and bytes_read == 0:
@@ -150,7 +152,7 @@ def _unreadable_source(error: subprocess.CalledProcessError | OSError) -> str:
     return f"{shared._SOURCE_UNREADABLE}: {detail}"
 
 
-def _query_seconds(ctx: Context) -> float:
-    """The meter's query seconds at the start of this row, so the row records only its own questions."""
-    session = ctx.__dict__.get(shared._ENGINE_KEY)
+def _query_seconds(ctx: Context, path: str) -> float:
+    """The row's own session's query seconds at the start of this row, so the row records only its own questions."""
+    session = _row_session(ctx, path)
     return session.meter.query_seconds if session is not None else 0.0

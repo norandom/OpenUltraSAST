@@ -204,20 +204,38 @@ def _export_commit(root: Path, revision: str) -> Path:
     return target
 
 
+_BUILD_ROOT_KEY = "joern_build_root"
+
+
 def _build_root(root: Path, ctx: Context) -> Path:
     """The tree the graph is built from: an export of the keyed commit when the checkout is clean, else the checkout.
 
     A clean checkout is still a superset of its commit -- git-ignored files, a file `--assume-unchanged` or
     `--skip-worktree` hides from git status, symbolic links, a gitlink's files -- and the frontend reads all of
-    it (joern-parse picks its language by the tree's majority), so the engine is handed the commit itself, with or
-    without a store. A dirty checkout is built as it stands, with the cache off (`off_dirty_tree`). The export
-    goes when the change does.
+    it, so the engine is handed the commit itself, with or without a store. A dirty checkout is built as it stands,
+    with the cache off (`off_dirty_tree`). The export is written once per change and every build of the change (one
+    per build language since task 2.9) is pointed at it: it is the same commit. A refused export is kept as its
+    words, so every build of the change fails alike and none writes the commit out again. The export goes when the
+    change does.
     """
     if not _tree_clean(root, ctx):
         return root
+    if _BUILD_ROOT_KEY not in ctx.__dict__:
+        ctx.__dict__[_BUILD_ROOT_KEY] = _exported(root, ctx)
+    built: Path | str = ctx.__dict__[_BUILD_ROOT_KEY]
+    if isinstance(built, str):
+        raise _ExportRefused(built)
+    return built
+
+
+def _exported(root: Path, ctx: Context) -> Path | str:
+    """The export of the keyed commit, removed when the change goes, or the words of its refusal."""
     revision = _revision(root, ctx)
     if revision is None:
-        raise _ExportRefused("git names no commit for HEAD")
-    export = _export_commit(root, revision)
+        return "git names no commit for HEAD"
+    try:
+        export = _export_commit(root, revision)
+    except _ExportRefused as error:
+        return str(error)
     weakref.finalize(ctx, shutil.rmtree, export, ignore_errors=True)
     return export

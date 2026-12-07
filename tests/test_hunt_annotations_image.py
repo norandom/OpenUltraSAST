@@ -907,3 +907,127 @@ def test_a_python_file_among_javascript_and_typescript_receives_its_own_flow_in_
     assert isinstance(flows, list) and flows, typescript_row
     assert all(" file handler.ts line 5 method readConfig" in flow for flow in flows), flows
     assert any("source req.query.name" in flow and "readFileSync(" in flow for flow in flows), flows
+
+
+# Task 2.9: one change, one Context, a Python and a TypeScript row. Before it the producer built one graph per change, for
+# the changed files' dominant language, and the row of the other language read "function not found in graph". The
+# driver first builds the tree twice through the backend, declared javascript and declared typescript, and reports what
+# each census holds: one JavaScript and TypeScript graph serves both. Every process is recorded at `subprocess.Popen`,
+# so each row names the builds it started and the export is counted (`git cat-file --batch`, one per export).
+_PER_LANGUAGE_DRIVER = """import gc
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+launched = []
+
+
+class _Recording(subprocess.Popen):
+    def __init__(self, args, *rest, **kwargs):
+        argv = args if isinstance(args, (list, tuple)) else [args]
+        launched.append([os.fsdecode(part) if isinstance(part, bytes) else str(part) for part in argv])
+        super().__init__(args, *rest, **kwargs)
+
+
+subprocess.Popen = _Recording
+
+from openultrasast.cpg import backend
+from openultrasast.hunt import annotations
+from openultrasast.hunt.annotations import JOERN
+from openultrasast.hunt.producers import Context
+
+root = Path("/case")
+change, asks = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+declared = {}
+for language in ("javascript", "typescript"):
+    built = backend.JoernBackend().build(root, language=language)
+    census = built.run("census", {}) if built is not None else None
+    if built is not None and built.cleanup is not None:
+        built.cleanup()
+    declared[language] = sorted(census.get("file_names") or []) if isinstance(census, dict) else None
+launched.clear()
+context = Context(root, change)
+rows = []
+for path, line in asks:
+    start = len(launched)
+    row = JOERN.compute(root, change, path, int(line), context)
+    row["_launched"] = [Path(argv[0]).name for argv in launched[start:]]
+    rows.append(row)
+exports = sum(1 for argv in launched if "cat-file" in argv and "--batch" in argv)
+del context
+gc.collect()
+scratch = os.environ["TMPDIR"]
+left = sorted(name for name in os.listdir(scratch) if name.startswith(("ousast-export-", "ousast-home-", "ousast-cpg-")))
+package = Path(annotations.__file__).parent
+payload = {
+    "declared_graph_files": declared,
+    "rows": rows,
+    "exports": exports,
+    "left_in_tmpdir": left,
+    "_module_sha256": {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(package.glob("*.py"))},
+    "_backend_sha256": hashlib.sha256(Path(backend.__file__).read_bytes()).hexdigest(),
+}
+print("---JOERN-ROW-BEGIN---")
+print(json.dumps(payload, sort_keys=True))
+print("---JOERN-ROW-END---")
+"""
+
+
+# The JavaScript and TypeScript files of the mixed change: handler.ts holds the flow; the others are one of each kind
+# jssrc2cpg reads, so the census shows what one graph holds.
+_SCRIPT_FILES = {
+    "handler.ts": TS_APP,
+    "widget.tsx": 'export function Widget(props: { name: string }) {\n  return <div className="w">{props.name}</div>;\n}\n',
+    "badge.jsx": "export function Badge(props) {\n  return <span>{props.label}</span>;\n}\n",
+    "c.js": "function c(x) {\n  return x + 3;\n}\nmodule.exports = { c };\n",
+}
+
+
+@pytest.mark.docker
+def test_the_python_and_the_typescript_row_of_one_mixed_change_each_receive_their_flow_in_the_image(tmp_path):
+    image, digest = _shipped_image()
+    root, change = repository(tmp_path, PY_APP, extra=_SCRIPT_FILES, name="app.py")
+    change["files"] = [{"path": "app.py", "head_lines": [[4, 6]]}, {"path": "handler.ts", "head_lines": [[3, 7]]}]
+    # The instrument and the precondition: one commit changes app.py and every JavaScript and TypeScript file, so one
+    # Python file to four of the other frontend (before task 2.9 the change was built as TypeScript).
+    changed = sorted(_git_in(root, "diff", "--name-only", change["base"], change["head"]).splitlines())
+    assert changed == sorted(["app.py", *_SCRIPT_FILES])
+    assert all((root / name).stat().st_size > 0 for name in changed)
+    asks = [["app.py", 4], ["handler.ts", 3]]
+    payload = _payload_from_image(image, digest, root, _PER_LANGUAGE_DRIVER, [json.dumps(change), json.dumps(asks)])
+    assert payload["_module_sha256"] == _package_sha256(), "the image holds an older producer: rebuild it from HEAD"
+    backend_on_disk = hashlib.sha256(Path(cpg_backend.__file__).read_bytes()).hexdigest()
+    assert payload["_backend_sha256"] == backend_on_disk, "the image holds an older backend: rebuild it from HEAD"
+    python_row, typescript_row = payload["rows"]
+    for row in (python_row, typescript_row):
+        said = {name: row[f"provenance.joern.{name}"] for name in ("reason", "exit_status", "bytes_read", "startup_seconds")}
+        assert row["provenance.joern.reason"] is None, said
+        assert row["provenance.joern.ok"] is True, said
+        assert row["provenance.joern.exit_status"] == 0, row
+        assert row["provenance.joern.startup_seconds"] > 1.0, "a JVM takes seconds to start: this was no launch"
+        assert row["provenance.joern.query_seconds"] > 1.0, row
+        assert isinstance(row["feature.joern.dominance"], list), row
+    # One graph serves JavaScript and TypeScript: declared either way, the build holds the same four files.
+    scripts = sorted(_SCRIPT_FILES)
+    assert payload["declared_graph_files"] == {"javascript": scripts, "typescript": scripts}, payload["declared_graph_files"]
+    # One build per language, each started by the first row of its language, over one export of the commit.
+    assert "joern-parse" in python_row["_launched"] and "jssrc2cpg" not in python_row["_launched"], python_row["_launched"]
+    assert "jssrc2cpg" in typescript_row["_launched"] and "joern-parse" not in typescript_row["_launched"], typescript_row["_launched"]
+    assert payload["exports"] == 1, payload["exports"]
+    # Each row's bytes are its own graph's: app.py alone, and the four JavaScript and TypeScript files.
+    assert python_row["provenance.joern.bytes_read"] == (root / "app.py").stat().st_size, python_row
+    assert typescript_row["provenance.joern.bytes_read"] == sum((root / name).stat().st_size for name in scripts), typescript_row
+    assert python_row["provenance.joern.bytes_read"] != typescript_row["provenance.joern.bytes_read"]
+    flows = python_row["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, python_row
+    assert all(" file app.py line 6 method download" in flow for flow in flows), flows
+    assert any("source request.args" in flow and "sink open(" in flow for flow in flows), flows
+    flows = typescript_row["feature.joern.flows"]
+    assert isinstance(flows, list) and flows, typescript_row
+    assert all(" file handler.ts line 5 method readConfig" in flow for flow in flows), flows
+    assert any("source req.query.name" in flow and "readFileSync(" in flow for flow in flows), flows
+    # Both sessions and the export went with the change.
+    assert payload["left_in_tmpdir"] == [], payload["left_in_tmpdir"]

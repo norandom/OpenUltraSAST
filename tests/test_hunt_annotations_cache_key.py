@@ -25,6 +25,7 @@ from hunt_annotations_fixtures import (
     _Counting,
     _CountingAnswers,
     _entry_path,
+    _features,
     _git_in,
     _joern_installation,
     _key_of,
@@ -132,8 +133,8 @@ def _other_language(tmp_path, monkeypatch, root, change):
     _stub_frontends(tmp_path, monkeypatch)
     _python_specs_whatever_the_language(monkeypatch)
     # The graph is built for the language it was built for before, so only the asked file's language differs;
-    # the build language has cases of its own.
-    monkeypatch.setattr(engine_session, "_dominant_language", lambda ctx: "python")
+    # the build language has cases of its own (`test_hunt_annotations_languages`).
+    monkeypatch.setattr(engine_session, "_build_language", lambda language: "python")
     monkeypatch.setattr(shared, "detect_language", lambda path: "javascript")
     return change, "app.py"
 
@@ -284,8 +285,9 @@ def test_a_changed_request_parameter_is_a_miss(tmp_path, monkeypatch, parameter)
 def _mixed_history(tmp_path):
     """One head and two changes to it: from `wide` it touches a.ts, b.ts and app.py, from `narrow` only app.py.
 
-    The graph is built for the changed files' dominant language, so `wide` is built as TypeScript (jssrc2cpg)
-    and `narrow` as Python (joern-parse), at the same head and over the same tree.
+    Before task 2.9 the graph was built for the changed files' dominant language, so `wide` was built as TypeScript
+    (jssrc2cpg) and `narrow` as Python (joern-parse), at the same head and over the same tree. Since task 2.9 a row of
+    app.py is answered by a Python graph in both.
     """
     root = tmp_path / "repo"
     root.mkdir()
@@ -354,45 +356,27 @@ def _language_run(monkeypatch, store, root, change):
     return row, engine, languages
 
 
-def test_a_failure_stored_under_one_build_language_is_not_served_under_another(tmp_path, monkeypatch):
+def test_the_key_of_a_row_does_not_depend_on_the_other_files_of_its_change(tmp_path, monkeypatch):
+    # Before task 2.9 `wide` built a TypeScript graph, stored app.py's row as "source_file_absent_from_graph" under the
+    # build language "typescript", and `narrow` was another key. Since task 2.9 the row's own file names its build.
     monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
     _stub_frontends(tmp_path, monkeypatch)
     root, wide, narrow = _mixed_history(tmp_path)
+    # The instrument: the wide change does touch two TypeScript files beside app.py, the narrow one app.py alone.
+    assert _git_in(root, "diff", "--name-only", wide["base"], wide["head"]).split() == ["a.ts", "app.py", "b.ts"]
+    assert _git_in(root, "diff", "--name-only", narrow["base"], narrow["head"]).split() == ["app.py"]
     store = FileStore(tmp_path / "store")
     first, engine, languages = _language_run(monkeypatch, store, root, wide)
-    # The instrument: two TypeScript files and one Python file changed, so jssrc2cpg built a graph without app.py.
-    assert languages == ["typescript"] and engine.frontends == ["jssrc2cpg"]
-    assert first["provenance.joern.reason"] == "source_file_absent_from_graph", first
-    assert first["provenance.joern.cache"] == "stored"
-    second, engine, languages = _language_run(monkeypatch, store, root, narrow)
-    assert engine.invocations > 0, "a graph built for another language must start the engine"
-    assert languages == ["python"] and engine.frontends == ["joern-parse"]
-    assert second["provenance.joern.ok"] is True, second
-    assert isinstance(second["feature.joern.flows"], list) and second["feature.joern.flows"]
-    assert second["provenance.joern.cache"] == "stored"
-    assert second["provenance.joern.cache_key"] != first["provenance.joern.cache_key"]
-    # Each key names the very language its build was handed.
-    assert _key_of(tmp_path, first)["build"]["language"] == "typescript"
-    assert _key_of(tmp_path, second)["build"]["language"] == "python"
-
-
-def test_a_result_stored_under_one_build_language_is_not_served_under_another(tmp_path, monkeypatch):
-    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
-    _stub_frontends(tmp_path, monkeypatch)
-    root, wide, narrow = _mixed_history(tmp_path)
-    store = FileStore(tmp_path / "store")
-    first, engine, languages = _language_run(monkeypatch, store, root, narrow)
     assert languages == ["python"] and engine.frontends == ["joern-parse"]
     assert first["provenance.joern.ok"] is True, first
     assert isinstance(first["feature.joern.flows"], list) and first["feature.joern.flows"]
     assert first["provenance.joern.cache"] == "stored"
-    second, engine, languages = _language_run(monkeypatch, store, root, wide)
-    assert engine.invocations > 0, "a graph built for another language must start the engine"
-    assert languages == ["typescript"] and engine.frontends == ["jssrc2cpg"]
-    assert second["provenance.joern.ok"] is False, second
-    assert second["provenance.joern.reason"] == "source_file_absent_from_graph"
-    assert second["provenance.joern.cache"] == "stored"
-    assert second["provenance.joern.cache_key"] != first["provenance.joern.cache_key"]
+    assert _key_of(tmp_path, first)["build"]["language"] == "python"
+    second, engine, languages = _language_run(monkeypatch, store, root, narrow)
+    assert engine.invocations == 0 and languages == [], "the same row of the same head must start no engine"
+    assert second["provenance.joern.cache"] == "hit", second
+    assert second["provenance.joern.cache_key"] == first["provenance.joern.cache_key"]
+    assert _features(second) == _features(first)
 
 
 def _joern_parse_commands(engine):
@@ -412,9 +396,10 @@ def test_a_python_change_in_a_typescript_majority_tree_hands_joern_parse_its_lan
     assert parse[parse.index("--language") + 1] == "pythonsrc", parse
 
 
-def test_a_change_that_declares_no_language_is_keyed_by_every_frontend(tmp_path, monkeypatch):
-    # A change whose diff holds no file of a known language hands the build no language: joern-parse then picks the
-    # frontend by the tree's majority, as it did before task 2.7, so every frontend's installation stays in the key.
+def test_a_change_of_no_known_language_still_builds_and_keys_the_asked_files_language(tmp_path, monkeypatch):
+    # Before task 2.9 a change whose diff held no file of a known language handed the build no language: joern-parse
+    # picked the frontend by the tree's majority, and every frontend's installation was in the key. Since task 2.9 the
+    # asked file's language is the build's, so joern-parse is told it and only that frontend is keyed.
     monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
     _joern_installation(tmp_path, monkeypatch)
     other = tmp_path / "joern-cli" / "frontends" / "jssrc2cpg" / "lib" / "io.joern.jssrc2cpg-4.0.625.jar"
@@ -425,17 +410,21 @@ def test_a_change_that_declares_no_language_is_keyed_by_every_frontend(tmp_path,
     _git_in(root, "add", "NOTES.md")
     _git_in(root, "commit", "-qm", "notes")
     change = {**change, "base": change["head"], "head": _git_in(root, "rev-parse", "HEAD")}
+    # The instrument: the change touches no file of a known language.
+    assert _git_in(root, "diff", "--name-only", change["base"], change["head"]) == "NOTES.md"
     store = FileStore(tmp_path / "store")
-    first = _stored_then_hit(tmp_path, monkeypatch, store, root, change)
-    assert _key_of(tmp_path, first)["build"]["language"] == ""
+    engine = _answers()
+    (first,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert first["provenance.joern.ok"] is True and first["provenance.joern.cache"] == "stored", first
+    (parse,) = _joern_parse_commands(engine)
+    assert parse[parse.index("--language") + 1] == "pythonsrc", parse
+    assert _key_of(tmp_path, first)["build"]["language"] == "python"
+    # A rebuilt jssrc2cpg answers no Python row: the stored entry is read back and nothing starts.
     other.write_bytes(b"jssrc2cpg 4.0.625, rebuilt")
     engine = _answers()
     (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
-    assert engine.invocations > 0, "any frontend can answer an undeclared build, so a changed one must start the engine"
-    parse = _joern_parse_commands(engine)
-    assert parse and all("--language" not in command for command in parse), engine.commands
-    assert second["provenance.joern.cache"] == "stored"
-    assert second["provenance.joern.cache_key"] != first["provenance.joern.cache_key"]
+    assert engine.invocations == 0 and second["provenance.joern.cache"] == "hit", second
+    assert second["provenance.joern.cache_key"] == first["provenance.joern.cache_key"]
 
 
 class _SeesTheEnvironment(_CountingAnswers):

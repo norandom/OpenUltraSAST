@@ -65,7 +65,7 @@ by a green test.
   - Done when an in-image test on a mixed repository (a Python file among a JS/TS majority) receives the Python function's flow, the open-notebook book example 89eac04c no longer fails `source_file_absent_from_graph`, and the engine's own tests still pass
   - _Design: Amendment 9_
   - _Depends: 2.4_
-- [ ] 2.9 A graph for the language of each asked file
+- [x] 2.9 A graph for the language of each asked file
   - The Joern producer builds a graph for the language of each file it is asked about, once per language in a change and reused for that change's rows, so no row is asked of a graph that cannot hold its file; the change's dominant language no longer chooses the build
   - Done when unit tests show a change with one Python and several TypeScript files starting one build per language and each row receiving its own answer, an in-image test shows the Python and the TypeScript row of one mixed change each receiving its flow, and the book's mage-ai vulnerable example (e16a6496) no longer reads "function not found in graph" for its labelled function
   - _Requirements: 2.2, 2.5_
@@ -89,6 +89,7 @@ by a green test.
   - An example is found when at least two of its three answers hit the label by the existing metric rule (requirement 6.3 word for word); the vote stays as the agreement view on the page and counts suspicions on ordinary changes; a voted location shows every family its answers named
   - The annotation of the labelled function has one of four states in every arm: present, empty (the engine ran and found nothing), failed, masked; a miss also carries its answer-side cause (wrong family, wrong location, nothing named, to be read) in every arm, arm A included; the tally keeps both columns
   - An example with two or more failed answers of three is an instrument failure: shown, counted apart, not scored, and counted toward the rule of requirement 4.7; a failed answer is shown as failed with its code, never as "no findings"
+  - The answer key gains the digest of the modules that decide what is stored (`hunt/program.py`, `hunt/hunter_tools.py`, `hunt/sampling.py`, `hunt/sampling_request.py`), by the maintainer's word of 2026-12-07; a test fails when one of them is not in the key
   - Done when golden pages show each annotation state and each answer-side cause, a table-driven test shows the hit rule on the cases where agreement and the label disagree, and the page is filled from `sampling.ask` and `sampling.vote` without a second rule
   - _Requirements: 3.1, 3.2, 3.4, 4.7, 6.3_
   - _Design: Amendment 15_
@@ -279,4 +280,17 @@ by a green test.
 - 3.1, open for the maintainer: (a) our own code (`program.check`, the tools) is not in the answer key: an
   edit serves findings stored under the old code; a module digest closes it and voids stored answers on
   every edit of those files; (b) the temperature of E1: at 0 the three requests may return one text.
+- 2.9 (2026-12-07): approved on the first review. A graph is built for the build group of each asked
+  file's language, at most once per group per change, lazily; the groups are derived from the backend's
+  own routing (javascript and typescript are one jssrc2cpg build, c and c_cpp one `newc` build); the specs
+  still follow the asked file's own language. The export of the keyed commit is shared by the builds of a
+  change and no build writes to it. A failed build is attempted once per change, fails only its own
+  language's rows and is never stored.
+- 2.9, measured for E0: mage-ai e16a6496, `terminal_server.py` `open`: ok from a Python graph (4,461,304
+  bytes, start-up 154 s, query 153 s, memory peak 2.5 GB), "no source-to-sink path", dominance names the
+  database query at line 71 with "guard dominates no". The function has no decorator; its auth is an
+  in-body conditional skipped when the key or token is absent, before the terminal opens at line 90.
+- 2.9, for E0's report: start-up seconds repeat on every row of a session, and rows after a failed build
+  carry that build's exit status; count both per session. On the 4 GB RAM-backed `/work` of docker-compose
+  a mixed change holds the export and one graph per language (234 MB on mage-ai).
 

@@ -7,12 +7,13 @@ A row's key is the sha256 over the closed input set and the question, read when 
 repository (the origin remote, as `memory.repo_key` names it) and the commit checked out, which names
 the export; the asked subject -- path, name, span and the file's spans -- with the digest of its content
 (the span's lines with the decorators written above them, or the whole file for a module-level subject,
-which the file's span structure decides); the asked file's language; what the graph is built from besides the tree, which a change, not
-the tree, decides -- the language handed to `backend.build` (the changed files' dominant one, so one head
-is built by jssrc2cpg for one change and by pysrc2cpg for another), the installed engine
-(`engine_runtime_identity`: the frontend the build language names, or every frontend when the change declares
-no language and joern-parse picks one) with the frontend input policy and the operator's `JAVA_TOOL_OPTIONS`, and the heap
-setting; the constructed engine environment but for HOME and TMPDIR; per question its family and the
+which the file's span structure decides); the asked file's language; what the graph that answers the row is built
+from besides the tree -- the language handed to `backend.build` (since task 2.9 the build language of the asked file's
+own language, `engine_session._asked_build`: a JavaScript and a TypeScript row name the one jssrc2cpg build that
+answers both, a Python row its pysrc2cpg build, so rows of two builds never share an entry and an entry is served only
+for the build that made it, whatever the other files of the change), the installed engine
+(`engine_runtime_identity`: the frontend that build language names) with the frontend input policy and the operator's
+`JAVA_TOOL_OPTIONS`, and the heap setting; the constructed engine environment but for HOME and TMPDIR; per question its family and the
 digests of the `.sc` file the backend runs, of the spec and of the parameters of the question as asked
 (`_requests`: `callDepth`, `parameterSources`, `contextEvidence` and the rest, with the source's name of the
 subject; for a repeated method name the taint query is sent the graph's numbered name instead, `value1` for
@@ -21,7 +22,8 @@ inputs and not a part of its own); the start-up scripts that shape the
 graph (`census.sc`, `overlay.sc`); the digests of the code that builds, renders, sends and reads the questions --
 `cpg/backend.py`, this package's own `__init__.py` (`code`), and every other module of this package (`modules`,
 since task 2.6 split the one module in two producers and the cache; the package is listed where the interpreter
-loaded it, so a module added to it is in the key without anyone adding it); the image digest and the Joern version; the
+loaded it, so a module added to it is in the key without anyone adding it; an edit to any module of the package, task
+2.9's included, voids every entry stored before it); the image digest and the Joern version; the
 producer version
 (version 3 since task 2.8, which resolves a repeated method name by Joern's numbered name and sends the taint
 query that name; version 2 since task 2.5, whose statements and decorator subjects differ from version 1's for the
@@ -60,7 +62,7 @@ from ..producers import Context, _Absent
 from . import asked_subject, shared
 from .asked_subject import _Asked
 from .commit_export import _git_line, _revision, _tree_clean
-from .engine_session import _INCLUDE_BUILD_CONFIGS, _INCLUDE_TESTS, _UTF8_LOCALE, _build_language, _stable_environment
+from .engine_session import _INCLUDE_BUILD_CONFIGS, _INCLUDE_TESTS, _UTF8_LOCALE, _asked_build, _stable_environment
 
 # The package whose modules build, render, send and read the questions; its logger is the one the producer used
 # before the split, under the same name.
@@ -210,37 +212,35 @@ def _module_digests() -> dict[str, str]:
     return {name: _file_digest(f"{_PACKAGE}.{name}") for name in names}
 
 
-def _build_identity(ctx: Context) -> dict[str, str]:
-    """What the head revision's graph is built from besides the tree, once per change.
+def _build_identity(ctx: Context, language: str) -> dict[str, str]:
+    """What the graph built for `language` is built from besides the tree, once per build language of a change.
 
-    The language `backend.build` is handed (`_build_language`), which picks the frontend and the build
-    path; the installed engine as the backend's own graph cache names it (`engine_runtime_identity`: the
+    The language `backend.build` is handed (`engine_session._build_language`), which picks the frontend and the
+    build path; the installed engine as the backend's own graph cache names it (`engine_runtime_identity`: the
     launcher, the joern-cli jar, the frontends' jars and launchers, the jssrc2cpg retention adaptation and
-    astgen, the frontend input policy, and the operator's `JAVA_TOOL_OPTIONS`) -- for a declared language, the
-    one frontend it names: since task 2.7 joern-parse is told the language (`--language pythonsrc`), and every
+    astgen, the frontend input policy, and the operator's `JAVA_TOOL_OPTIONS`) -- the one frontend the declared
+    language names: since task 2.7 joern-parse is told the language (`--language pythonsrc`), and every
     other path of the build runs that same frontend (jssrc2cpg directly, php2cpg sharded, the frontend a failed
-    joern-parse is retried with), or none, when the backend refuses a language it cannot name. For a change that
-    declares no language, every frontend (`language=None`), since joern-parse then picks one by the tree's
-    majority. And the heap setting the backend reads (`OPENULTRASAST_CPG_HEAP_MB`), because nothing here
-    shows that a JVM short of memory always fails rather than answering less. The heap also reaches the engine
-    as the `-J-Xmx` flag on the command line, which the keyed environment does not carry, so it stays here.
+    joern-parse is retried with), or none, when the backend refuses a language it cannot name. Since task 2.9 every
+    build declares the asked file's language, so no build is left to joern-parse's majority pick. And the heap
+    setting the backend reads (`OPENULTRASAST_CPG_HEAP_MB`), because nothing here shows that a JVM short of memory
+    always fails rather than answering less. The heap also reaches the engine as the `-J-Xmx` flag on the command
+    line, which the keyed environment does not carry, so it stays here.
     """
-    if _BUILD_IDENTITY_KEY not in ctx.__dict__:
-        language = _build_language(ctx)
-        engine = engine_runtime_identity(
-            include_tests=_INCLUDE_TESTS, include_build_configs=_INCLUDE_BUILD_CONFIGS, language=language or None
-        )
-        ctx.__dict__[_BUILD_IDENTITY_KEY] = {"language": language, "engine": engine, "heap_mb": (os.environ.get(HEAP_ENV) or "").strip()}
-    identity: dict[str, str] = ctx.__dict__[_BUILD_IDENTITY_KEY]
-    return identity
+    identities: dict[str, dict[str, str]] = ctx.__dict__.setdefault(_BUILD_IDENTITY_KEY, {})
+    if language not in identities:
+        engine = engine_runtime_identity(include_tests=_INCLUDE_TESTS, include_build_configs=_INCLUDE_BUILD_CONFIGS, language=language)
+        identities[language] = {"language": language, "engine": engine, "heap_mb": (os.environ.get(HEAP_ENV) or "").strip()}
+    return identities[language]
 
 
 def _joern_key_parts(path: str, line: int, ctx: Context, image: str, identity: tuple[str, str]) -> dict[str, object]:
     """Everything the row's answer depends on, as JSON values, read now (design.md, "Cache").
 
     The repository and the revision; the asked subject (path, name, span and the file's spans) and the
-    digest of its content; the asked file's language; what the graph is built from besides the tree
-    (`_build_identity`: the build language, the installed engine for it, the JVM options and the heap);
+    digest of its content; the asked file's language; what the graph that answers this row is built from besides
+    the tree (`_build_identity` of the asked file's build language: that language, the installed engine for it, the
+    JVM options and the heap), read without starting a session;
     the environment every engine process is handed, but for its unstable HOME and TMPDIR
     (`_stable_environment`); per question its family and the digests of the script the backend runs, of the spec and of the
     parameters it is sent; the start-up scripts that shape the graph; the digests of this package's modules and of
@@ -266,7 +266,7 @@ def _joern_key_parts(path: str, line: int, ctx: Context, image: str, identity: t
         "subject": {"name": asked.name, "start": asked.start, "end": asked.end, "spans": [list(span) for span in asked.spans]},
         "content": _subject_digest(asked, ctx.read(path)),
         "language": language,
-        "build": _build_identity(ctx),
+        "build": _build_identity(ctx, _asked_build(ctx, path)),
         # A plain backend of the class the session builds with: no runner, never built, nothing started. Only its
         # JVM environment is read; the session hands its engine processes the same (`_engine_environment`).
         "engine_environment": _stable_environment(

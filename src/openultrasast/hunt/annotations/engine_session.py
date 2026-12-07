@@ -32,6 +32,21 @@ setting, `NODE_OPTIONS` (astgen), `PHPRC` (php2cpg's interpreter), a HOME of the
 variable, reach no engine process. JVM options go through `JAVA_TOOL_OPTIONS`, which is keyed; a variable
 the backend adds to its JVM environment later is dropped until it is passed on and keyed here (a unit
 test fails on it).
+
+One graph per build language of a change (task 2.9; design.md, Amendment 14). A row is answered by a graph built for
+its own file's language (`_asked_build`), never for the change's: before, one graph per change was built for the
+changed files' dominant language, and a row of the other language was asked of a graph that could not hold its file
+("source_file_absent_from_graph"). Languages the backend builds alike share one graph (`_build_language`): JavaScript
+and TypeScript are one jssrc2cpg build, which holds .js, .jsx, .mjs, .cjs, .ts and .tsx files whichever of the two it
+is declared as (measured in the image, 2026-12-07; a .d.ts file is in neither). A session is started by the first
+row that needs it and kept on the Context for the rest of the change (`_engine_session`), so a change whose rows are
+all of one language starts one build, as before, and one whose rows are all hits starts none. Each session keeps the
+closed input set above: its own meter, its own empty HOME, the constructed environment; the export of the keyed commit
+is written once per change and shared by its sessions (`commit_export._build_root`), since it is one tree. Rows are
+computed one after another and the backend runs every build and every query as a process of its own that ends with
+it (no engine server: the producer's backend has no execution budget, so `session_transport` never applies), so two
+JVMs of one change never run at once; what two sessions hold at once is their graphs on disk under TMPDIR, until the
+change is done. A build that fails or is refused fails only the rows of its language.
 """
 
 from __future__ import annotations
@@ -45,6 +60,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ...cpg import backend as cpg_backend
 from ...cpg.backend import CpgResult, JoernBackend
 from ..producers import Context
 from . import shared
@@ -54,7 +70,7 @@ from .engine_edge import _EngineMeter, _failure_reason
 
 @dataclass
 class _EngineSession:
-    """One revision's engine work: the graph's query handle beside the instrument record."""
+    """One build's engine work: the graph's query handle beside the instrument record."""
 
     result: CpgResult | None
     meter: _EngineMeter
@@ -67,35 +83,50 @@ class _EngineSession:
     startup_outcomes: int = 0
     # The tree the graph was built from (`_build_root`): the export of the keyed commit, or the working tree.
     build_root: Path | None = None
-
-
-def _dominant_language(ctx: Context) -> str:
-    """The build's declared language: the changed files' dominant one, as the model layer picks it."""
-    counts: dict[str, int] = {}
-    for path in (*ctx.hunks, *ctx.deletions):
-        language = shared.detect_language(ctx.root / path)
-        if language != "unknown":
-            counts[language] = counts.get(language, 0) + 1
-    return max(counts, key=lambda name: (counts[name], name)) if counts else ""
+    # The language the graph was declared to `backend.build` with (`_build_language`): one session per such language.
+    language: str = ""
 
 
 # The frontend input policy every build of this producer uses (`JoernBackend.include_tests` and
 # `include_build_configs`, handed to the frontends as `OUSAST_INCLUDE_TESTS` and `OUSAST_INCLUDE_BUILD_CONFIGS`).
 _INCLUDE_TESTS = True
 _INCLUDE_BUILD_CONFIGS = True
-_BUILD_LANGUAGE_KEY = "joern_build_language"
 
 
-def _build_language(ctx: Context) -> str:
-    """The language the head revision's graph is built for, once per change: the value `backend.build` is handed.
+def _build_route(language: str) -> tuple[object, ...]:
+    """How `JoernBackend.build` builds a graph declared as `language`, read from the backend's own per-language tables:
+    the frontend, the `--language` joern-parse is told (None when the language has none), the sharded route, the
+    source extensions, the interpreter and its parser script. Nothing is started."""
+    name = language.lower()
+    option = cpg_backend._declared_language_option(name)
+    return (
+        cpg_backend._FRONTENDS.get(name),
+        None if option is None else tuple(option),
+        name in cpg_backend._PREFER_FRONTEND,
+        cpg_backend._LANGUAGE_EXTENSIONS.get(name),
+        cpg_backend._INTERPRETERS.get(name),
+        cpg_backend._FRONTEND_PARSER.get(name),
+    )
 
-    It comes from the change, not the tree: the changed files' dominant language picks the frontend
-    (jssrc2cpg for TypeScript, joern-parse for Python), so one head can be built two ways.
+
+def _build_language(language: str) -> str:
+    """The language a graph that answers a file of `language` is built for: one per graph the backend would build.
+
+    Languages the backend builds alike share one graph, named by the first of them in the alphabet: javascript and
+    typescript both run jssrc2cpg directly (declared either way, one graph holds the same .js, .jsx, .mjs, .cjs, .ts
+    and .tsx files, measured in the image), c and c_cpp both tell joern-parse `newc`. Derived from the backend's
+    tables (`_build_route`), never kept here; the tables do not show the JavaScript and TypeScript branch of
+    `_build_one_graph`, so a unit test runs the backend for every language it names and fails when this reading and
+    its commands part. A language the backend has no frontend for keeps its own name: it is refused by name and
+    refuses no other language's build.
     """
-    if _BUILD_LANGUAGE_KEY not in ctx.__dict__:
-        ctx.__dict__[_BUILD_LANGUAGE_KEY] = _dominant_language(ctx)
-    language: str = ctx.__dict__[_BUILD_LANGUAGE_KEY]
-    return language
+    route = _build_route(language)
+    return min((name for name in cpg_backend._FRONTENDS if _build_route(name) == route), default=language)
+
+
+def _asked_build(ctx: Context, path: str) -> str:
+    """The build that answers a row of `path`: the build language of the asked file's own language. Starts nothing."""
+    return _build_language(shared.detect_language(ctx.root / path))
 
 
 def _graph_files(census: object) -> tuple[str, ...]:
@@ -189,8 +220,8 @@ def _session_environment(backend: JoernBackend, ctx: Context) -> Callable[[], di
     return lambda: dict(handed)
 
 
-def _build_session(root: Path, ctx: Context) -> _EngineSession:
-    """Build the head revision's graph once, through JoernBackend, with the instrument on.
+def _build_session(root: Path, ctx: Context, language: str) -> _EngineSession:
+    """Build the head revision's graph for `language` once, through JoernBackend, with the instrument on.
 
     The graph is built from `_build_root` -- the export of the keyed commit for a clean checkout, the working tree
     otherwise -- and every engine process is handed the constructed environment (`_engine_environment`), but for
@@ -204,6 +235,7 @@ def _build_session(root: Path, ctx: Context) -> _EngineSession:
         engine_version=shared._version_text(),
         source_bytes=0,
         graph_files=(),
+        language=language,
     )
     backend = JoernBackend(runner=meter.runner, include_tests=_INCLUDE_TESTS, include_build_configs=_INCLUDE_BUILD_CONFIGS)
     # The availability probe (`joern --help`) runs with this process's environment, outside the meter: a no is
@@ -225,7 +257,7 @@ def _build_session(root: Path, ctx: Context) -> _EngineSession:
         # The checkout was read; what failed is the engine's HOME under TMPDIR, so no engine process is started.
         session.reason = f"engine_did_not_start: no home directory for the engine ({type(error).__name__}: {error})"[:240]
         return session
-    result = backend.build(root, language=_build_language(ctx))
+    result = backend.build(root, language=language)
     if result is None:
         session.reason = _failure_reason(meter, refused=backend.last_failure)
         return session
@@ -251,9 +283,21 @@ def _build_session(root: Path, ctx: Context) -> _EngineSession:
     return session
 
 
-def _engine_session(root: Path, ctx: Context) -> _EngineSession:
-    """The head revision's engine session, built once per revision and kept on the shared Context."""
-    if shared._ENGINE_KEY not in ctx.__dict__:
-        ctx.__dict__[shared._ENGINE_KEY] = _build_session(root, ctx)
-    session: _EngineSession = ctx.__dict__[shared._ENGINE_KEY]
-    return session
+def _engine_session(root: Path, ctx: Context, language: str) -> _EngineSession:
+    """The session of the graph built for `language` (`_build_language`), started by the first row that needs it and kept
+    on the shared Context, by build language, for the rest of the change (module docstring, "One graph per build
+    language")."""
+    sessions: dict[str, _EngineSession] = ctx.__dict__.setdefault(shared._ENGINE_KEY, {})
+    if language not in sessions:
+        sessions[language] = _build_session(root, ctx, language)
+    return sessions[language]
+
+
+def _row_session(ctx: Context, path: str) -> _EngineSession | None:
+    """The session that answers a row of `path`, or None while no row started its build. Starts nothing.
+
+    A row's record comes from this session only: its bytes, exit status and start-up are its own graph's, never those
+    of another language's session of the same change.
+    """
+    sessions: dict[str, _EngineSession] = ctx.__dict__.get(shared._ENGINE_KEY) or {}
+    return sessions.get(_asked_build(ctx, path))

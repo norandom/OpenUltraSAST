@@ -138,7 +138,8 @@ def test_a_real_child_of_the_meter_receives_exactly_that_environment(tmp_path, m
     ctx = Context(root, change)
     row = module.joern_producer(store).compute(root, change, "app.py", 4, ctx)
     assert row["provenance.joern.cache"] == "stored", row
-    session = ctx.__dict__[shared._ENGINE_KEY]
+    # The sessions of the change, by build language (task 2.9): this change's one row is Python.
+    session = ctx.__dict__[shared._ENGINE_KEY]["python"]
     # The session's own runner, over the real process edge: a child process, not a scripted engine.
     monkeypatch.setattr(engine_edge, "_engine_call", real_call)
     done = session.meter.runner(["/usr/bin/env", "-0"], capture_output=True, text=True, timeout=30, check=False)
