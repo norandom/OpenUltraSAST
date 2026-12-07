@@ -1,0 +1,239 @@
+"""E0's report in Markdown, from the record `e0.run` writes (tasks.md 4.1); the numbers are `e0_report`'s.
+
+The sections, in order: the run's header (book, image, guard, keys, engine processes, exit status), readiness one
+verdict per family with the counts per producer beside it, the vulnerable examples by family and language and one by
+one (which producers cover each), the causes, the ordinary examples, the producer times, the Joern cache, and every row.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from benchmarks.driver.e0_report import (
+    FAMILY_PRODUCERS,
+    Entry,
+    cause_statement,
+    covered_by,
+    reason_code,
+    verdict,
+    vulnerable,
+)
+from openultrasast.hunt.annotation_state import PRESENT, PRODUCERS, STATES
+
+
+def _cell(value: object) -> str:
+    if value is None:
+        return "-"
+    if isinstance(value, float):
+        return f"{value:.1f}"
+    return str(value).replace("|", "/").replace("\n", " ")
+
+
+def _table(header: Sequence[str], rows: Sequence[Sequence[object]]) -> list[str]:
+    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    lines += ["| " + " | ".join(_cell(value) for value in row) + " |" for row in rows]
+    return [*lines, ""]
+
+
+def _state(labelled: Mapping[str, Any]) -> str:
+    words = [labelled["state"], cause_statement(labelled), reason_code(labelled.get("reason"))]
+    return ": ".join(str(word) for word in words if word)
+
+
+def _header(record: Mapping[str, Any]) -> list[str]:
+    book, image, processes = record["book"], record["image"], record["engine_processes"]
+    keys, quick = record["api_keys"], record["summary"]["sessions_under_a_second"]
+    by_program = ", ".join(f"{program} {count}" for program, count in processes["by_program"].items()) or "none"
+    return [
+        "# E0, the delivery check of the dspy driver",
+        "",
+        f"- book: {book['digest']} (frozen {book['frozen_at']})",
+        f"- changes: {book['changes']}, {book['vulnerable']} vulnerable, {book['ordinary']} ordinary",
+        f"- image stamp: {image['stamp_digest']} ({image['files']} entries, {image['bytes']} bytes under {', '.join(image['roots'])})",
+        f"- engine as the run finds it: {', '.join(f'{name} {path}' for name, path in image['engine'].items())}",
+        f"- reserved-repository guard: {record['guard']['reserved_identities_read']} identities read from "
+        + ", ".join(f"{count} of {pattern}" for pattern, count in record["guard"]["sources"].items()),
+        f"- API keys: {'none set' if not keys['set'] else ', '.join(keys['set'])} (checked: {', '.join(keys['checked'])})",
+        f"- engine processes started: {processes['total']} ({by_program}); every process started: {processes['all']}",
+        f"- wall: {record['wall_seconds']:.1f} s; annotation digest: {record['summary']['annotation_digest']}",
+        f"- changes not measured: {', '.join(record['summary']['unmeasured_changes']) or 'none'}",
+        _exit_line(record),
+        f"- engine sessions started in under one second: {len(quick)} (a JVM takes seconds to start; read these before their rows)"
+        + (f": {', '.join(quick)}" if quick else ""),
+        "",
+    ]
+
+
+def _exit_line(record: Mapping[str, Any]) -> str:
+    unmeasured = len(record["summary"]["unmeasured_changes"])
+    if not unmeasured:
+        return "- the command exits 0: every change was measured"
+    changes = record["book"]["changes"]
+    return f"- the command exits {record['exit_status']}: {unmeasured} of {changes} changes not measured, so this run is not a measurement"
+
+
+READINESS_RULE = (
+    "One verdict per family: ready when at least four of five vulnerable examples are covered by any annotation, trace "
+    "or Joern (requirement 5.4, Amendment 16); not measured when a change was not. For path, covered means a "
+    "source-to-sink flow reaches the labelled function: a Joern answer with a dominance answer and no flow is counted "
+    "under dominance only and does not cover. The columns per producer are counts beside the verdict, not verdicts."
+)
+
+
+def _held_item(item: Mapping[str, Any], producers: Sequence[str]) -> str:
+    return f"{item['case_id']} ({item['language']}: " + ", ".join(f"{p} {_state(item[p])}" for p in producers) + ")"
+
+
+def _readiness(summary: Mapping[str, Any]) -> list[str]:
+    rows = []
+    held = []
+    for family, found in summary["readiness"].items():
+        of = found["examples"]
+        counts = [f"{found['by_producer'][p]} of {of}" if p in found["by_producer"] else None for p in PRODUCERS]
+        rows.append((family, f"{found['covered']} of {of}", verdict(found), *counts, found.get("dominance_only")))
+        if found["ready"] is not True:
+            items = "; ".join(_held_item(item, FAMILY_PRODUCERS[family]) for item in found["not_covered"])
+            held.append(f"- {family}: {verdict(found)}, held by {items}")
+    header = ("family", "covered by any annotation", "readiness", *(f"{p} covers" for p in PRODUCERS), "joern dominance only")
+    return ["## Readiness", "", READINESS_RULE, "", *_table(header, rows), *held, ""]
+
+
+def _families(summary: Mapping[str, Any]) -> list[str]:
+    rows = []
+    for family, languages in summary["by_family_language"].items():
+        for language, cell in languages.items():
+            counts = [cell[producer][state] for producer in PRODUCERS for state in (PRESENT, "empty", "failed")]
+            rows.append((family, language, cell["examples"], cell["covered"], *counts))
+    header = (
+        "family",
+        "language",
+        "examples",
+        "covered by any annotation",
+        *(f"{producer} {state}" for producer in PRODUCERS for state in (PRESENT, "empty", "failed")),
+    )
+    return ["## Vulnerable examples by family and language", "", *_table(header, rows)]
+
+
+def _examples(entries: Sequence[Entry]) -> list[str]:
+    rows = []
+    for entry in vulnerable(entries):
+        labelled = [row for row in entry["rows"] if row["label"] == 1]
+        flows = sum(row["joern"]["flows"] for row in labelled)
+        dominance = sum(row["joern"]["dominance"] for row in labelled)
+        decorator = entry.get("decorators", {}).get("guard_is_decorator")
+        rows.append(
+            (
+                entry["case_id"],
+                entry["family"],
+                entry["language"],
+                len(labelled),
+                _state(entry["labelled"]["trace"]),
+                _state(entry["labelled"]["joern"]),
+                ", ".join(covered_by(entry)) or "none",
+                flows,
+                dominance,
+                decorator,
+            )
+        )
+    header = (
+        "case",
+        "family",
+        "language",
+        "labelled rows",
+        "trace",
+        "joern",
+        "covered by",
+        "flows",
+        "dominance answers",
+        "guard is a decorator",
+    )
+    rule = next((entry["decorators"]["how"] for entry in entries if "decorators" in entry), "")
+    return ["## Vulnerable examples", "", *_table(header, rows), f"Guard is a decorator: {rule}.", ""]
+
+
+def _causes(summary: Mapping[str, Any]) -> list[str]:
+    lines = ["## Causes", "", "The vulnerable examples a producer does not cover, by state, statement and recorded reason.", ""]
+    for producer, groups in summary["causes"].items():
+        rows = [(group["state"], group["statement"], group["reason"], group["count"], ", ".join(group["cases"])) for group in groups]
+        lines += [f"### {producer}", "", *_table(("state", "statement", "reason", "count", "examples"), rows)]
+    return lines
+
+
+def _ordinary(summary: Mapping[str, Any]) -> list[str]:
+    found = summary["ordinary"]
+    rows = [(producer, found[producer]["with_present"], *(found[producer]["rows"][state] for state in STATES)) for producer in PRODUCERS]
+    lines = ["## Ordinary examples", "", f"{found['examples']} ordinary examples (requirement 5.3).", ""]
+    return [*lines, *_table(("producer", "examples with a present annotation", *(f"rows {state}" for state in STATES)), rows)]
+
+
+def _times(entries: Sequence[Entry]) -> list[str]:
+    names = ("checkout_seconds", "compute_seconds", "trace_seconds", "joern_startup_seconds", "joern_query_seconds")
+    rows = [(entry["case_id"], *(entry["times"][name] for name in names)) for entry in entries]
+    sessions = [
+        (
+            entry["case_id"],
+            s["build_language"],
+            s["rows"],
+            s["answered_from_store"],
+            "yes" if s["started"] else "no",
+            s["startup_seconds"],
+            s["query_seconds"],
+            s["exit_statuses"] or "-",
+            s["source_bytes"],
+        )
+        for entry in entries
+        for s in entry["sessions"]
+    ]
+    header = ("case", "build language", "rows", "from the store", "started", "start-up s", "query s", "exit", "source bytes")
+    lines = ["## Producer times", "", "Start-up once per engine session, apart from the query time (requirement 5.6).", ""]
+    return [
+        *lines,
+        *_table(("case", "checkout s", "rows s", "trace s", "joern start-up s", "joern query s"), rows),
+        *_table(header, sessions),
+    ]
+
+
+def _cache(summary: Mapping[str, Any]) -> list[str]:
+    rows = list(summary["cache"].items())
+    return ["## Joern cache", "", *_table(("state", "rows"), rows), f"Rows not stored: {summary['rows_not_stored']}.", ""]
+
+
+def _rows(entries: Sequence[Entry]) -> list[str]:
+    rows = []
+    for entry in entries:
+        for row in entry["rows"]:
+            trace, joern = row["trace"], row["joern"]
+            where = f"{row['path']}:{row['line']}"
+            rows.append(
+                (
+                    entry["case_id"],
+                    where,
+                    row["label"],
+                    _state(trace),
+                    trace["bytes_read"],
+                    _state(joern),
+                    joern["cache"],
+                    joern["bytes_read"],
+                    joern["exit_status"],
+                    joern["query_seconds"],
+                )
+            )
+    header = ("case", "row", "label", "trace", "trace bytes", "joern", "cache", "joern bytes", "exit", "query s")
+    return ["## Rows", "", "Every row with the bytes its producers read and the engine's exit status.", "", *_table(header, rows)]
+
+
+def markdown(record: Mapping[str, Any]) -> str:
+    entries, summary = record["changes"], record["summary"]
+    sections = (
+        _header(record),
+        _readiness(summary),
+        _families(summary),
+        _examples(entries),
+        _causes(summary),
+        _ordinary(summary),
+        _times(entries),
+        _cache(summary),
+        _rows(entries),
+    )
+    return "\n".join(line for section in sections for line in section)

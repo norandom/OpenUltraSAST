@@ -166,7 +166,8 @@ def test_the_stamp_module_imports_nothing_but_the_standard_library():
     """It runs in the image build before anything is checked; it must not depend on the package it digests."""
     text = (REPO_ROOT / "benchmarks/driver/image_stamp.py").read_text()
     imported = set(re.findall(r"^(?:from|import) ([\w.]+)", text, flags=re.M))
-    assert imported <= {"__future__", "argparse", "hashlib", "json", "os", "re", "stat", "sys", "collections.abc", "pathlib", "typing"}
+    standard = {"__future__", "argparse", "hashlib", "json", "os", "re", "shutil", "stat", "sys", "collections.abc", "pathlib"}
+    assert imported <= {*standard, "typing"}
 
 
 def test_a_root_given_as_a_link_is_read_as_the_link(tmp_path):

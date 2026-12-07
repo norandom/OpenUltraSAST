@@ -17,7 +17,7 @@ import pytest
 
 IMAGE = "openultrasast:dev"
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MODULES = ("__init__.py", "e0.py", "e0_change.py", "e0_report.py", "image_stamp.py")
+MODULES = ("__init__.py", "e0.py", "e0_change.py", "e0_markdown.py", "e0_report.py", "image_stamp.py")
 
 
 def _in_image(*arguments: str, env: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
@@ -67,3 +67,26 @@ def test_e0_in_the_image_admits_its_stamp_and_refuses_the_rest(stamp_digest):
     assert other.returncode == 2 and "does not match the image stamp" in other.stderr
     keyed = _in_image(*run, env=(f"OUSAST_ENGINE_IMAGE_DIGEST={stamp_digest}", "OPENROUTER_API_KEY=not-a-key"))
     assert keyed.returncode == 2 and "OPENROUTER_API_KEY set" in keyed.stderr and "not-a-key" not in keyed.stderr
+
+
+@pytest.mark.docker
+def test_e0_in_the_image_refuses_an_engine_off_the_stamped_roots(stamp_digest):
+    """In the image every engine program resolves under the stamped roots (the admitted run above stops at the guard,
+    after the engine check); a joern put first on PATH, a JAVA_HOME elsewhere, or a PYTHONPATH refuses the run."""
+    run = ("-m", "benchmarks.driver.e0", "--store", "/tmp/store", "--out", "/tmp/out")
+    asserted = f"OUSAST_ENGINE_IMAGE_DIGEST={stamp_digest}"
+    script = (
+        "import os, subprocess, sys; os.makedirs('/tmp/elsewhere'); path = '/tmp/elsewhere/joern'; "
+        "open(path, 'w').write('#!/bin/sh\\nexit 0\\n'); os.chmod(path, 0o755); "
+        "env = {**os.environ, 'PATH': '/tmp/elsewhere:' + os.environ['PATH']}; "
+        f"done = subprocess.run([sys.executable, *{run!r}], env=env, capture_output=True, text=True); "
+        "print(done.returncode); print(done.stderr)"
+    )
+    shadowed = _in_image("-c", script, env=(asserted,))
+    assert shadowed.returncode == 0, shadowed.stderr[-2000:]
+    code, _, said = shadowed.stdout.partition("\n")
+    assert code == "2" and "the engine's joern" in said and "/tmp/elsewhere/joern" in said
+    java_home = _in_image(*run, env=(asserted, "JAVA_HOME=/usr"))
+    assert java_home.returncode == 2 and "JAVA_HOME" in java_home.stderr
+    python_path = _in_image(*run, env=(asserted, "PYTHONPATH=/tmp"))
+    assert python_path.returncode == 2 and "PYTHONPATH is set" in python_path.stderr

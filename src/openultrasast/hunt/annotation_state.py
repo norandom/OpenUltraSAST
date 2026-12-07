@@ -15,8 +15,13 @@ never decide it again. It reads one table row and one producer's columns, and no
 The prover's trace producer hands a cause statement in place of a trace with ok provenance ("no entry recognised",
 ..., "to be read"). Each is counted failed, not empty: the prover's two fields do not say whether it ran over the
 function and found nothing, or could not see it (task 2.1, first check), and a zero that cannot be told from a
-clean answer is read as a failure. A Joern failure keeps its closed-list statement and its recorded reason apart, so
-a report can group by the reason (design.md, Amendment 11).
+clean answer is read as a failure. The trace producer emits no empty trace, so empty arises only from Joern
+(Amendment 16). A Joern failure keeps its closed-list statement and its recorded reason apart, so a report can group
+by the reason (design.md, Amendment 11).
+
+Whether an annotation covers its function depends on the family (`covers`, design.md, Amendment 16): for access
+control any present annotation does; for path only a source-to-sink flow does. A Joern answer with a dominance answer
+and no flow is still present, and a page reads it so.
 """
 
 from __future__ import annotations
@@ -33,6 +38,7 @@ FAILED = "failed"
 MASKED = "masked"
 STATES = (PRESENT, EMPTY, FAILED, MASKED)
 PRODUCERS = ("trace", "joern")
+COVERAGE_FAMILIES = ("access_control", "path")
 _COLUMNS = {"trace": TRACE_COLUMNS, "joern": JOERN_COLUMNS}
 _NO_PATH = JOERN_CAUSES[0]
 _NO_BYTES = "no source bytes read"
@@ -124,3 +130,20 @@ def labelled_state(rows: Iterable[Mapping[str, Any]], producer: str) -> Annotati
     if not states:
         return AnnotationState(FAILED, _NOT_LABELLED)
     return min(states, key=lambda found: _PRECEDENCE.index(found.state))
+
+
+def covers(row: Mapping[str, Any], producer: str, family: str) -> bool:
+    """Does `producer`'s annotation in one row cover the row's function for an example of `family`? (Amendment 16)
+
+    Access control: a present annotation, a trace, or a Joern dominance answer or flow. Path: a source-to-sink flow
+    only. The Joern producer keeps only the flows whose sink lies in the row's function (`engine_answers._flows`), so a
+    rendered flow in the row's flows column is one that reaches it; a dominance answer without one, or a trace, does
+    not cover a path example. The state is not changed by this rule.
+    """
+    if family not in COVERAGE_FAMILIES:
+        raise ValueError(f"no coverage rule for family {family!r}; it is one of {', '.join(COVERAGE_FAMILIES)}")
+    if annotation_state(row, producer).state != PRESENT:
+        return False
+    if family == "access_control":
+        return True
+    return producer == "joern" and _answered(_texts(row.get("feature.joern.flows")))

@@ -26,8 +26,9 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from benchmarks.driver import e0_report
 from openultrasast import source
-from openultrasast.hunt.annotation_state import PRODUCERS, AnnotationState, annotation_state, labelled_state
+from openultrasast.hunt.annotation_state import PRODUCERS, AnnotationState, annotation_state, covers, labelled_state
 from openultrasast.hunt.annotations.asked_subject import _decorators_above
 from openultrasast.hunt.annotations.engine_session import _build_language
 from openultrasast.hunt.producers import Producer, compute_rows
@@ -153,11 +154,18 @@ def row_record(root: Path, row: Mapping[str, Any]) -> dict[str, Any]:
     return record
 
 
+def _outcome(row: Mapping[str, Any]) -> list[Any]:
+    """Per producer, whether the row's annotation succeeded and its reason's code (`e0_report.reason_code`)."""
+    return [[row.get(f"provenance.{p}.ok"), e0_report.reason_code(row.get(f"provenance.{p}.reason"))] for p in PRODUCERS]
+
+
 def annotation_digest(rows: Sequence[Mapping[str, Any]]) -> str:
-    """The sha256 of the two annotations of every row, as the driver would be handed them: what a second run must
-    give again byte for byte (requirement 5.7)."""
+    """The sha256 of the two annotations of every row, as the driver would be handed them, with each producer's success
+    flag and reason code: what a second run must give again byte for byte (requirement 5.7). The instrument (bytes
+    read, exit status, times, cache state) is left out, since a second run answered from the store differs there, and
+    so are the words of a reason after its code, which can name a scratch path."""
     columns = ("feature.trace.trace", "feature.joern.flows", "feature.joern.dominance")
-    payload = [[row.get("path"), row.get("line"), *(row.get(column) for column in columns)] for row in rows]
+    payload = [[row.get("path"), row.get("line"), *(row.get(column) for column in columns), _outcome(row)] for row in rows]
     return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
 
 
@@ -245,7 +253,7 @@ def decorator_decision(clone: Path, change: Mapping[str, Any]) -> dict[str, Any]
     decision: dict[str, Any] = {"how": DECORATOR_RULE}
     try:
         head, fix = _function_decorators(clone, change, language)
-    except (CheckoutFailed, ValueError) as error:
+    except Exception as error:  # noqa: BLE001  (this side reading must not end a run of hours; it says why instead)
         return {**decision, "guard_is_decorator": "to be read", "why": f"{type(error).__name__}: {error}"[:200]}
     decision.update(decorators_at_head=head, decorators_at_fix=fix)
     if head is None or fix is None:
@@ -271,11 +279,17 @@ def carrying_image(rows: Sequence[Mapping[str, Any]], image: str) -> list[Mappin
     return judged
 
 
-def _labelled(rows: Sequence[Mapping[str, Any]], failure: str | None) -> dict[str, Any]:
+def _labelled(rows: Sequence[Mapping[str, Any]], failure: str | None, family: str) -> dict[str, Any]:
+    """Per producer, the state of the labelled function's annotation, and whether a row of it covers the function for
+    the change's family (`annotation_state.covers`, the only coverage rule E0 reads)."""
     if failure is not None:
         unmeasured = AnnotationState("failed", "the change was not measured", failure)
-        return {producer: asdict(unmeasured) for producer in PRODUCERS}
-    return {producer: asdict(labelled_state(rows, producer)) for producer in PRODUCERS}
+        return {producer: {**asdict(unmeasured), "covered": False} for producer in PRODUCERS}
+    labelled = [row for row in rows if row.get("label") == 1]
+    return {
+        producer: {**asdict(labelled_state(rows, producer)), "covered": any(covers(row, producer, family) for row in labelled)}
+        for producer in PRODUCERS
+    }
 
 
 def _times(entry: Mapping[str, Any], checkout_seconds: float, compute_seconds: float) -> dict[str, float]:
@@ -317,7 +331,7 @@ def measure_change(
     entry["sessions"] = sessions(entry["rows"])
     entry["times"] = _times(entry, checkout_seconds, compute_seconds)
     if change.get("kind") == "vulnerability":
-        entry["labelled"] = _labelled(carrying_image(rows, image), entry.get("failure"))
+        entry["labelled"] = _labelled(carrying_image(rows, image), entry.get("failure"), str(change.get("family")))
         if change.get("family") == "access_control":
             entry["decorators"] = decorator_decision(clone, change)
     entry["annotation_digest"] = annotation_digest(rows)

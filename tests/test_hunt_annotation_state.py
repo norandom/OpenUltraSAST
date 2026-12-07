@@ -152,6 +152,53 @@ def test_no_labelled_row_says_so():
     assert found.statement == "no row of this change is the labelled function"
 
 
+@pytest.mark.parametrize(
+    ("row", "producer", "family", "covered"),
+    [
+        # Access control: any present annotation covers, a trace, a dominance answer or a flow (Amendment 16).
+        (trace([TRACE]), "trace", "access_control", True),
+        (joern("no source-to-sink path", [DOMINANCE]), "joern", "access_control", True),
+        (joern([FLOW], []), "joern", "access_control", True),
+        (joern([FLOW], [DOMINANCE]), "joern", "access_control", True),
+        # Path: only a source-to-sink flow covers. The producer keeps only the flows whose sink lies in the row's
+        # function, so a flow in the row reaches it; a dominance answer without a flow is present and covers nothing.
+        (joern([FLOW], []), "joern", "path", True),
+        (joern([FLOW], [DOMINANCE]), "joern", "path", True),
+        (joern("no source-to-sink path", [DOMINANCE]), "joern", "path", False),
+        (trace([TRACE]), "trace", "path", False),
+        # A state other than present covers nothing in either family.
+        (joern("no source-to-sink path", []), "joern", "access_control", False),
+        (joern("no source-to-sink path", []), "joern", "path", False),
+        (joern([FLOW], [], ok=False, reason="engine_exit_1"), "joern", "path", False),
+        (joern([FLOW], [DOMINANCE], bytes_read=0), "joern", "access_control", False),
+        (joern("function not found in graph", "function not found in graph", ok=False), "joern", "path", False),
+        (trace([]), "trace", "access_control", False),
+        (trace("to be read"), "trace", "access_control", False),
+        ({}, "joern", "path", False),
+        ({}, "trace", "access_control", False),
+    ],
+)
+def test_whether_an_annotation_covers_its_function_depends_on_the_family(row, producer, family, covered):
+    assert module.covers(row, producer, family) is covered
+
+
+def test_a_dominance_answer_without_a_flow_is_still_present_for_pages():
+    """The coverage rule of the path family does not change the state a page reads (Amendment 16)."""
+    row = joern("no source-to-sink path", [DOMINANCE])
+    assert annotation_state(row, "joern").state == PRESENT
+    assert not module.covers(row, "joern", "path")
+
+
+def test_coverage_is_asked_for_a_family_of_the_book_only():
+    from openultrasast.hunt.book import FAMILIES
+
+    assert module.COVERAGE_FAMILIES == FAMILIES
+    with pytest.raises(ValueError, match="no coverage rule for family"):
+        module.covers(joern([FLOW], []), "joern", "sql")
+    with pytest.raises(ValueError, match="no annotation state for producer"):
+        module.covers({}, "diff", "path")
+
+
 def test_the_state_of_the_labelled_function_keeps_the_deciding_row_cause():
     rows = [labelled(joern("engine timed out", "engine timed out", ok=False, reason="engine_timeout"))]
     found = labelled_state(rows, "joern")

@@ -11,8 +11,13 @@ never read). No program is built and no model is called. Before the first checko
   a value (requirement 8.5); an empty one, as docker-compose passes them, is removed and counts as unset;
 * a run outside the stamped image, or one whose OUSAST_ENGINE_IMAGE_DIGEST does not name the image's stamp (design.md,
   Amendment 8; `python -m benchmarks.driver.image_stamp show` prints the digest to assert);
-* a reserved-repository guard that read no identity under ROOT (its sources are not in the image and are mounted for
-  the run: a guard that reads nothing refuses nothing), and a repository of a reserved population (requirement 8.2);
+* a set PYTHONPATH, and an engine found outside the stamped roots: `joern`, `joern-parse` or a frontend the backend
+  starts for the book's languages (ENGINE_PROGRAMS), found on PATH as the backend finds them, the java Joern's launchers
+  start (from JAVA_HOME, else PATH), or JAVA_HOME itself, each resolved through its links (`image_stamp.verify_engine`);
+* a reserved-repository guard with one of its sources absent or unreadable under ROOT (GUARD_SOURCES, what
+  `hunt/contamination.report_repositories` reads), or one that read no identity (its sources are not in the image and
+  are mounted for the run: a guard that reads nothing refuses nothing), and a repository of a reserved population
+  (requirement 8.2);
 * a book that is not frozen, or whose bytes are not the frozen ones (requirement 1.7);
 * a clone or a revision of the book missing under OUSAST_BOOK_REPOS (the layout `python -m openultrasast.hunt.book
   fetch` writes).
@@ -24,6 +29,11 @@ by recorded reason, whether each access-control example's guard is a decorator, 
 annotation, the readiness of each family, producer times with start-up once per engine session, every row's bytes read
 and exit status, the cache states and the rows not stored, the book's digest, the image stamp, and the engine processes
 this run started, so that a second run on the unchanged book shows none and the same annotation digest (5.7).
+
+Exit status: 0 when every change was measured; 2 when the run was refused before the first checkout (nothing written);
+3 (NOT_MEASURED_EXIT) when the run went through but at least one change could not be measured (its checkout refused, a
+producer's walk raised). With 3 the record and report are written, the readiness of every family with such a change
+reads "not measured" with the count, and no number of the run is to be read as a measurement. A crash exits 1.
 """
 
 from __future__ import annotations
@@ -38,7 +48,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from benchmarks.driver import e0_change, e0_report, image_stamp
+from benchmarks.driver import e0_change, e0_markdown, e0_report, image_stamp
+from openultrasast.cpg.backend import _FRONTENDS
 from openultrasast.hunt import book
 from openultrasast.hunt.contamination import report_repositories
 from openultrasast.hunt.producers import with_joern_cache
@@ -48,6 +59,17 @@ from openultrasast.memory import FileStore
 KEY_NAMES = ("DEEPSEEK_API_KEY", "OPENROUTER_API_KEY")
 _KEY_NAME = re.compile("api_key", re.IGNORECASE)
 _FILE_NAME = re.compile(r"[^\w.-]")
+NOT_MEASURED_EXIT = e0_report.NOT_MEASURED_EXIT
+# The programs the backend finds on PATH for the book: Joern's launchers and the frontend of each language it builds
+# directly or retries through (`cpg/backend.py`, `_FRONTENDS`, looked up with `shutil.which`).
+ENGINE_PROGRAMS = ("joern", "joern-parse", *sorted({_FRONTENDS[language] for language in book.LANGUAGES}))
+# What the reserved-repository guard reads under its root (`hunt/contamination.report_repositories`), each of which
+# must be there: a missing source contributes nothing to the guard, so its absence would pass unseen.
+GUARD_SOURCES = (
+    "benchmarks/valid/pilot/pool-valid.toml",
+    "benchmarks/measurements/*/accepted_repos.json",
+    "benchmarks/measurements/*/NOTES.md",
+)
 
 
 class Refused(RuntimeError):
@@ -63,8 +85,23 @@ def check_keys(environ: Mapping[str, str]) -> dict[str, list[str]]:
     return {"checked": names, "set": [], "removed_empty": [name for name in names if name in environ]}
 
 
-def guard_identities(root: Path) -> int:
-    """How many reserved repository identities the guard reads under `root`; a guard that reads none refuses the run.
+def guard_sources(root: Path) -> dict[str, int]:
+    """How many files of each of the guard's sources lie under `root`; refuse when one is absent or not readable."""
+    found = {}
+    for pattern in GUARD_SOURCES:
+        files = sorted(Path(root).glob(pattern))
+        if not files:
+            raise Refused(f"the reserved-repository guard's source {pattern} is absent under {root}: mount it read-only")
+        unreadable = [str(path) for path in files if not (path.is_file() and os.access(path, os.R_OK))]
+        if unreadable:
+            raise Refused(f"the reserved-repository guard cannot read its sources under {root}: {', '.join(unreadable)}")
+        found[pattern] = len(files)
+    return found
+
+
+def guard_identities(root: Path) -> dict[str, Any]:
+    """How many reserved repository identities the guard reads under `root`, and from how many files of each source;
+    a guard with a source absent, or that reads no identity, refuses the run.
 
     The image leaves the guard's module (benchmarks/unseen) and its sources out; the run mounts them read-only.
     """
@@ -77,12 +114,13 @@ def guard_identities(root: Path) -> int:
             f"the reserved-repository guard cannot run ({error}): mount benchmarks/unseen, benchmarks/valid and "
             f"benchmarks/measurements of a checkout read-only under {root}"
         ) from error
+    sources = guard_sources(root)
     if count == 0:
         raise Refused(
             f"the reserved-repository guard read no identity under {root}: its sources (the pilot pool, the measurement "
             "reports) are not there, and a guard that reads nothing refuses nothing"
         )
-    return count
+    return {"reserved_identities_read": count, "sources": sources}
 
 
 def frozen_book(manifest: Path, root: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -161,7 +199,8 @@ def run(
         os.environ.pop(name, None)  # an empty key is no key; the run goes on with it unset, as requirement 8.5 says
     stamp = image_stamp.check_image(stamp_path, os.environ)
     image_stamp.verify_running(stamp, running_code())
-    identities = guard_identities(root)
+    engine_paths = image_stamp.verify_engine(stamp, ENGINE_PROGRAMS, os.environ)
+    guard = guard_identities(root)
     changes, freeze = frozen_book(manifest, root)
     clone_by_repo = clones(changes, repos)
     entries, counted = _measure(changes, clone_by_repo, store, out, str(stamp["digest"]))
@@ -178,8 +217,12 @@ def run(
             "vulnerable": kinds.count("vulnerability"),
             "ordinary": kinds.count("ordinary"),
         },
-        "guard": {"reserved_identities_read": identities},
-        "image": {"stamp_digest": stamp["digest"], **{name: stamp[name] for name in ("content", "files", "bytes", "build", "roots")}},
+        "guard": guard,
+        "image": {
+            "stamp_digest": stamp["digest"],
+            **{name: stamp[name] for name in ("content", "files", "bytes", "build", "roots")},
+            "engine": engine_paths,
+        },
         "api_keys": keys,
         "store": str(store),
         "engine_processes": {"total": sum(engine.values()), "by_program": engine, "all": sum(counted.values()), "all_by_program": counted},
@@ -187,8 +230,9 @@ def run(
         "changes": entries,
     }
     record["summary"] = e0_report.summarise(entries)
+    record["exit_status"] = e0_report.exit_status(entries)
     (out / "e0-record.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    (out / "e0-report.md").write_text(e0_report.markdown(record), encoding="utf-8")
+    (out / "e0-report.md").write_text(e0_markdown.markdown(record), encoding="utf-8")
     return record
 
 
@@ -200,12 +244,7 @@ def _root_above(manifest: Path) -> Path:
 
 
 def _readiness_lines(record: Mapping[str, Any]) -> list[str]:
-    lines = []
-    for family, producers in record["summary"]["readiness"].items():
-        for producer, found in producers.items():
-            verdict = "ready" if found["ready"] else "not ready"
-            lines.append(f"{family}, {producer}: {found['covered']} of {found['examples']} covered, {verdict}")
-    return lines
+    return [e0_report.readiness_line(family, found) for family, found in record["summary"]["readiness"].items()]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -232,7 +271,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(line)
     print(f"engine processes started: {record['engine_processes']['total']}; annotation digest {record['summary']['annotation_digest']}")
     print(f"the record is {args.out / 'e0-record.json'}, the report {args.out / 'e0-report.md'}")
-    return 0
+    if record["exit_status"] != 0:
+        unmeasured = record["summary"]["unmeasured_changes"]
+        print(f"E0 not measured: {len(unmeasured)} changes not measured ({', '.join(unmeasured)})", file=sys.stderr)
+    return int(record["exit_status"])
 
 
 if __name__ == "__main__":

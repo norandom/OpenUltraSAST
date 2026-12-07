@@ -18,7 +18,7 @@ import pytest
 from hunt_annotations_fixtures import _CENSUS, _INVENTORY, _flow_at, _method, _ScriptedEngine
 from test_hunt_book import toml_value, write_population
 
-from benchmarks.driver import e0, e0_change, image_stamp
+from benchmarks.driver import e0, e0_change, e0_report, image_stamp
 from openultrasast.hunt import book
 from openultrasast.hunt.annotations import engine_edge, trace_producer
 from openultrasast.hunt.prover import Coverage, ProverResult
@@ -94,6 +94,8 @@ DOMINANCE = {
     "ac_body.py": [_operation("ac_body.py", 8)],
     "src/ac_one.ts": [_operation("src/ac_one.ts", 4)],
     "src/ac_two.ts": [_operation("src/ac_two.ts", 4)],
+    # A path example with a dominance answer and no flow: present, and it does not cover a path example.
+    "src/path_three.ts": [_operation("src/path_three.ts", 5)],
     "src/util.ts": [_operation("src/util.ts", 2)],
 }
 FLOWS = {
@@ -243,16 +245,19 @@ def fixture_book(tmp_path, monkeypatch):
         ],
     )
     book.freeze(manifest, book.freeze_record_path(manifest), project, date="2026-12-07", approval="fixture")
+    write_reports(project)
     stamped = tmp_path / "image"
     stamped.mkdir()
     (stamped / "engine.jar").write_bytes(b"the engine")
-    stamp = image_stamp.write_stamp(tmp_path / "stamp.json", [stamped], {"TASK_BASE_TAG": "base", "TASK_BASE_DIGEST": ""})
-    stubs = tmp_path / "bin"
-    stubs.mkdir()
+    # The engine's launchers and the JDK lie under the stamped root, as /opt/joern-cli and /opt/java/openjdk do.
+    stubs = stamped / "joern-cli"
     for name in PROGRAMS:
-        (stubs / name).write_text("#!/bin/sh\nexit 0\n")
-        (stubs / name).chmod(0o755)
+        stub(stubs / name)
+    stub(stamped / "jdk" / "bin" / "java")
+    stamp = image_stamp.write_stamp(tmp_path / "stamp.json", [stamped], {"TASK_BASE_TAG": "base", "TASK_BASE_DIGEST": ""})
     monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("JAVA_HOME", str(stamped / "jdk"))
+    monkeypatch.delenv("PYTHONPATH", raising=False)
     monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
     monkeypatch.setenv("OUSAST_ENGINE_IMAGE_DIGEST", stamp["digest"])
     monkeypatch.setenv("OUSAST_BOOK_REPOS", str(repos))
@@ -270,14 +275,34 @@ def fixture_book(tmp_path, monkeypatch):
         "stamp": stamp,
         "stamp_path": tmp_path / "stamp.json",
         "engine": engine,
+        "stubs": stubs,
         "tmp": tmp_path,
     }
 
 
-def run_e0(fixture, out_name="out", store_name="store"):
+def stub(path):
+    """An executable that does nothing, standing in for one of the engine's programs."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\nexit 0\n")
+    path.chmod(0o755)
+    return path
+
+
+MEASUREMENT_REPORT = "benchmarks/measurements/2026-01-01-fixture"
+
+
+def write_reports(project):
+    """The guard's other two sources beside the pilot pool: a report's accepted repositories and its notes."""
+    report = project / MEASUREMENT_REPORT
+    report.mkdir(parents=True)
+    (report / "accepted_repos.json").write_text('["Owner/Accepted"]\n')
+    (report / "NOTES.md").write_text("Measured on https://github.com/Owner/Noted.\n")
+
+
+def run_e0(fixture, out_name="out", store_name="store", expect=0):
     out = fixture["tmp"] / out_name
     argv = [str(fixture["manifest"]), "--store", str(fixture["tmp"] / store_name), "--out", str(out)]
-    assert e0.main([*argv, "--image-stamp", str(fixture["stamp_path"])]) == 0
+    assert e0.main([*argv, "--image-stamp", str(fixture["stamp_path"])]) == expect
     record = json.loads((out / "e0-record.json").read_text())
     return record, (out / "e0-report.md").read_text(), out
 
@@ -286,7 +311,15 @@ def by_case(record):
     return {entry["case_id"]: entry for entry in record["changes"]}
 
 
-def test_the_report_shows_every_field(fixture_book):
+def _table_rows(report, heading):
+    """The rows of the first table under `heading`, each a mapping of its header to its cells."""
+    lines = report.split(f"\n{heading}\n", 1)[1].splitlines()
+    table = [line for line in lines[: next(i for i, line in enumerate(lines) if line.startswith("## "))] if line.startswith("|")]
+    header = [cell.strip() for cell in table[0].strip("|").split("|")]
+    return [dict(zip(header, (cell.strip() for cell in line.strip("|").split("|")), strict=True)) for line in table[2:]]
+
+
+def test_the_report_shows_every_field(fixture_book, capsys):
     record, report, out = run_e0(fixture_book)
     assert record["experiment"] == "E0"
     # The book: its digest is the frozen one, and every change was measured.
@@ -294,41 +327,61 @@ def test_the_report_shows_every_field(fixture_book):
     assert record["book"]["frozen_at"] == "2026-12-07"
     assert (record["book"]["vulnerable"], record["book"]["ordinary"]) == (10, 2)
     assert record["guard"]["reserved_identities_read"] >= 1
+    assert record["guard"]["sources"] == dict.fromkeys(e0.GUARD_SOURCES, 1)
+    assert record["exit_status"] == 0
     assert record["image"]["stamp_digest"] == fixture_book["stamp"]["digest"]
+    # Where the engine the run starts was found, every path resolved under the stamped root.
+    engine_paths = record["image"]["engine"]
+    assert set(engine_paths) == {"joern", "joern-parse", "jssrc2cpg", "pysrc2cpg", "java", "JAVA_HOME"}
+    assert engine_paths["java"] == str(fixture_book["tmp"] / "image" / "jdk" / "bin" / "java")
+    assert all(Path(path).is_relative_to(fixture_book["tmp"] / "image") for path in engine_paths.values())
     assert record["api_keys"]["set"] == []
     assert "DEEPSEEK_API_KEY" in record["api_keys"]["checked"] and "OPENROUTER_API_KEY" in record["api_keys"]["checked"]
     assert all("failure" not in entry for entry in record["changes"])
     summary = record["summary"]
 
-    # Readiness per family and producer (requirement 5.4): four of five covered, or not ready.
+    # Readiness, one verdict per family: four of five covered by any annotation, or not ready (requirement 5.4,
+    # Amendment 16). The counts per producer stay beside it, counts and not verdicts.
     readiness = summary["readiness"]
-    assert readiness["access_control"]["trace"]["covered"] == 2 and readiness["access_control"]["trace"]["ready"] is False
-    assert readiness["access_control"]["joern"]["covered"] == 4 and readiness["access_control"]["joern"]["ready"] is True
-    assert readiness["path"]["joern"]["covered"] == 3 and readiness["path"]["joern"]["ready"] is False
-    assert "trace" not in readiness["path"]
-    # The examples and causes that keep a family not ready (requirement 5.5).
-    held = {item["case_id"]: item for item in readiness["path"]["joern"]["not_covered"]}
+    ac, path = readiness["access_control"], readiness["path"]
+    assert (ac["covered"], ac["examples"], ac["not_measured"], ac["ready"]) == (4, 5, 0, True)
+    assert (path["covered"], path["examples"], path["not_measured"], path["ready"]) == (3, 5, 0, False)
+    assert ac["by_producer"] == {"trace": 2, "joern": 4} and path["by_producer"] == {"joern": 3}
+    assert all(isinstance(count, int) for found in readiness.values() for count in found["by_producer"].values())
+    # Path: a Joern answer with a dominance answer and no flow is present, counted apart, and covers nothing.
+    assert path["dominance_only"] == 1 and "dominance_only" not in ac
+    # The examples and causes that keep a family not ready (requirement 5.5), with each producer's annotation.
+    held = {item["case_id"]: item for item in path["not_covered"]}
     assert set(held) == {"path-ts-three", "path-ts-four"}
-    assert held["path-ts-three"]["state"] == "empty"
+    assert (held["path-ts-three"]["joern"]["state"], held["path-ts-three"]["joern"]["covered"]) == ("present", False)
+    assert held["path-ts-four"]["joern"]["state"] == "empty"
+    assert [item["case_id"] for item in ac["not_covered"]] == ["ac-py-unresolved"]
+    assert {item["trace"]["state"] for item in ac["not_covered"]} == {"failed"}
 
     # Per family and language (requirement 5.2).
     python_ac = summary["by_family_language"]["access_control"]["python"]
     assert python_ac["examples"] == 3
     assert python_ac["joern"] == {"present": 2, "empty": 0, "failed": 1, "masked": 0}
     assert python_ac["trace"] == {"present": 2, "empty": 0, "failed": 1, "masked": 0}
+    assert python_ac["covered"] == 2
     ts_path = summary["by_family_language"]["path"]["typescript"]
-    assert ts_path["joern"] == {"present": 2, "empty": 2, "failed": 0, "masked": 0}
+    # The state rule is unchanged (a dominance answer is present); coverage of a path example needs a flow.
+    assert ts_path["joern"] == {"present": 3, "empty": 1, "failed": 0, "masked": 0}
+    assert ts_path["covered"] == 2 and summary["by_family_language"]["path"]["python"]["covered"] == 1
 
     # The causes for the rest, grouped by the recorded reason; empty apart from failed (Amendments 11, 15).
     joern_causes = {(item["state"], item["statement"], item["reason"]): item["cases"] for item in summary["causes"]["joern"]}
     assert joern_causes[("failed", "function not found in graph", "dominance_function_unresolved")] == ["ac-py-unresolved"]
-    assert joern_causes[("empty", "no source-to-sink path; dominance: none", None)] == ["path-ts-four", "path-ts-three"]
+    assert joern_causes[("empty", "no source-to-sink path; dominance: none", None)] == ["path-ts-four"]
+    assert joern_causes[("present", "no source-to-sink flow reaches the function", None)] == ["path-ts-three"]
     trace_causes = {(item["state"], item["statement"]): item["cases"] for item in summary["causes"]["trace"]}
     assert trace_causes[("failed", "no entry recognised")] == ["ac-py-unresolved"]
     assert "ac-ts-one" in trace_causes[("failed", "to be read")]
 
     # Each access-control example states whether the labelled function's guard is a decorator (Amendment 11).
     cases = by_case(record)
+    assert cases["path-ts-three"]["labelled"]["joern"] == {"state": "present", "statement": None, "reason": None, "covered": False}
+    assert cases["path-ts-one"]["labelled"]["joern"]["covered"] is True
     assert cases["ac-py-decorator"]["decorators"]["guard_is_decorator"] == "yes"
     assert cases["ac-py-decorator"]["decorators"]["decorators_at_head"] == ['@app.route("/jobs/<job_id>")']
     assert cases["ac-py-decorator"]["decorators"]["decorators_at_fix"] == ['@app.route("/jobs/<job_id>")', "@login_required"]
@@ -382,6 +435,48 @@ def test_the_report_shows_every_field(fixture_book):
     assert record["book"]["digest"] in report and fixture_book["stamp"]["digest"] in report
     assert "not ready" in report and "ac-py-unresolved" in report
 
+    # The readiness section: per family the verdict, covered by any annotation n of m, the counts per producer, and
+    # for path the dominance-only count; then what holds each family that is not ready.
+    families = {row["family"]: row for row in _table_rows(report, "## Readiness")}
+    assert families["access_control"] == {
+        "family": "access_control",
+        "covered by any annotation": "4 of 5",
+        "readiness": "ready",
+        "trace covers": "2 of 5",
+        "joern covers": "4 of 5",
+        "joern dominance only": "-",
+    }
+    assert families["path"] == {
+        "family": "path",
+        "covered by any annotation": "3 of 5",
+        "readiness": "not ready",
+        "trace covers": "-",
+        "joern covers": "3 of 5",
+        "joern dominance only": "1",
+    }
+    assert (
+        "- path: not ready, held by path-ts-three (typescript: joern present: no source-to-sink flow reaches the function); "
+        "path-ts-four (typescript: joern empty: no source-to-sink path; dominance: none)"
+    ) in report
+    # The per-example table states which producer(s) cover each example.
+    covered_by = {row["case"]: row["covered by"] for row in _table_rows(report, "## Vulnerable examples")}
+    assert covered_by == {
+        "ac-py-decorator": "trace, joern",
+        "ac-py-body": "trace, joern",
+        "ac-py-unresolved": "none",
+        "path-py": "joern",
+        "ac-ts-one": "joern",
+        "ac-ts-two": "joern",
+        "path-ts-one": "joern",
+        "path-ts-two": "joern",
+        "path-ts-three": "none",
+        "path-ts-four": "none",
+    }
+    # The command prints one line per family, the verdict last.
+    printed = capsys.readouterr().out.splitlines()
+    assert "access_control: 4 of 5 covered by any annotation (trace 2, joern 4); ready" in printed
+    assert "path: 3 of 5 covered by any annotation (joern 3, dominance only 1); not ready" in printed
+
 
 def test_a_second_run_starts_no_engine_and_gives_the_same_bytes(fixture_book):
     first, _, first_out = run_e0(fixture_book, "first")
@@ -392,6 +487,11 @@ def test_a_second_run_starts_no_engine_and_gives_the_same_bytes(fixture_book):
     assert second["summary"]["cache"] == {"hit": sum(len(entry["rows"]) for entry in second["changes"])}
     assert not any(session["started"] for entry in second["changes"] for session in entry["sessions"])
     assert second["summary"]["annotation_digest"] == first["summary"]["annotation_digest"]
+    # The digest covers each row's success flag and reason code; both runs carry them, a failure with its reason.
+    for out in (first_out, second_out):
+        rows = [json.loads(line) for path in sorted((out / "rows").iterdir()) for line in path.read_text().splitlines()[1:]]
+        assert rows and all(isinstance(row[f"provenance.{p}.ok"], bool) for row in rows for p in ("trace", "joern"))
+        assert any(row["provenance.joern.ok"] is False and row["provenance.joern.reason"] for row in rows)
     for case in by_case(first):
         name = f"{case.replace('/', '_')}.jsonl"
         assert (first_out / "rows" / name).read_bytes().count(b"\n") == (second_out / "rows" / name).read_bytes().count(b"\n")
@@ -400,7 +500,7 @@ def test_a_second_run_starts_no_engine_and_gives_the_same_bytes(fixture_book):
 
 
 def test_a_failure_off_the_stored_list_is_counted_not_stored_and_grouped_by_its_reason(fixture_book, monkeypatch):
-    engine = BookEngine(fixture_book["tmp"] / "bin", exit_on=("src/ac_two.ts",))
+    engine = BookEngine(fixture_book["stubs"], exit_on=("src/ac_two.ts",))
     monkeypatch.setattr(engine_edge, "_engine_call", engine)
     record, report, _ = run_e0(fixture_book)
     summary = record["summary"]
@@ -410,7 +510,8 @@ def test_a_failure_off_the_stored_list_is_counted_not_stored_and_grouped_by_its_
     (row,) = by_case(record)["ac-ts-two"]["rows"]
     # A failed row still shows the bytes the engine read and the exit status that failed it.
     assert row["joern"]["exit_status"] == 1 and row["joern"]["bytes_read"] > 0 and row["joern"]["state"] == "failed"
-    assert summary["readiness"]["access_control"]["joern"]["covered"] == 3
+    assert summary["readiness"]["access_control"]["by_producer"]["joern"] == 3
+    assert summary["readiness"]["access_control"]["covered"] == 3 and summary["readiness"]["access_control"]["ready"] is False
 
 
 @pytest.mark.parametrize("name", ["DEEPSEEK_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY"])
@@ -440,10 +541,7 @@ def test_an_empty_key_is_unset_for_the_run(fixture_book, monkeypatch):
         (lambda fixture, monkeypatch: fixture["stamp_path"].unlink(), "no image stamp"),
         (lambda fixture, monkeypatch: fixture["manifest"].write_text(fixture["manifest"].read_text() + "\n"), "another series"),
         (lambda fixture, monkeypatch: book.freeze_record_path(fixture["manifest"]).unlink(), "is not frozen"),
-        (
-            lambda fixture, monkeypatch: (fixture["project"] / "benchmarks/valid/pilot/pool-valid.toml").write_text(""),
-            "the reserved-repository guard read no identity",
-        ),
+        (lambda fixture, monkeypatch: blind_guard(fixture["project"]), "the reserved-repository guard read no identity"),
         (lambda fixture, monkeypatch: monkeypatch.setenv("OUSAST_BOOK_REPOS", str(fixture["tmp"] / "nowhere")), "no clone of Owner/Py"),
         (lambda fixture, monkeypatch: monkeypatch.delenv("OUSAST_BOOK_REPOS"), "OUSAST_BOOK_REPOS must name"),
         (
@@ -460,6 +558,209 @@ def test_the_run_is_refused_before_any_checkout(fixture_book, monkeypatch, capsy
     assert e0.main([*argv, "--image-stamp", str(fixture_book["stamp_path"])]) == 2
     assert message in capsys.readouterr().err
     assert not out.exists() and fixture_book["engine"].invocations == 0
+
+
+def blind_guard(project):
+    """Every source of the guard present and readable, and none naming a repository."""
+    (project / "benchmarks/valid/pilot/pool-valid.toml").write_text("")
+    (project / MEASUREMENT_REPORT / "accepted_repos.json").write_text("[]\n")
+    (project / MEASUREMENT_REPORT / "NOTES.md").write_text("No repository named here.\n")
+
+
+def _elsewhere(fixture, monkeypatch, name):
+    """A program of the engine found first on PATH, from a directory outside the stamped roots."""
+    found = stub(fixture["tmp"] / "elsewhere" / name)
+    monkeypatch.setenv("PATH", f"{found.parent}{os.pathsep}{os.environ['PATH']}")
+
+
+def _java_elsewhere(fixture, monkeypatch):
+    """No JAVA_HOME, and the first java on PATH outside the stamped roots: the launchers start that one."""
+    monkeypatch.delenv("JAVA_HOME")
+    _elsewhere(fixture, monkeypatch, "java")
+
+
+def _unreadable(path):
+    path.chmod(0)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda fixture, monkeypatch: _elsewhere(fixture, monkeypatch, "joern"), "the engine's joern"),
+        (lambda fixture, monkeypatch: _elsewhere(fixture, monkeypatch, "joern-parse"), "the engine's joern-parse"),
+        (lambda fixture, monkeypatch: _elsewhere(fixture, monkeypatch, "jssrc2cpg"), "the engine's jssrc2cpg"),
+        (lambda fixture, monkeypatch: _elsewhere(fixture, monkeypatch, "pysrc2cpg"), "the engine's pysrc2cpg"),
+        (_java_elsewhere, "the engine's java"),
+        (lambda fixture, monkeypatch: monkeypatch.setenv("JAVA_HOME", str(stub(fixture["tmp"] / "jdk/bin/java").parents[1])), "JAVA_HOME"),
+        (lambda fixture, monkeypatch: monkeypatch.setenv("PYTHONPATH", str(fixture["tmp"] / "src")), "PYTHONPATH is set"),
+        (lambda fixture, monkeypatch: monkeypatch.setenv("PATH", "/nonexistent"), "no joern on PATH"),
+        (
+            lambda fixture, monkeypatch: (fixture["project"] / "benchmarks/valid/pilot/pool-valid.toml").unlink(),
+            "benchmarks/valid/pilot/pool-valid.toml is absent",
+        ),
+        (
+            lambda fixture, monkeypatch: (fixture["project"] / MEASUREMENT_REPORT / "accepted_repos.json").unlink(),
+            "benchmarks/measurements/*/accepted_repos.json is absent",
+        ),
+        (
+            lambda fixture, monkeypatch: (fixture["project"] / MEASUREMENT_REPORT / "NOTES.md").unlink(),
+            "benchmarks/measurements/*/NOTES.md is absent",
+        ),
+        (lambda fixture, monkeypatch: _unreadable(fixture["project"] / MEASUREMENT_REPORT / "NOTES.md"), "cannot read its sources"),
+    ],
+    ids=[
+        "joern",
+        "joern-parse",
+        "js-frontend",
+        "python-frontend",
+        "java-on-path",
+        "java-home",
+        "pythonpath",
+        "no-engine",
+        "no-pilot",
+        "no-accepted-repos",
+        "no-notes",
+        "unreadable-notes",
+    ],
+)
+def test_an_engine_off_the_stamped_roots_or_a_guard_source_absent_refuses_the_run(fixture_book, monkeypatch, capsys, change, message):
+    change(fixture_book, monkeypatch)
+    out = fixture_book["tmp"] / "out"
+    argv = [str(fixture_book["manifest"]), "--store", str(fixture_book["tmp"] / "store"), "--out", str(out)]
+    assert e0.main([*argv, "--image-stamp", str(fixture_book["stamp_path"])]) == 2
+    assert message in capsys.readouterr().err
+    assert not out.exists() and fixture_book["engine"].invocations == 0
+
+
+def test_the_engine_is_located_as_the_backend_and_its_launchers_locate_it(tmp_path):
+    """`shutil.which` on PATH for each program, resolved through links; java from JAVA_HOME when its bin/java is
+    executable (the launchers' get_java_cmd), otherwise the first java on PATH."""
+    root = tmp_path / "opt"
+    joern = stub(root / "joern-cli" / "joern")
+    (root / "joern-cli" / "jssrc2cpg").symlink_to("jssrc2cpg.sh")
+    stub(root / "joern-cli" / "jssrc2cpg.sh")
+    java = stub(root / "jdk" / "bin" / "java")
+    linked = tmp_path / "bin"
+    linked.mkdir()
+    (linked / "joern").symlink_to(joern)  # a link from outside into the root runs the root's file
+    stamp = {"roots": [str(root)]}
+    environ = {"PATH": f"{linked}{os.pathsep}{root / 'joern-cli'}", "JAVA_HOME": str(root / "jdk")}
+    found = image_stamp.verify_engine(stamp, ("joern", "jssrc2cpg"), environ)
+    assert found == {
+        "joern": str(joern),
+        "jssrc2cpg": str(root / "joern-cli" / "jssrc2cpg.sh"),
+        "java": str(java),
+        "JAVA_HOME": str(root / "jdk"),
+    }
+    # A JAVA_HOME without an executable bin/java is passed over by the launchers, and the java on PATH is started.
+    elsewhere = stub(tmp_path / "other" / "java")
+    with pytest.raises(image_stamp.StampRefused, match="java"):
+        image_stamp.verify_engine({"roots": [str(root)]}, ("joern",), {"PATH": f"{root / 'joern-cli'}{os.pathsep}{elsewhere.parent}"})
+    # An empty PYTHONPATH adds nothing to the path, as an empty key is no key.
+    assert image_stamp.verify_engine(stamp, ("joern",), {**environ, "PYTHONPATH": ""})["joern"] == str(joern)
+
+
+@pytest.mark.parametrize(("case", "affected"), [("path-ts-four", "path"), ("ordinary-util.py", None)])
+def test_a_change_not_measured_is_not_read_as_a_measurement(fixture_book, monkeypatch, capsys, case, affected):
+    """A run with a change it could not measure writes its record and report, says "not measured" for the family and
+    producer it touches, and exits with its own code: neither 0 (measured) nor 2 (refused before start)."""
+    computed = e0_change.compute_rows
+
+    def failing(root, change, producers):
+        if change["case_id"] == case:
+            raise RuntimeError("a walk that raised")
+        return computed(root, change, producers)
+
+    monkeypatch.setattr(e0_change, "compute_rows", failing)
+    record, report, _ = run_e0(fixture_book, expect=e0.NOT_MEASURED_EXIT)
+    assert e0.NOT_MEASURED_EXIT not in (0, 1, 2)
+    assert record["exit_status"] == e0.NOT_MEASURED_EXIT and record["summary"]["unmeasured_changes"] == [case]
+    printed = capsys.readouterr().out
+    assert f"exits {e0.NOT_MEASURED_EXIT}" in report
+    for family, found in record["summary"]["readiness"].items():
+        line = next(line for line in printed.splitlines() if line.startswith(f"{family}: "))
+        if family == affected:
+            assert found["ready"] is None and found["not_measured"] == 1
+            assert line.endswith("; not measured (1 of 5 changes not measured)")
+            assert f"| {family} | {found['covered']} of 5 | not measured (1 of 5 changes not measured) |" in report
+            assert f"- {family}: not measured (1 of 5 changes not measured), held by" in report
+        else:
+            assert found["not_measured"] == 0 and line.endswith(("; ready", "; not ready")) and "not measured" not in line
+
+
+def _entry(case, family, trace, joern, **extra):
+    """A vulnerable entry as `measure_change` writes it, each producer given as (state, covered)."""
+    labelled = {
+        name: {"state": state, "statement": None, "reason": None, "covered": covered}
+        for name, (state, covered) in (("trace", trace), ("joern", joern))
+    }
+    return {"kind": "vulnerability", "case_id": case, "family": family, "language": "python", "labelled": labelled, **extra}
+
+
+PRESENT, NO_FLOW, FAILED = ("present", True), ("present", False), ("failed", False)
+
+
+def test_a_family_is_ready_when_any_annotation_covers_four_of_its_five_examples():
+    """Neither producer alone covers four, together they do: the family is ready (Amendment 16); the counts per
+    producer are kept beside the verdict and are no verdict of their own."""
+    entries = [
+        _entry("a1", "access_control", PRESENT, FAILED),
+        _entry("a2", "access_control", PRESENT, FAILED),
+        _entry("a3", "access_control", FAILED, PRESENT),
+        _entry("a4", "access_control", FAILED, PRESENT),
+        _entry("a5", "access_control", FAILED, FAILED),
+        _entry("p1", "path", FAILED, PRESENT),
+        _entry("p2", "path", FAILED, PRESENT),
+        _entry("p3", "path", FAILED, PRESENT),
+        _entry("p4", "path", FAILED, NO_FLOW),
+        _entry("p5", "path", FAILED, NO_FLOW),
+    ]
+    found = e0_report.readiness(entries)
+    assert (found["access_control"]["covered"], found["access_control"]["ready"]) == (4, True)
+    assert found["access_control"]["by_producer"] == {"trace": 2, "joern": 2}
+    assert [item["case_id"] for item in found["access_control"]["not_covered"]] == ["a5"]
+    # Path: two examples whose Joern annotation is present without a flow are dominance only and do not cover.
+    assert (found["path"]["covered"], found["path"]["ready"], found["path"]["dominance_only"]) == (3, False, 2)
+    assert found["path"]["by_producer"] == {"joern": 3}
+    assert [item["case_id"] for item in found["path"]["not_covered"]] == ["p4", "p5"]
+    # A change not measured carries over to the family's verdict.
+    unmeasured = [*entries[:4], _entry("a5", "access_control", FAILED, FAILED, failure="RuntimeError: x")]
+    family = e0_report.readiness(unmeasured)["access_control"]
+    assert (family["ready"], family["not_measured"]) == (None, 1)
+    assert e0_report.verdict(family) == "not measured (1 of 5 changes not measured)"
+
+
+def test_the_annotation_digest_holds_the_success_flags_and_reason_codes_and_nothing_of_the_instrument():
+    row = {
+        "path": "app.py",
+        "line": 4,
+        "feature.trace.trace": [],
+        "feature.joern.flows": ["source x\nsink y"],
+        "feature.joern.dominance": [],
+        "provenance.trace.ok": True,
+        "provenance.trace.reason": None,
+        "provenance.joern.ok": True,
+        "provenance.joern.reason": None,
+        "provenance.joern.bytes_read": 10,
+        "provenance.joern.exit_status": 0,
+        "provenance.joern.query_seconds": 1.5,
+        "provenance.joern.cache": "stored",
+    }
+    digest = e0_change.annotation_digest([row])
+    for name, value in (("provenance.trace.ok", False), ("provenance.joern.ok", False), ("provenance.joern.reason", "engine_exit_1")):
+        assert e0_change.annotation_digest([{**row, name: value}]) != digest, name
+    instrument = {
+        "provenance.joern.bytes_read": 99,
+        "provenance.joern.exit_status": 1,
+        "provenance.joern.query_seconds": 9.0,
+        "provenance.joern.cache": "hit",
+    }
+    assert e0_change.annotation_digest([{**row, **instrument}]) == digest
+    # The reason's code counts, the words and paths after its first colon do not.
+    failed = {**row, "provenance.joern.ok": False, "provenance.joern.reason": "engine_exit_1: /tmp/a"}
+    assert e0_change.annotation_digest([failed]) == e0_change.annotation_digest(
+        [{**failed, "provenance.joern.reason": "engine_exit_1: /tmp/b"}]
+    )
 
 
 def test_a_missing_revision_refuses_the_run_before_any_checkout(fixture_book, capsys):
@@ -512,7 +813,7 @@ def test_importing_e0_loads_no_model_client(assert_cold_import):
 
 
 def test_the_module_sizes_stay_under_the_cap():
-    for name in ("e0.py", "e0_change.py", "e0_report.py", "image_stamp.py"):
+    for name in ("e0.py", "e0_change.py", "e0_markdown.py", "e0_report.py", "image_stamp.py"):
         lines = (Path(e0.__file__).parent / name).read_text().splitlines()
         assert len(lines) <= 400, name
 

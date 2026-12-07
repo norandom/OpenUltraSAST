@@ -333,4 +333,16 @@ by a green test.
 - 4.1, open for the maintainer: (a) readiness is stated per family and producer; requirement 5.4 reads
   as one verdict per family; (b) the trace producer never puts out an empty trace: each of its cause
   statements counts as failed; (c) a path example with a dominance answer and no flow counts as covered.
+- 4.1 follow-up (2026-12-07), approved: a run with a change not measured exits 3 and reads "not
+  measured" (0 measured, 2 refused before start, 1 crash); the engine programs and java must resolve
+  inside the stamped roots and PYTHONPATH must be unset; the annotation digest covers each row's success
+  flag and reason code; the guard refuses when one of its sources is missing; readiness is one verdict
+  per family over any annotation, with counts per producer (Amendment 16); `annotation_state.covers` is
+  the one coverage rule.
+- For reading 4.2: a path example is covered only when a listed sink call sits in the labelled function
+  itself and request data reaches it (the producer keeps flows whose sink is in the asked function; call
+  depth 0; parameters are not sources). A handler that passes the path to a helper, a helper that builds
+  or checks a path, and a handler whose path arrives as a route parameter can at most read "dominance
+  only". "No labelled row" would read measured and failed, not "not measured"; the candidate walk always
+  adds the fix site, so it does not arise on this book.
 

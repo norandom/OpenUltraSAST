@@ -19,6 +19,10 @@ imports its modules, so they change at run time without changing the code. What 
 image's own files outside these roots (the system libraries, the interpreter's standard library): it records the
 base image's digest as the build named it.
 
+Files that digest to the stamp prove nothing about a run that starts other files. So `verify_running` refuses code that
+runs from outside the roots, and `verify_engine` refuses a set PYTHONPATH and an engine found outside them: each program
+the backend starts, found on PATH as the backend finds it, the java Joern's launchers start, and JAVA_HOME.
+
 This module reads only the standard library, so the build can run it before anything it digests is checked.
 """
 
@@ -29,6 +33,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import sys
 from collections.abc import Mapping, Sequence
@@ -185,6 +190,46 @@ def verify_running(stamp: Mapping[str, Any], files: Sequence[str | Path]) -> Non
         path = os.path.abspath(file)
         if not any(os.path.commonpath([path, root]) == root for root in roots):
             raise StampRefused(f"the code that runs, {path}, is not under the stamped roots ({', '.join(roots)})")
+
+
+def _java(environ: Mapping[str, str]) -> tuple[str, str | None]:
+    """The java Joern's launchers start (their `get_java_cmd`): `$JAVA_HOME/bin/java` when JAVA_HOME is not empty and
+    that file is executable, otherwise the first `java` on PATH. The backend hands its engine processes this process's
+    PATH and JAVA_HOME (`engine_session._ENGINE_PASSED`), so the launchers look where this process would."""
+    home = environ.get("JAVA_HOME") or ""
+    candidate = os.path.join(home, "bin", "java")
+    if home and os.access(candidate, os.X_OK):
+        return "java (from JAVA_HOME)", candidate
+    return "java", shutil.which("java", path=environ.get("PATH"))
+
+
+def engine_locations(programs: Sequence[str], environ: Mapping[str, str]) -> dict[str, tuple[str, str | None]]:
+    """Each program as the backend finds it (`shutil.which` on PATH), the java its launchers start, and JAVA_HOME when
+    set: by name, what to call it and where it was found (None when it was not)."""
+    found: dict[str, tuple[str, str | None]] = {}
+    if environ.get("JAVA_HOME"):
+        found["JAVA_HOME"] = ("JAVA_HOME", environ["JAVA_HOME"])
+    found.update({name: (name, shutil.which(name, path=environ.get("PATH"))) for name in programs})
+    found["java"] = _java(environ)
+    return found
+
+
+def verify_engine(stamp: Mapping[str, Any], programs: Sequence[str], environ: Mapping[str, str]) -> dict[str, str]:
+    """Refuse a non-empty PYTHONPATH, and an engine program, the java it starts or JAVA_HOME that is not found or that
+    resolves (through every link, as the launchers resolve themselves) outside the stamped roots. Return each one's
+    resolved path. The stamp proves the files under its roots; this proves the run starts those files."""
+    if environ.get("PYTHONPATH"):
+        raise StampRefused(f"PYTHONPATH is set ({environ['PYTHONPATH']}): the code that runs is the image's, unset it")
+    roots = [os.path.realpath(root) for root in stamp["roots"]]
+    resolved = {}
+    for name, (called, found) in engine_locations(programs, environ).items():
+        if found is None:
+            raise StampRefused(f"no {called} on PATH: the engine this run would start is not the image's")
+        path = os.path.realpath(found)
+        if not any(os.path.commonpath([path, root]) == root for root in roots):
+            raise StampRefused(f"the engine's {called}, {found} (resolved {path}), is not under the stamped roots ({', '.join(roots)})")
+        resolved[name] = path
+    return resolved
 
 
 def main(argv: Sequence[str] | None = None) -> int:
