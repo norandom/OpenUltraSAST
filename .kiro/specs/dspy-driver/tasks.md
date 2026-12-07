@@ -119,6 +119,7 @@ by a green test.
   - The annotated table is computed once with the cached Joern producer and stored; every arm renders from that stored table, so the arms read the same bytes. `runner.py` and `ablation.py` may be changed for this and for accepting the three arms without a `full` arm; a run computes only the producers whose inputs its mask shows (design.md Amendment 12)
   - Done when each refusal and the stop have a test with the scripted model, a test shows the engine is started once for the three arms and not at all for arm A alone, and the bytes of each annotation input are equal across the arms that show it
   - _Requirements: 4.1, 4.2, 4.3, 4.6, 4.7, 8.1, 8.2, 8.4_
+  - Suspicions on ordinary changes: the share of ordinary changes with at least one voted location is the headline; the count of locations beside it merges voted lines within ten lines of each other in one file (design.md Amendment 16)
 - [ ] 5.2 Run E1 and read it
   - The three arms over the ready families of the book; counts, paired differences and top-K per arm with the per-example table; the pages; "to be read" causes set by a person
   - The mark per family: the annotated arm finds at least two more of five than the arm without, with no more suspicions per ordinary change

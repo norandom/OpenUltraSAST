@@ -370,3 +370,18 @@ Decided by the maintainer on 2026-12-07 (question menu), after the reviews of ta
       apart, and counted toward the rule of requirement 4.7.
     Task 3.4 builds the join; task 4.1 uses the empty state.
 
+Decided by the maintainer on 2026-12-07 (question menu), after the reviews of tasks 3.4 and 4.1:
+
+16. **Reading E0 and counting suspicions.**
+    - Readiness in E0 is one verdict per family: a family is ready when at least four of five of its
+      vulnerable examples are covered by any annotation, trace or Joern. The counts per producer stay in
+      the report beside it, because arms B and C of E1 each show one producer.
+    - For the path family, covered means a source-to-sink flow reaches the labelled function. A Joern row
+      with a dominance answer and no flow is counted in its own column and does not cover a path example.
+      The state of such an annotation on a page is still "present".
+    - A trace cause statement counts as failed and is listed by its statement. The trace producer emits
+      no empty trace, so the empty state of Amendment 15 arises only from Joern.
+    - On an ordinary change, the headline of E1 is the share of ordinary changes with at least one
+      location that two of three answers agree on. The count of locations is shown beside it, with voted
+      lines within ten lines of each other in one file merged into one. Task 5.1 builds this.
+
