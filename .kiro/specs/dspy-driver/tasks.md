@@ -100,7 +100,8 @@ by a green test.
 - [ ] 5. E1, the baseline
 - [ ] 5.1 The E1 manifest and its refusals
   - One registered manifest: the book's digest, the three masks, model and version, three samples, the 10 USD ceiling, the mark; a second difference between arms, a reserved repository, or a missing registration refuses the run; the ceiling stops it and keeps its records; an arm with more than one instrument failure in ten is "not read"
-  - Done when each refusal and the stop have a test with the scripted model
+  - The annotated table is computed once with the cached Joern producer and stored; every arm renders from that stored table, so the arms read the same bytes. `runner.py` and `ablation.py` may be changed for this and for accepting the three arms without a `full` arm; a run computes only the producers whose inputs its mask shows (design.md Amendment 12)
+  - Done when each refusal and the stop have a test with the scripted model, a test shows the engine is started once for the three arms and not at all for arm A alone, and the bytes of each annotation input are equal across the arms that show it
   - _Requirements: 4.1, 4.2, 4.3, 4.6, 4.7, 8.1, 8.2, 8.4_
 - [ ] 5.2 Run E1 and read it
   - The three arms over the ready families of the book; counts, paired differences and top-K per arm with the per-example table; the pages; "to be read" causes set by a person

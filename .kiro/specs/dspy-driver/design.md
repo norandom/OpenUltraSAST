@@ -330,3 +330,18 @@ Decided by the maintainer on 2026-12-06 (question menu), after the debug pass an
     decorator. The closed cause list stays at its statements; E0's cause table groups by the recorded
     reason, since a parse failure, an empty source and a checkout on another commit read "engine did not
     start", and a wrong-frontend graph reads "function not found in graph".
+
+Decided by the maintainer on 2026-12-06 and 2026-12-07 (question menu), after the review of task 2.4:
+
+12. **One stored table in the E1 run path (changes "Out of Boundary" for task 5.1).** The runner as built
+    recomputes the rows in every arm with the store-less `JOERN`. Task 5.1 computes the annotated table
+    once with the cached producer, stores it, and renders every arm from it; `runner.py` and `ablation.py`
+    may be changed for that and for accepting the three arms without a `full` arm. A run computes only the
+    producers whose inputs its mask shows, so arm A and every earlier mask cost what they did before task
+    2.4.
+13. **`program.py` (replaces "INPUTS gains two rows; nothing else" of "Modified Files").** `program.py` also
+    holds the renderer of the two annotation inputs, and `render_rows` is split under the complexity cap.
+    The hunter reads, per function: the annotation's text when it is there; `annotation failed:` and the
+    closed-list statement when it failed; `dominance: none` for an empty answer; `(not computed)` when the
+    producer did not run. These renderings are the designed behaviour and fix the prompt bytes of E1.
+
