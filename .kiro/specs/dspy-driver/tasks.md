@@ -73,7 +73,7 @@ by a green test.
   - _Depends: 2.7_
 
 - [ ] 3. Reading a run
-- [ ] 3.1 Three answers and a vote (P)
+- [x] 3.1 Three answers and a vote (P)
   - Ask a program three times with distinct sample indices; a location counts on two of three within ten lines; every answer and the agreement share are kept
   - First check in this task: three calls at the fixed temperature return three samples and not one cached answer; if not, use DSPy's rollout id
   - The stored answer's key is the digest of the rendered inputs the model receives, annotation bytes included, with the sample index and model version (design, Amendment 1)
@@ -293,4 +293,13 @@ by a green test.
 - 2.9, for E0's report: start-up seconds repeat on every row of a session, and rows after a failed build
   carry that build's exit status; count both per session. On the 4 GB RAM-backed `/work` of docker-compose
   a mixed change holds the export and one graph per language (234 MB on mage-ai).
+- 3.1, the live probe (2026-12-07, on the maintainer's word; key set for the two commands only): model
+  `deepseek-flash` through `dspy.LM`, a new empty response cache each run. At temperature 0.0 and again at
+  0.7: three requests, three provider responses with three distinct response ids, three distinct rollout
+  ids and DSPy cache keys, no cache hit; spent 0.000141 and 0.000137 USD against a stated bound of
+  0.000401. So three calls are three samples and not one cached answer, and the task is closed. The three
+  texts were equal in both runs ("Blue"): the probe's one-line prompt has one likely answer, so it does
+  not show whether a higher temperature spreads the answers of a hunt; that is still to be read from E1.
+  The model reasons before it answers: 18 to 21 reasoning tokens were billed beyond `max_tokens` 16, so a
+  token cap does not bound the cost of a call on this model.
 
