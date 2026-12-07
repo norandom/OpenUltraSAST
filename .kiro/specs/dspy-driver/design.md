@@ -351,3 +351,22 @@ Decided by the maintainer on 2026-12-06 and 2026-12-07 (question menu), after th
     did not hold. Task 2.9: a graph is built for the language of each asked file, once per language in a
     change. The key already names the build language, so rows of two languages never share an entry.
 
+Decided by the maintainer on 2026-12-07 (question menu), after the reviews of tasks 3.1 and 3.2:
+
+15. **Reading a run (replaces the hit rule of "Sampling" and adds to "Pages").**
+    - The hit rule is requirement 6.3 word for word: an example is found when at least two of its three
+      answers hit the label by the metric's rule. Agreement among answers (`vote`) is kept as a view: it
+      is shown on the page and counts the suspicions on an ordinary change. The two rules can disagree
+      (answers at lines 6 and 24 around a label at 15 are found; two answers that agree away from the
+      label are not).
+    - An annotation of the labelled function has four states: present, empty, failed, masked. Empty is
+      the engine's answer that it found nothing ("no source-to-sink path" beside an empty dominance list;
+      a trace with no step). E0 counts empty as not covering the function; a page never reads an empty
+      annotation as "to be read" for lack of a cause.
+    - A miss carries two things in every arm: the annotation state and the answer-side cause (wrong
+      family, wrong location, nothing named, to be read). Arm A reads "masked" and compares with the other
+      arms on the answer side.
+    - An example with two or more failed answers of three is an instrument failure: not scored, counted
+      apart, and counted toward the rule of requirement 4.7.
+    Task 3.4 builds the join; task 4.1 uses the empty state.
+

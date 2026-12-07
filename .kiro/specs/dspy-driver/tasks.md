@@ -85,6 +85,14 @@ by a green test.
   - Done when golden pages on fixtures match for a hit, each decidable miss cause, and an ordinary change that drew a suspicion
   - _Requirements: 3.1, 3.2, 3.3, 3.4_
   - _Boundary: hunt/pages.py_
+- [ ] 3.4 Answers, vote and page joined
+  - An example is found when at least two of its three answers hit the label by the existing metric rule (requirement 6.3 word for word); the vote stays as the agreement view on the page and counts suspicions on ordinary changes; a voted location shows every family its answers named
+  - The annotation of the labelled function has one of four states in every arm: present, empty (the engine ran and found nothing), failed, masked; a miss also carries its answer-side cause (wrong family, wrong location, nothing named, to be read) in every arm, arm A included; the tally keeps both columns
+  - An example with two or more failed answers of three is an instrument failure: shown, counted apart, not scored, and counted toward the rule of requirement 4.7; a failed answer is shown as failed with its code, never as "no findings"
+  - Done when golden pages show each annotation state and each answer-side cause, a table-driven test shows the hit rule on the cases where agreement and the label disagree, and the page is filled from `sampling.ask` and `sampling.vote` without a second rule
+  - _Requirements: 3.1, 3.2, 3.4, 4.7, 6.3_
+  - _Design: Amendment 15_
+  - _Depends: 3.1, 3.2_
 - [ ] 3.3 Show a page and rerun one example
   - `ousast-hunt page` shows the page of an example and run; `ousast-hunt rerun` runs one example and arm again and states the cost before it starts
   - Done when both commands work against a fixture run with the scripted model
@@ -94,6 +102,7 @@ by a green test.
 - [ ] 4.1 The E0 command
   - Both producers over the frozen book, no model call, both API keys unset; the report per family and language of vulnerable examples whose annotation covers the labelled function, the causes for the rest, the count for ordinary examples, and the producer times
   - The cause table groups by the recorded reason, not only by the statement; each access-control example states whether the labelled function's guard is a decorator (design.md Amendment 11)
+  - An annotation that is empty (the engine ran and found nothing: "no source-to-sink path" beside an empty dominance list, a trace with no step) does not cover the labelled function and is counted apart from a failed one (design.md Amendment 15)
   - The image carries a stamp written at build time; the run refuses when `OUSAST_ENGINE_IMAGE_DIGEST` does not match it (design.md Amendment 8)
   - Done when the command runs on a fixture book and its report shows every field
   - _Requirements: 5.1, 5.2, 5.3, 5.5, 5.6, 8.5_
