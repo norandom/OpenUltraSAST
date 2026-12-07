@@ -261,3 +261,22 @@ by a green test.
   way, design "Producer joern" the other; (b) which family a voted location carries when the answers
   disagree; (c) arm A's misses are all "no annotation", the answer-side cause kept under "also holds" and
   dropped by the tally; (d) an example whose three answers all failed is still scored.
+- 3.1 (2026-12-07): the code is approved on the second review and committed; the task stays open until
+  the live probe of its "Done when" has run on the maintainer's word
+  (`python -m openultrasast.hunt.sampling probe`, three calls, cost bound printed first). The first review
+  was rejected on two ways the answer store could hold a wrong answer: the samples of a tool program
+  shared the record of shown lines, and the request digest listed parts. Now each sample starts with a
+  fresh record, and the digest is taken from the request DSPy prepares (`sampling_request.py`), minus the
+  rollout id and the credentials. The sample index reaches DSPy as a rollout id derived from the answer's
+  key. Lesson, again: take a key from what is sent, never from a list of what is thought to matter.
+  During the first review one request with a placeholder key reached the provider (refused, nothing
+  billed); tests and experiments of this code run with sockets blocked.
+- 3.1, to do in the runner wiring (5.1): pass the verified `origin@head` of a fresh worktree as the
+  checkout; set `LITELLM_LOCAL_MODEL_COST_MAP=true`; refuse `headers`, `extra_headers` and `n` above 1 in
+  `ask` (all headers are dropped from the digest); make the digest run stop at DSPy's `execute` and check
+  each sample's rollout id in its history; tests that kill the removal of the `adapter` and `program`
+  parts, and one with the default adapter.
+- 3.1, open for the maintainer: (a) our own code (`program.check`, the tools) is not in the answer key: an
+  edit serves findings stored under the old code; a module digest closes it and voids stored answers on
+  every edit of those files; (b) the temperature of E1: at 0 the three requests may return one text.
+
