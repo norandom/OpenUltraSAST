@@ -15,7 +15,11 @@ Run them by mounting the host's site-packages into the image, which needs no net
     docker run --rm --init --network none --memory 4g --entrypoint bash \
       -v "$PWD/src:/app/src:ro" -v "$PWD/tests:/app/tests:ro" -v "$PWD/pyproject.toml:/app/pyproject.toml:ro" \
       -v "$PWD/.venv/lib/python3.11/site-packages:/hostsp:ro" -e PYTHONPATH=/hostsp -e TMPDIR=/tmp \
-      openultrasast:dev -lc 'cd /app && python -m pytest tests/test_cpg_queries_compile.py -q'
+      openultrasast:dev -c 'cd /app && python -m pytest tests/test_cpg_queries_compile.py -q'
+
+Use `bash -c`, never `bash -lc` (found 2026-12-07): a login shell resets PATH and drops /opt/joern-cli, so the
+run printed "5 passed, 28 skipped in 0.36s" and had tested nothing. The test file now fails at collection in
+that case.
 
 Host venv is Python 3.11, image is 3.12; pytest and its deps are pure Python so the mismatch does not matter.
 Takes about 100s because each test builds a real CPG.

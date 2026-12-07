@@ -14,7 +14,11 @@ host's pytest mounted in, which needs no network and installs nothing:
     docker run --rm --init --network none --memory 4g --entrypoint bash \
       -v "$PWD/src:/app/src:ro" -v "$PWD/tests:/app/tests:ro" -v "$PWD/pyproject.toml:/app/pyproject.toml:ro" \
       -v "$PWD/.venv/lib/python3.11/site-packages:/hostsp:ro" -e PYTHONPATH=/hostsp -e TMPDIR=/tmp \
-      openultrasast:dev -lc 'cd /app && python -m pytest tests/test_cpg_queries_compile.py -q'
+      openultrasast:dev -c 'cd /app && python -m pytest tests/test_cpg_queries_compile.py -q'
+
+Use `bash -c`, never `bash -lc`: a login shell resets PATH and drops /opt/joern-cli, and until 2026-12-07 the
+run then printed "5 passed, 28 skipped in 0.36s", which read as clean and had tested nothing. Where Joern is
+installed at /opt/joern-cli and is not on PATH, collecting this file now fails with that cause.
 """
 
 from __future__ import annotations
@@ -41,10 +45,17 @@ def test_query_scope_checks_guard_nullable_methods(name: str) -> None:
     assert not sites, f"{script}: unguarded method scope checks at lines {sites}"
 
 
+_IMAGE_JOERN = Path("/opt/joern-cli/joern")
+
+
 def _joern() -> str | None:
     import shutil
 
-    return shutil.which("joern")
+    found = shutil.which("joern")
+    if found is None and _IMAGE_JOERN.exists():
+        # A skip here would read as a clean run that tested nothing; see the module docstring.
+        raise RuntimeError(f"{_IMAGE_JOERN} is installed but joern is not on PATH (a login shell drops it: use bash -c, not bash -lc)")
+    return found
 
 
 @pytest.mark.skipif(_joern() is None, reason="joern is not installed on this machine")
