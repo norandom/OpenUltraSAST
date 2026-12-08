@@ -442,3 +442,18 @@ Decided by the maintainer on 2026-12-08 (question menu), after the reviews of ta
       function must meet the caps; a differential run showed the prover's output unchanged for its other
       callers. Splitting it is its own task.
 
+Decided by the maintainer on 2026-12-08 (question menu), after four rejected reviews of task 4.4 part (c):
+
+20. **The trace concludes no negative from a name lookup.** For a function an entry reaches that holds no
+    operation of its own, the trace states "operation not recognised" only when every call in the function
+    is bound to a single target and no target holds an operation. A call the prover cannot bind reads
+    "call unresolved" when a declaration of the called name, in the calling file's language, holds an
+    operation; otherwise the function gets no stated cause and the row reads "to be read". A function whose
+    name occurs more than once in its file gets no stated cause. Each review had found further code shapes
+    (import aliases, constructors, functions held in a constant, overloads) where a lookup by name stated a
+    false "operation not recognised"; the rule moves no E0 number.
+    Also recorded from the reviews of part (b): a failed row's cause, statement, kept line and exit status
+    come from one call, the call that ended the build or the question's own call; a kill that the
+    container's memory counter does not confirm reads "engine did not start" with the reason code
+    `engine_killed`.
+
