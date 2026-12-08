@@ -113,18 +113,25 @@ by a green test.
   - Done when the E0 record is published with the book's digest, the readiness of each family is stated, and the second run started no engine and gave the same bytes
   - _Requirements: 5.2, 5.4, 5.5, 5.7_
 
-- [ ] 4.3 Diagnose the first E0 run
+- [x] 4.3 Diagnose the first E0 run
   - For each of the ten vulnerable examples: why the trace reads "to be read" or the Joern answer is empty or failed, from the source at the labelled function and the recorded row; which misses are limits of the instrument as specified (sink in a callee, source is a parameter, call depth 0) and which need engine work
   - For the failed engine sessions (engine exit 1, timeout): the cause of each, and whether it is deterministic on the closed inputs or depends on the machine
   - No model call, both API keys unset, book only; no change to the producers in this task
   - Done when a cause table per example and per failed session is written beside the E0 record and the maintainer has read it
   - _Requirements: 5.2, 5.4, 5.5_
   - _Design: Amendment 17_
-- [ ] 4.4 Stamp, stored failures and the second run
-  - The image stamp in the Joern cache key covers the engine path only; deterministic engine failures are stored, timeouts and machine-dependent failures are not (design.md Amendment 17)
-  - Then E0 twice on the final image; task 4.2 closes on that pair of runs
-  - _Requirements: 2.6, 5.7_
+- [ ] 4.4 The producer levers of Amendment 18
+  - (a) Route-handler parameters as taint sources, and the access-control spec names of the diagnosis; in-image tests on fixtures shaped like open-notebook and changedetection, and one ordinary-shaped fixture that must stay without a flow
+  - (b) Engine failures named by their real cause ("engine out of memory"), the exception line kept, no other call's exit status on a timeout row, a failed overlay ends the session; no failure is stored
+  - (c) The trace producer states the prover's reason per function and keeps only traces of the asked file
+  - (d) The image stamp in the Joern cache key covers the engine path only; the driver and the package have their own digest in the record; E0's report prints the operation a covering annotation names; the progress line prints wall seconds; the answer key holds `annotations/cache.py`, `model/taxonomy.py`, `preprocess`, `source`
+  - Done when each part is reviewed and the in-image suite passes on the rebuilt image
+  - _Requirements: 2.2, 2.3, 2.5, 2.6, 5.5, 5.6_
+  - _Design: Amendments 17, 18_
   - _Depends: 4.3_
+- [ ] 4.5 The pair of E0 runs on the final image; task 4.2 closes on it
+  - _Requirements: 5.2, 5.4, 5.7_
+  - _Depends: 4.4_
 
 - [ ] 5. E1, the baseline
 - [ ] 5.1 The E1 manifest and its refusals

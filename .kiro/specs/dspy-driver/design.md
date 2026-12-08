@@ -404,3 +404,23 @@ Decided by the maintainer on 2026-12-07 (question menus), during and after the f
       and before the second run, each of the ten vulnerable examples and the failed engine sessions are
       diagnosed, read-only and with no model call (task 4.3).
 
+Decided by the maintainer on 2026-12-08 (question menu), after the diagnosis of the first E0 run:
+
+18. **The cheapest producer levers, then E0 again.**
+    - Three bounded changes before the next pair of E0 runs: (1) in the Joern taint question, the
+      parameters of a recognised route handler count as sources (this narrows Amendment 5's "parameters
+      are not sources" for route handlers only; call depth stays 0); (2) the trace producer states the
+      prover's real reason for a function instead of "to be read" where the prover has one; (3) the
+      missing access-control spec names found by the diagnosis. Interprocedural flow is not part of this.
+    - No failed engine build or query is stored (this replaces the fourth point of Amendment 17: an exit
+      status does not separate a deterministic failure from a memory limit). The producer names the real
+      cause: "engine out of memory" beside "engine timed out" and "engine did not start"; the exception
+      line is kept in the recorded reason; a timeout row carries no other call's exit status. Requirement
+      5.7 is read for answered rows; the second run reports the sessions it rebuilt and why.
+    - The four large repositories stay in the book and read failed with the real cause on this host. A
+      failed overlay step ends the engine session at once; the backend's fall-back to a raw graph is not
+      used by the producer.
+    - An annotation covers the labelled function only when it is about the asked file: a trace of another
+      file's function of the same name does not count. E0's report prints the operation each covering
+      annotation names, so a person can read whether it is the vulnerable one.
+
