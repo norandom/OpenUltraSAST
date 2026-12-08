@@ -424,3 +424,21 @@ Decided by the maintainer on 2026-12-08 (question menu), after the diagnosis of 
       file's function of the same name does not count. E0's report prints the operation each covering
       annotation names, so a person can read whether it is the vulnerable one.
 
+Decided by the maintainer on 2026-12-08 (question menu), after the reviews of task 4.4:
+
+19. **Corrections to Amendment 18.**
+    - The access-control spec names of point (3) are not added: `session.get`, `session.exec` and
+      `fetchrow` match by substring in the shared spec files, change the shipped obligation check and the
+      prover, add false operations (a Flask session read counted as a database read) and change no E0
+      number on this host. They are recorded as candidates for engine work with matching that knows the
+      receiver.
+    - Route-handler parameters stay as sources for the hunter's Joern producer only; the scan's taint
+      request is unchanged. Every parameter counts and no path sanitizer is modelled, so the annotation
+      says "a handler parameter reaches a file sink" and nothing more. E0 therefore prints, beside path
+      coverage, the number of ordinary changes that received a flow, and for each covered path example
+      whether its fixing revision still receives one.
+    - `prove_change` in `hunt/prover.py` exceeded the size caps before task 4.4 (complexity 45, about 300
+      lines). Task 4.4 replaces single calls inside it and is exempt from the rule that a touched
+      function must meet the caps; a differential run showed the prover's output unchanged for its other
+      callers. Splitting it is its own task.
+
