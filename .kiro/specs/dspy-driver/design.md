@@ -457,3 +457,17 @@ Decided by the maintainer on 2026-12-08 (question menu), after four rejected rev
     container's memory counter does not confirm reads "engine did not start" with the reason code
     `engine_killed`.
 
+Decided by the maintainer on 2026-12-08 (question menu), after the fifth rejected review of task 4.4 part (c):
+
+21. **The trace states positive facts only.** This replaces Amendment 20's rule for "operation not
+    recognised" and Amendment 18's mapping of the prover's entry reasons. For a row without a trace the
+    producer states "call unresolved" (a call is bound to no single target and a declaration of the called
+    name, in the calling file's language, holds an operation), or a cause that names the instrument's own
+    failure on the file ("language not supported" and the like). Whatever the prover merely failed to find
+    reads "to be read": the producer no longer states "operation not recognised" or "no entry recognised",
+    whatever the prover's internal reason. Every negative it stated was refuted on a common code shape
+    (import aliases, constructors, overrides, decorators, properties, same-name callers), and on a book row
+    (langflow, reached through FastAPI's `Depends`) "no entry recognised" was false. A driver must never
+    be told that a function is unreachable or harmless on the strength of a failed lookup. The two phrases
+    stay in the closed list as words; no producer emits them until a producer can prove them.
+
