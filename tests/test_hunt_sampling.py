@@ -648,14 +648,47 @@ def test_the_program_is_in_the_key_where_no_request_shows_it(tmp_path):
     assert _lines(answers) == [[], [], []]  # the scripted findings carry the default confidence of 0.5
 
 
-# The modules whose code decides what a stored answer holds, by the maintainer's word of 2026-12-07 (task 3.4), listed
-# here on their own: the key must hold each. `hunter_tools` is the package-level module `program.py` imports.
+# The modules whose code decides what a stored answer holds, by the maintainer's word of 2026-12-07 (task 3.4) and of
+# Amendment 17, listed here on their own: the key must hold each. `hunter_tools` is the package-level module `program.py`
+# imports; the answer store's module (`annotations/cache.py`: `put_answer`, `get_answer`, `answer_key`), the family list
+# (`model/taxonomy.py`, `FAMILY_IDS` in `program.py`), and the source readers behind the tools (`hunter_tools` imports
+# `preprocess.enumerate_source_files` and `source.callers_of`, `source.product_files`).
 DECIDES_WHAT_IS_STORED = (
     "openultrasast.hunt.program",
     "openultrasast.hunter_tools",
     "openultrasast.hunt.sampling",
     "openultrasast.hunt.sampling_request",
+    "openultrasast.hunt.annotations.cache",
+    "openultrasast.model.taxonomy",
+    "openultrasast.preprocess",
+    "openultrasast.source",
 )
+
+
+def test_the_listed_modules_are_the_ones_the_answer_path_imports():
+    """The list above is checked against the code, so a reader the tools stop or start using is seen here."""
+    import openultrasast.hunter_tools as tools
+    from openultrasast.hunt.annotations import cache
+
+    assert tools.enumerate_source_files.__module__ == "openultrasast.preprocess"
+    assert {tools.callers_of.__module__, tools.product_files.__module__} == {"openultrasast.source"}
+    assert {sampling.put_answer.__module__, sampling.get_answer.__module__, sampling.answer_key.__module__} == {cache.__name__}
+    assert hp.FAMILY_IDS is importlib.import_module("openultrasast.model.taxonomy").FAMILY_IDS
+
+
+def test_the_module_bytes_are_read_once_at_import_and_not_at_each_ask(monkeypatch):
+    """A live-mounted source edited during a run would otherwise key the old code's answers under the new digest
+    (tasks.md, 3.4 note): the digests come from the bytes read when the key's module was imported."""
+    loaded = sampling_request.module_digests()
+
+    def refused(self, *args, **kwargs):
+        raise AssertionError(f"a module file was read again: {self}")
+
+    with monkeypatch.context() as patched:
+        for target, name in ((Path, "read_bytes"), (Path, "open"), (__import__("builtins"), "open")):
+            patched.setattr(target, name, refused)
+        again = sampling_request.module_digests()
+    assert again == loaded
 
 
 def test_the_key_holds_the_digest_of_each_module_that_decides_what_is_stored():

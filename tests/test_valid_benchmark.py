@@ -123,6 +123,7 @@ def test_verification_requires_three_checks_and_human(pair, capsys, failed, deci
     assert "pre_fix" in capsys.readouterr().out
     prompt = json.dumps(stub.calls[0]["messages"])
     assert "eval(" in prompt and "int(" in prompt and "@app.route" in prompt
+    assert '"id": "fastapi"' not in prompt and "APIRouter" not in prompt and "UploadFile" not in prompt
     if decision:
         record = verify.spot_check(record, decision, "AB", "2026-10-12")
     assert (record["verdict"] == "accepted") == (not failed and decision == "accept")

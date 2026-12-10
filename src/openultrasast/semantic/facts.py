@@ -7,6 +7,7 @@ entries by ``priors`` -- ``"all"`` (the default: today's facts), ``"off"`` (lang
 
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -108,6 +109,25 @@ class DispatchFact:
 
 
 @dataclass(frozen=True)
+class RouteFact:
+    """The calls that register a function as a web route, so the framework calls it with request data as its arguments.
+
+    The URL's path segments, the query, the body, the form and an upload reach a handler as its PARAMETERS, where no
+    source pattern names them: Flask hands `static_content(group, filename)` the two path segments. So the taint query
+    counts the parameters of a function the graph shows registered by one of ``registrars`` as sources, and no other
+    function's. Each registrar is `package.Class.method` (`flask.Flask.route`, `fastapi.APIRouter.post`) and is matched
+    against the RESOLVED name of the call a decorator makes, never against a bare method name, so `registry.get(...)` on
+    an object of no framework registers nothing (dspy-driver, design.md Amendment 18).
+    """
+
+    id: str
+    registrars: tuple[str, ...]
+    language: str
+    framework: str | None = None
+    library: str | None = None
+
+
+@dataclass(frozen=True)
 class LayoutFact:
     """What a repository's PATHS say about scope, per ecosystem: which trees are somebody else's code and
     which files are tests.
@@ -136,6 +156,7 @@ class SemanticFacts:
     sanitizers: tuple[SanitizerFact, ...]
     dispatches: tuple[DispatchFact, ...] = ()
     layouts: tuple[LayoutFact, ...] = ()
+    routes: tuple[RouteFact, ...] = ()
 
     def for_language(self, language: str) -> SemanticFacts:
         key = canonical_language(language)
@@ -150,6 +171,7 @@ class SemanticFacts:
             sanitizers=tuple(item for item in self.sanitizers if item.language == key),
             dispatches=tuple(item for item in self.dispatches if item.language == key),
             layouts=tuple(item for item in self.layouts if item.language == key),
+            routes=tuple(item for item in self.routes if item.language == key),
         )
 
 
@@ -169,6 +191,7 @@ def with_priors(facts: SemanticFacts, priors: Priors) -> SemanticFacts:
         sanitizers=tuple(f for f in facts.sanitizers if kept(tag_of(f), priors)),
         dispatches=tuple(f for f in facts.dispatches if kept(tag_of(f), priors)),
         layouts=facts.layouts,
+        routes=tuple(f for f in facts.routes if kept(tag_of(f), priors)),
     )
 
 
@@ -181,6 +204,7 @@ def _load_facts_uncached(directory: Path | None = None) -> SemanticFacts:
     sanitizers: list[SanitizerFact] = []
     dispatches: list[DispatchFact] = []
     layouts: list[LayoutFact] = []
+    routes: list[RouteFact] = []
     versions: list[str] = []
     found = False
     for path in sorted(root.glob("*.toml")):
@@ -196,6 +220,7 @@ def _load_facts_uncached(directory: Path | None = None) -> SemanticFacts:
         sanitizers.extend(_sanitizers(payload.get("sanitizer"), language, path))
         dispatches.extend(_dispatches(payload.get("dispatch"), language, path))
         layouts.extend(_layouts(payload.get("layout"), language, path))
+        routes.extend(_routes(payload.get("route"), language, path))
     if not found:
         raise FactLoadError(f"no semantic fact files in {root}")
     return SemanticFacts(
@@ -205,7 +230,28 @@ def _load_facts_uncached(directory: Path | None = None) -> SemanticFacts:
         sanitizers=tuple(sanitizers),
         dispatches=tuple(dispatches),
         layouts=tuple(layouts),
+        routes=tuple(routes),
     )
+
+
+# `package.Class.method`: at least three dotted identifiers, so a registrar names whose object made the registration.
+_REGISTRAR = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){2,}")
+
+
+def _routes(value: object, language: str, path: Path) -> list[RouteFact]:
+    rows: list[RouteFact] = []
+    for item in _items(value):
+        ident = item.get("id")
+        if not isinstance(ident, str) or not ident:
+            raise FactLoadError(f"{path} route is missing id")
+        registrars = _strings(item.get("registrars"), "registrars", path)
+        if not registrars:
+            raise FactLoadError(f"{path} route {ident} has no registrars")
+        malformed = [name for name in registrars if not _REGISTRAR.fullmatch(name)]
+        if malformed:
+            raise FactLoadError(f"{path} route {ident}: a registrar is package.Class.method, not {malformed}")
+        rows.append(RouteFact(id=ident, registrars=registrars, language=language, **_tags(item, path)))
+    return rows
 
 
 def _dispatches(value: object, language: str, path: Path) -> list[DispatchFact]:

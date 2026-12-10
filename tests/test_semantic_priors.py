@@ -82,6 +82,7 @@ def test_the_lint_catches_an_untagged_framework_entry() -> None:
 
 def test_every_tag_names_a_listed_id_and_the_lexicon_is_well_formed() -> None:
     ids = framework_ids()
+    assert "fastapi" not in ids
     tags = [item.get("framework") or item.get("library") for _, _, item in _semantic_entries()]
     tags += [rule.get("framework") or rule.get("library") for rule in _rules()]
     assert {t for t in tags if t} <= ids

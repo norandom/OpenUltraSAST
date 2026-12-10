@@ -120,14 +120,15 @@ by a green test.
   - Done when a cause table per example and per failed session is written beside the E0 record and the maintainer has read it
   - _Requirements: 5.2, 5.4, 5.5_
   - _Design: Amendment 17_
-- [ ] 4.4 The producer levers of Amendment 18
-  - (a) Route-handler parameters as taint sources, and the access-control spec names of the diagnosis; in-image tests on fixtures shaped like open-notebook and changedetection, and one ordinary-shaped fixture that must stay without a flow
+- [x] 4.4 The producer levers of Amendments 17 to 22
+  - (a) Route-handler parameters as taint sources in the hunter's Joern producer only. FastAPI registrars come from a producer-owned table; the scan request, shared framework labels and valid-benchmark concepts stay unchanged. In-image tests use fixtures shaped like open-notebook and changedetection, and one ordinary-shaped fixture that must stay without a flow. The access-control names withdrawn by Amendment 19 are not added
   - (b) Engine failures named by their real cause ("engine out of memory"), the exception line kept, no other call's exit status on a timeout row, a failed overlay ends the session; no failure is stored
-  - (c) The trace producer states the prover's reason per function and keeps only traces of the asked file
+  - (c) The trace producer states positive facts only: an accepted `call unresolved` statement or an instrument failure. Every trace hop carries its path and exact function span; selection matches that identity at the same hop index, keeps the call or operation line check, and refuses ambiguous parser names or spans. Everything the prover merely failed to find reads "to be read"
   - (d) The image stamp in the Joern cache key covers the engine path only; the driver and the package have their own digest in the record; E0's report prints the operation a covering annotation names; the progress line prints wall seconds; the answer key holds `annotations/cache.py`, `model/taxonomy.py`, `preprocess`, `source`
+  - (e) The Joern cache key derives the producer's project-code digest from the static transitive import closure of the annotations package, including package initializers and imports inside functions or `TYPE_CHECKING`, instead of a hand-maintained module list
   - Done when each part is reviewed and the in-image suite passes on the rebuilt image
   - _Requirements: 2.2, 2.3, 2.5, 2.6, 5.5, 5.6_
-  - _Design: Amendments 17, 18_
+  - _Design: Amendments 17 to 22_
   - _Depends: 4.3_
 - [ ] 4.5 The pair of E0 runs on the final image; task 4.2 closes on it
   - _Requirements: 5.2, 5.4, 5.7_
@@ -396,4 +397,16 @@ by a green test.
     last 400 characters of stderr, so the out-of-memory line is lost.
   - The `ValueError` row: the tree-sitter TSX grammar rejects valid text in `page.tsx`; the producer
     words it "engine did not start". The four "language not supported" rows are Markdown files.
+- Maintainer decisions of 2026-12-10: keep Requirement 5.4 and do engine work before E1 when no family is
+  ready; remove the shared FastAPI framework row and give the hunter producer its own registrar table;
+  accept the current `call unresolved` statement and list its weak E0 rows; fix the root CI case in 4.4.
+  After the E0 pair, each of the six small review findings in the handover becomes its own test-first
+  commit. Of the four earlier questions, only the 300-second query limit is opened as work. The confirmed
+  order is the one recorded in the handover; keeping the older handover page and an idle host were not
+  confirmed.
+- Task 4.4 completion gate, 2026-12-10: all part reviews and the documentation re-review approved; the
+  rebuilt image passed 32 tests; the strict non-Docker suite passed 8,148 tests with 49 skips and 32
+  Docker deselections; Ruff, mypy, compileall, CLI boot, detection, map and pair gates passed. The local
+  sandbox instrument required a temporary virtual environment that exposed the resolved uv Python,
+  Chromium, Ruff, dependencies and repository source; all 53 sandbox tests passed in that instrument.
 

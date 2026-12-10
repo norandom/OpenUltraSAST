@@ -107,21 +107,43 @@ flowchart LR
 
 ## File Structure Plan
 
-### Directory Structure
+### Effective Directory Structure
 
 ```
 src/openultrasast/hunt/
-  annotations.py      the two producers: trace and joern; the closed cause lists; the cache keys
+  annotations/
+    trace_producer.py       trace producer and positive-fact selection
+    shared.py               Joern request construction and closed cause statements
+    route_registrars.py     validated producer-owned registrar-table loader
+    route_registrars.toml   FastAPI registrars for the hunter producer only
+    engine_*.py             Joern session, call, row and answer handling
+    cache.py, cache_key.py  stored annotation bodies and cache identity
+    import_closure.py       static transitive project-module closure for cache identity
+    asked_subject.py        changed function/decorator subject selection
+    commit_export.py        keyed source export
   sampling.py         ask a program k times, vote, keep every answer
   pages.py            render one page per example from run records; set the miss cause
   book.py             load, check and freeze the example book; refuse reserved repositories
 benchmarks/driver/
   book/               book.toml (the thirty changes), repos.json is local and git-ignored
-  e0.py               the delivery check
-  e1.py               registers the three-arm manifest and runs it
+  e0.py               the delivery-check command and refusal boundary
+  e0_change.py        one change's measured rows
+  e0_fix.py           fixing-revision flow check
+  e0_operations.py    covering-operation reading
+  e0_report.py        E0 record and report rendering
+  e0_compare.py       compare the final pair of E0 records
+  e0_compare_rows.py  row-level comparison helpers
+  e0_markdown.py      E0 Markdown rendering
+  image_stamp.py      engine stamp and separate project-code digest
+  e1.py               planned in task 5.1; not present in task 4.4
 tests/
-  test_hunt_annotations.py, test_hunt_sampling.py, test_hunt_pages.py, test_hunt_book.py
+  test_hunt_annotations_*.py, test_route_parameter_sources.py
+  test_driver_e0*.py, test_driver_image_stamp.py
+  test_hunt_sampling.py, test_hunt_pages.py, test_hunt_book.py
 ```
+
+This layout incorporates Amendments 6 and 17 to 22. It records the task 4.4 implementation without
+claiming the task 4.5 E0 records or task 5.1 E1 command have been produced.
 
 ### Modified Files
 
@@ -183,14 +205,15 @@ The three masks, over the same program:
 ### Producer `trace`
 
 - **Input:** root, change, path, line, the shared `Context`.
-- **Does:** calls `prove_change` once per change (kept on the context), selects the traces whose operation
-  or hops lie in the changed function, and renders each as ordered text: entry and boundary, parameters
+- **Does:** calls `prove_change` once per change (kept on the context), selects traces only when a hop's
+  recorded file and exact function span match the asked function at the same hop index and its call or
+  operation line lies in that span, and renders each as ordered text: entry and boundary, parameters
   with origin, each hop with the guards before its call, the operation with its line and arguments, the
   guards required, those that dominate, and what is missing.
-- **No result:** one cause from: no entry recognised; operation not recognised; call unresolved; language
-  not supported. Taken from the prover's `coverage.unchecked_by_reason` and `degradations`. To verify in
-  the first task: that these two fields are enough to set the cause per location; if not, the cause is
-  "to be read" and the gap is reported.
+- **No result:** the positive fact "call unresolved" for an unambiguous function span, or an instrument's
+  own failure on the file such as "language not supported" (Amendment 21). A hop whose parser function
+  shares its name or lines in its file is ambiguous and supplies no trace. Anything the prover merely
+  failed to find reads "to be read".
 - **Output column:** `feature.trace.trace`, a list of trace texts or the cause statement.
 
 ### Producer `joern`
@@ -202,8 +225,8 @@ The three masks, over the same program:
   line, sink, sanitizers on the path) and the dominance answer as operation, guard, and whether the guard
   dominates.
 - **No result:** one cause from: no source-to-sink path; language not supported; engine did not start;
-  engine timed out; function not found in graph; source could not be read (Amendment 3). "No path" is a
-  result of a query that ran; the other five are failures. A changed decorator line is asked as the
+  engine timed out; engine out of memory; function not found in graph; source could not be read (Amendments
+  3 and 18). "No path" is a result of a query that ran; the other six are failures. A changed decorator line is asked as the
   function it decorates (Amendment 4).
 - **Instrument proof:** the record holds the image digest, the Joern version, the source bytes the graph
   was built from, the exit status, start-up seconds and query seconds. Zero bytes or a nonzero exit marks
@@ -470,4 +493,21 @@ Decided by the maintainer on 2026-12-08 (question menu), after the fifth rejecte
     (langflow, reached through FastAPI's `Depends`) "no entry recognised" was false. A driver must never
     be told that a function is unreachable or harmless on the strength of a failed lookup. The two phrases
     stay in the closed list as words; no producer emits them until a producer can prove them.
+
+Decided by the maintainer on 2026-12-10 (question menu), before task 4.4 was committed:
+
+22. **Keep the shared instrument frozen and finish the reviewed boundary.**
+    - The `fastapi` row added to `ruleset/frameworks.toml` by part (a) is removed. FastAPI route
+      registrars are producer input, held in a table owned by `hunt/annotations/` outside the shared
+      ruleset and merged only into the hunter's Joern request. Therefore `learn/labels.frameworks_from`
+      does not newly label a FastAPI repository and the valid benchmark's `framework_concepts` request
+      does not gain `APIRouter` or `UploadFile`. Part (a) is reviewed again on this form.
+    - Review 8 fixes the trace identity required by Amendment 18: every hop carries its path, start line
+      and end line; selection uses that identity at the same hop index and keeps the call or operation
+      line check. A parser function whose name or span another function in its file shares supplies no
+      trace.
+    - The current `call unresolved` statement is accepted. The E0 record lists the weak rows; matching
+      that understands a Python receiver is engine work, not another rule in this producer.
+    - The root-only CI failure of the committed unreadable-guard test is fixed in task 4.4 while preserving
+      the refusal under root; it is not skipped.
 

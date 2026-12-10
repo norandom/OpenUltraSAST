@@ -29,16 +29,25 @@ The joern producer's causes, and what each one means:
   refused by name, and an answer that cannot be read as one. The closed list has one statement for
   all of them and `provenance.joern.reason` names which one it was ("engine_did_not_start",
   "engine_did_not_start: no home directory for the engine (<the error>)" (TMPDIR refused the engine's
-  HOME; the checkout itself was read), "engine_exit_1", "engine_undecodable" (output that is not
-  UTF-8), "no_source_bytes", "engine_build_refused: <the backend's own words>", "taint_answer_not_a_list",
+  HOME; the checkout itself was read), "engine_exit_1" (and, after a colon, the line of the output that
+  names the exception, when one does), "engine_undecodable" (output that is not UTF-8), "no_source_bytes",
+  "engine_build_refused: <the backend's own words>" (a refused raw graph after a failed overlay step among them,
+  with the line that step printed), "taint_answer_not_a_list",
   "taint_inventory_missing", "taint_row_unlocated", "dominance_answer_not_a_list",
   "dominance_context_missing", "dominance_row_unlocated", "engine_failure"). The two
   `_row_unlocated` reasons are a row in the asked file whose own line is missing or -1, so it
   cannot be placed inside or outside the asked span.
 * "engine timed out" is reserved for a timeout the instrument observed.
+* "engine out of memory" is a failure (Amendment 18): a failed build or question whose output, exit status or
+  cgroup OOM-kill count shows memory exhaustion (`engine_edge`). The reason is "engine_out_of_memory: <the line
+  that names it>" (`java.lang.OutOfMemoryError: Java heap space`, "Killed", or the evidence when no line does).
+  A process killed without confirmed memory exhaustion reads "engine did not start" with reason `engine_killed`.
+* A source the tree-sitter grammar rejects is "source could not be read" too (Amendment 18): the reason is
+  "source_parse_failed: <path>: source parse failed", never an exception's class name under "engine did not start".
 
 Every reason above maps to one statement of the closed list (`_cause_statement`). The list is the four
-statements of design.md "Producer `joern`" and the two of Amendment 3 (task 2.5).
+statements of design.md "Producer `joern`", the two of Amendment 3 (task 2.5) and the one of Amendment 18 (task
+4.4), added last so the place of every other statement stays.
 """
 
 from __future__ import annotations
@@ -53,6 +62,7 @@ from ...model.specs import dominance_specs as dominance_specs
 from ...model.specs import taint_specs as taint_specs
 from ...model.taint import request_params as taint_params
 from ...preprocess import detect_language as detect_language
+from .route_registrars import load_route_registrars
 
 if TYPE_CHECKING:
     from .asked_subject import _Asked
@@ -66,7 +76,10 @@ if TYPE_CHECKING:
 # function of the subject's name written inside it no longer takes its place (`engine_answers._resolved`). The
 # digest of this package's modules (key part `modules`) already voids every entry of version 2; the version says so
 # in each row's record (`provenance.joern.version`) too, where no key is read.
-JOERN_VERSION = "3"
+# Version 4 (task 4.4 part b): a failure that shows memory exhaustion reads "engine out of memory", every failed call's
+# reason carries the line that names its cause, a failed overlay step ends the session, and a source the parser
+# rejects reads "source could not be read". No failure is stored, so only the record of a row says the difference.
+JOERN_VERSION = "4"
 JOERN_COLUMNS = ("flows", "dominance")
 JOERN_CAUSES = (
     "no source-to-sink path",
@@ -75,6 +88,7 @@ JOERN_CAUSES = (
     "engine timed out",
     "function not found in graph",
     "source could not be read",
+    "engine out of memory",
 )
 JOERN_IMAGE_ENV = "OUSAST_ENGINE_IMAGE_DIGEST"
 # On the Context: the change's engine sessions by build language (`engine_session._engine_session`, task 2.9).
@@ -91,13 +105,18 @@ _NOT_IN_GRAPH = frozenset({"dominance_function_unresolved", "dominance_scope_emp
 # The reason stated as "source could not be read", with what failed after the colon: the checkout (git, the file
 # system) or the export of its commit.
 _SOURCE_UNREADABLE = "source_unreadable"
+# The reason stated as "source could not be read" for a source the tree-sitter grammar rejects, with the parser's words.
+_SOURCE_PARSE_FAILED = "source_parse_failed"
+# The reason stated as "engine out of memory", with the line of the engine's output that names it.
+_OUT_OF_MEMORY = "engine_out_of_memory"
 
 
 def _cause_statement(reason: str) -> str:
     """The closed-list statement a failure hands the driver in place of a result.
 
-    A timeout, an unsupported language, a subject the graph does not hold (`_NOT_IN_GRAPH`) and a source the
-    producer could not read (`source_unreadable: ...`) each have their own statement. Every other failure to
+    A timeout, memory exhaustion (`engine_out_of_memory`, with or without its line), an unsupported language, a
+    subject the graph does not hold (`_NOT_IN_GRAPH`) and a source the producer could not read or parse
+    (`source_unreadable: ...`, `source_parse_failed: ...`) each have their own statement. Every other failure to
     deliver a usable run over the input is stated as "engine did not start", and `provenance.joern.reason`
     names which one it was.
     """
@@ -105,9 +124,11 @@ def _cause_statement(reason: str) -> str:
         return JOERN_CAUSES[1]
     if reason == "engine_timeout":
         return JOERN_CAUSES[3]
+    if reason == _OUT_OF_MEMORY or reason.startswith(f"{_OUT_OF_MEMORY}: "):
+        return JOERN_CAUSES[6]
     if reason in _NOT_IN_GRAPH:
         return JOERN_CAUSES[4]
-    if reason.startswith(f"{_SOURCE_UNREADABLE}: "):
+    if reason.startswith((f"{_SOURCE_UNREADABLE}: ", f"{_SOURCE_PARSE_FAILED}: ")):
         return JOERN_CAUSES[5]
     return JOERN_CAUSES[2]
 
@@ -119,7 +140,12 @@ def _version_text() -> str | None:
 
 
 def _requests(
-    taint_spec: TaintSpec, dominance_spec: DominanceSpec, asked: _Asked, function: str | None = None
+    taint_spec: TaintSpec,
+    dominance_spec: DominanceSpec,
+    asked: _Asked,
+    function: str | None = None,
+    *,
+    language: str,
 ) -> dict[str, dict[str, object]]:
     """The parameters each question is sent: what `_joern` sends and what the cache key records.
 
@@ -129,8 +155,17 @@ def _requests(
     holds it: `_joern` sends taint the name the dominance answer resolved (task 2.8: a setter beside its getter
     is `value1` in the graph, and `taint.sc` keeps only methods of the exact name it is sent). The key records
     the question as asked; the resolved name is a function of the keyed graph and of this package's code.
+
+    Taint is also sent the calls that register a route (design.md Amendments 18 and 22): shared route facts from
+    `TaintSpec.route_registrars`, plus producer-only registrars for this canonical source language. The query counts
+    the parameters of a function the graph shows registered by one of them as sources, kind `route`, while
+    `parameterSources` is off. Only this question carries them; `model/taint.request_params`, which the scan sends,
+    does not, so the scan asks what it asked before.
     """
+    taint = taint_params(taint_spec, function=asked.name if function is None else function, file=asked.path, trace=True)
+    producer_registrars = load_route_registrars().get(language, ())
+    route_registrars = tuple(sorted(set(taint_spec.route_registrars) | set(producer_registrars)))
     return {
         "dominance": {**dominance_params(dominance_spec, function=asked.name, file=asked.path), "contextEvidence": "true"},
-        "taint": taint_params(taint_spec, function=asked.name if function is None else function, file=asked.path, trace=True),
+        "taint": {**taint, "routeRegistrars": route_registrars},
     }

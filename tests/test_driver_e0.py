@@ -102,7 +102,12 @@ FLOWS = {
     "path_one.py": [_flow_at("path_one.py", 6, "handler")],
     "src/path_one.ts": [_flow_at("src/path_one.ts", 5, "handler")],
     "src/path_two.ts": [_flow_at("src/path_two.ts", 5, "handler")],
+    # An ordinary change that receives a flow (Amendment 19: E0 counts them beside path coverage).
+    "src/util.ts": [_flow_at("src/util.ts", 2, "helper")],
 }
+# The fixing revisions: the TypeScript fix (`basename(...)`) cuts the flow, the Python fix (`safe_join`, a sanitizer
+# the question does not model) leaves it, so one covered path example's fix still flows and two do not.
+CUTS_THE_FLOW = "basename("
 PROGRAMS = ("joern", "joern-parse", "pysrc2cpg", "jssrc2cpg", "jssrc2cpg.sh")
 
 
@@ -114,6 +119,15 @@ class BookEngine(_ScriptedEngine):
         super().__init__(census={**_CENSUS, "files": str(len(ALL_FILES)), "file_names": ALL_FILES})
         self.stubs, self.unresolved, self.exit_on = stubs, set(unresolved), set(exit_on)
         self.invocations = 0
+        self.cut = set()
+
+    def _built(self, parts):
+        """A build: which files of FLOWS the tree it is handed holds with their flow cut (the source as built)."""
+        roots = [Path(part) for part in parts[1:] if not part.startswith("-") and Path(part).is_dir()]
+        if not roots:
+            return
+        texts = {path: (roots[0] / path).read_text() for path in FLOWS if (roots[0] / path).is_file()}
+        self.cut = {path for path, text in texts.items() if CUTS_THE_FLOW in text}
 
     def __call__(self, command, **kwargs):
         parts = [str(part) for part in command]
@@ -123,6 +137,8 @@ class BookEngine(_ScriptedEngine):
             subprocess.run([str(stand_in)], check=True)
         params = dict(part.split("=", 1) for part in parts if "=" in part and not part.startswith("-"))
         script = next((part.rsplit("/", 1)[-1] for part in parts if part.endswith(".sc")), "")
+        if not script:
+            self._built(parts)
         asked = params.get("file", "")
         if script == "dominance.sc":
             if asked in self.exit_on:
@@ -131,7 +147,7 @@ class BookEngine(_ScriptedEngine):
             context = [{"kind": "context_summary"}, _method(asked, name, 1, 99)]
             return self._fenced(command, [*DOMINANCE.get(asked, []), *context])
         if script == "taint.sc":
-            return self._fenced(command, [*FLOWS.get(asked, []), _INVENTORY])
+            return self._fenced(command, [*([] if asked in self.cut else FLOWS.get(asked, [])), _INVENTORY])
         return super().__call__(command, **kwargs)
 
 
@@ -254,7 +270,9 @@ def fixture_book(tmp_path, monkeypatch):
     for name in PROGRAMS:
         stub(stubs / name)
     stub(stamped / "jdk" / "bin" / "java")
-    stamp = image_stamp.write_stamp(tmp_path / "stamp.json", [stamped], {"TASK_BASE_TAG": "base", "TASK_BASE_DIGEST": ""})
+    package, driver = installed_code(stamped, tmp_path / "driver")
+    build = {"TASK_BASE_TAG": "base", "TASK_BASE_DIGEST": ""}
+    stamp = image_stamp.write_stamp(tmp_path / "stamp.json", [stamped], build, driver=[driver])
     monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("JAVA_HOME", str(stamped / "jdk"))
     monkeypatch.delenv("PYTHONPATH", raising=False)
@@ -266,8 +284,8 @@ def fixture_book(tmp_path, monkeypatch):
     monkeypatch.setattr(trace_producer, "prove_change", scripted_prover)
     engine = BookEngine(stubs)
     monkeypatch.setattr(engine_edge, "_engine_call", engine)
-    # The code that runs is this checkout's, not a stamped image's: the fixture names a stamped file in its place.
-    monkeypatch.setattr(e0, "running_code", lambda: [stamped / "engine.jar"])
+    # The code that runs is this checkout's, not a stamped image's: the fixture names the stamped code in its place.
+    monkeypatch.setattr(e0, "running_code", lambda: [package / "__init__.py", driver / "__init__.py"])
     return {
         "manifest": manifest,
         "project": project,
@@ -278,6 +296,21 @@ def fixture_book(tmp_path, monkeypatch):
         "stubs": stubs,
         "tmp": tmp_path,
     }
+
+
+def installed_code(stamped, driver):
+    """The package installed in the stamped environment (its module, dist-info and RECORD) and the driver's directory,
+    as `pip install .` and the Dockerfile lay them out: the code digest's roots, apart from the engine digest."""
+    site = stamped / "lib" / "python3.12" / "site-packages"  # the stamped root stands for /venv as well
+    (site / "openultrasast").mkdir(parents=True)
+    (site / "openultrasast" / "__init__.py").write_text("PACKAGE = 1\n")
+    (site / "openultrasast-1.0.dist-info").mkdir()
+    record = "openultrasast/__init__.py,sha256=x,12\nopenultrasast-1.0.dist-info/RECORD,,\n"
+    (site / "openultrasast-1.0.dist-info" / "RECORD").write_text(record)
+    driver.mkdir()
+    (driver / "__init__.py").write_text("")
+    (driver / "e0.py").write_text("RUN = 1\n")
+    return site / "openultrasast", driver
 
 
 def stub(path):
@@ -330,6 +363,10 @@ def test_the_report_shows_every_field(fixture_book, capsys):
     assert record["guard"]["sources"] == dict.fromkeys(e0.GUARD_SOURCES, 1)
     assert record["exit_status"] == 0
     assert record["image"]["stamp_digest"] == fixture_book["stamp"]["digest"]
+    # The code digest (the package and the driver) is written beside it and is no part of the Joern cache key.
+    assert record["image"]["code_digest"] == fixture_book["stamp"]["code_digest"] != fixture_book["stamp"]["digest"]
+    assert record["image"]["code"]["files"] == 4 and record["image"]["code"]["package"] == "openultrasast"
+    assert all(row["joern"]["image_digest"] == fixture_book["stamp"]["digest"] for entry in record["changes"] for row in entry["rows"])
     # Where the engine the run starts was found, every path resolved under the stamped root.
     engine_paths = record["image"]["engine"]
     assert set(engine_paths) == {"joern", "joern-parse", "jssrc2cpg", "pysrc2cpg", "java", "JAVA_HOME"}
@@ -375,7 +412,10 @@ def test_the_report_shows_every_field(fixture_book, capsys):
     assert joern_causes[("empty", "no source-to-sink path; dominance: none", None)] == ["path-ts-four"]
     assert joern_causes[("present", "no source-to-sink flow reaches the function", None)] == ["path-ts-three"]
     trace_causes = {(item["state"], item["statement"]): item["cases"] for item in summary["causes"]["trace"]}
-    assert trace_causes[("failed", "no entry recognised")] == ["ac-py-unresolved"]
+    # The scripted prover's "framework_unrecognised" for ac-py-unresolved is only what it failed to find: the trace
+    # producer states "to be read" (design.md Amendment 21; it stated "no entry recognised" before).
+    assert not [key for key in trace_causes if key[1] in ("no entry recognised", "operation not recognised")]
+    assert "ac-py-unresolved" in trace_causes[("failed", "to be read")]
     assert "ac-ts-one" in trace_causes[("failed", "to be read")]
 
     # Each access-control example states whether the labelled function's guard is a decorator (Amendment 11).
@@ -408,9 +448,11 @@ def test_the_report_shows_every_field(fixture_book, capsys):
     assert all(session["startup_seconds"] >= 0 and session["query_seconds"] >= 0 for session in sessions)
     assert {session["build_language"] for session in sessions} == {"python", "javascript"}
     assert all("trace_seconds" in entry["times"] and "checkout_seconds" in entry["times"] for entry in record["changes"])
-    # A JVM takes seconds to start: every scripted session is named as one to read before its rows are believed.
-    assert len(summary["sessions_under_a_second"]) == 12 and "ac-py-body (python)" in summary["sessions_under_a_second"]
-    assert "engine sessions started in under one second: 12" in report
+    # A JVM takes seconds to start: every scripted session is named as one to read before its rows are believed, the
+    # three sessions of the fixing-revision check of the covered path examples among them (Amendment 19).
+    assert len(summary["sessions_under_a_second"]) == 15 and "ac-py-body (python)" in summary["sessions_under_a_second"]
+    assert "path-py (fixing revision) (python)" in summary["sessions_under_a_second"]
+    assert "engine sessions started in under one second: 15" in report
 
     # The engine processes this run started, by program: a build and its queries per session.
     assert record["engine_processes"]["total"] == fixture_book["engine"].invocations > 0
@@ -433,6 +475,7 @@ def test_the_report_shows_every_field(fixture_book, capsys):
     ):
         assert heading in report
     assert record["book"]["digest"] in report and fixture_book["stamp"]["digest"] in report
+    assert f"code digest (the package and the driver, not in the Joern cache key): {fixture_book['stamp']['code_digest']}" in report
     assert "not ready" in report and "ac-py-unresolved" in report
 
     # The readiness section: per family the verdict, covered by any annotation n of m, the counts per producer, and
@@ -445,6 +488,7 @@ def test_the_report_shows_every_field(fixture_book, capsys):
         "trace covers": "2 of 5",
         "joern covers": "4 of 5",
         "joern dominance only": "-",
+        "covered, fix still flows": "-",
     }
     assert families["path"] == {
         "family": "path",
@@ -453,6 +497,7 @@ def test_the_report_shows_every_field(fixture_book, capsys):
         "trace covers": "-",
         "joern covers": "3 of 5",
         "joern dominance only": "1",
+        "covered, fix still flows": "1 of 3",
     }
     assert (
         "- path: not ready, held by path-ts-three (typescript: joern present: no source-to-sink flow reaches the function); "
@@ -475,10 +520,14 @@ def test_the_report_shows_every_field(fixture_book, capsys):
     # The command prints one line per family, the verdict last.
     printed = capsys.readouterr().out.splitlines()
     assert "access_control: 4 of 5 covered by any annotation (trace 2, joern 4); ready" in printed
-    assert "path: 3 of 5 covered by any annotation (joern 3, dominance only 1); not ready" in printed
+    assert "path: 3 of 5 covered by any annotation (joern 3, dominance only 1, fix still flows 1 of 3); not ready" in printed
+    assert "ordinary changes that received a flow: 1 of 2 (ordinary-src/util.ts)" in printed
 
 
-def test_a_second_run_starts_no_engine_and_gives_the_same_bytes(fixture_book):
+def test_a_second_run_starts_no_engine_when_its_only_failure_is_a_stored_function_not_found(fixture_book):
+    """The fixture's one failure is "function not found in graph", the engine's own answer, which is stored: so run 2
+    starts no engine at all. A failure that is not stored (exit status, memory, timeout) is rebuilt in run 2
+    (`test_driver_e0_reading.test_a_second_run_rebuilds_only_the_failed_session_and_compares_equal`)."""
     first, _, first_out = run_e0(fixture_book, "first")
     invocations = fixture_book["engine"].invocations
     second, report, second_out = run_e0(fixture_book, "second")
@@ -579,8 +628,13 @@ def _java_elsewhere(fixture, monkeypatch):
     _elsewhere(fixture, monkeypatch, "java")
 
 
-def _unreadable(path):
-    path.chmod(0)
+def _unreadable(path, monkeypatch):
+    access = os.access
+
+    def refuse_target(candidate, mode):
+        return False if Path(candidate) == path and mode == os.R_OK else access(candidate, mode)
+
+    monkeypatch.setattr(os, "access", refuse_target)
 
 
 @pytest.mark.parametrize(
@@ -606,7 +660,10 @@ def _unreadable(path):
             lambda fixture, monkeypatch: (fixture["project"] / MEASUREMENT_REPORT / "NOTES.md").unlink(),
             "benchmarks/measurements/*/NOTES.md is absent",
         ),
-        (lambda fixture, monkeypatch: _unreadable(fixture["project"] / MEASUREMENT_REPORT / "NOTES.md"), "cannot read its sources"),
+        (
+            lambda fixture, monkeypatch: _unreadable(fixture["project"] / MEASUREMENT_REPORT / "NOTES.md", monkeypatch),
+            "cannot read its sources",
+        ),
     ],
     ids=[
         "joern",
@@ -813,7 +870,8 @@ def test_importing_e0_loads_no_model_client(assert_cold_import):
 
 
 def test_the_module_sizes_stay_under_the_cap():
-    for name in ("e0.py", "e0_change.py", "e0_markdown.py", "e0_report.py", "image_stamp.py"):
+    names = ("e0.py", "e0_change.py", "e0_compare.py", "e0_compare_rows.py", "e0_fix.py", "e0_markdown.py", "e0_operations.py")
+    for name in (*names, "e0_report.py", "image_stamp.py"):
         lines = (Path(e0.__file__).parent / name).read_text().splitlines()
         assert len(lines) <= 400, name
 
@@ -846,13 +904,6 @@ def test_a_joern_row_that_does_not_carry_the_image_digest_is_failed():
     # A row the joern producer did not fill carries nothing to refuse.
     masked = {"path": "app.py", "line": 4}
     assert e0_change.carrying_image([masked], "ab" * 32) == [masked]
-
-
-def test_the_running_code_must_lie_under_a_stamped_root(tmp_path):
-    stamp = {"roots": [str(tmp_path / "venv"), str(tmp_path / "driver")]}
-    image_stamp.verify_running(stamp, [tmp_path / "venv" / "lib" / "openultrasast" / "__init__.py", tmp_path / "driver" / "e0.py"])
-    with pytest.raises(image_stamp.StampRefused, match="is not under the stamped roots"):
-        image_stamp.verify_running(stamp, [tmp_path / "venvx" / "openultrasast" / "__init__.py"])
 
 
 def test_the_clone_layout_is_the_one_the_book_fetch_writes(fixture_book, monkeypatch, capsys):

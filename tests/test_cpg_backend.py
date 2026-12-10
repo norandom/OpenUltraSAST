@@ -1491,3 +1491,230 @@ def test_requests_held_for_arbitration_are_reported_as_unasked() -> None:
     merged = scan._batched(once, "taint", {rid: {} for rid in weights}, weights=weights, within=lambda: next(budget, False), unasked=held)
     assert merged is not None and len(calls) == 1
     assert sorted(held + calls[0]) == sorted(weights), (held, calls)
+
+
+# ---- dspy-driver task 4.4 part b: the cause line, and a caller that refuses the raw graph ----
+#
+# The engine's own words from the first E0 run (2026-12-07; the diagnosis beside the E0 record): a frontend out of its
+# heap printed the OutOfMemoryError line 700 lines above the end of its stderr, behind stack frames and after the JVM
+# banner and the engine's chatter, so neither the last 400 characters nor the first four lines held it.
+
+_E0_BANNER = "Picked up JAVA_TOOL_OPTIONS: -Xmx2048m -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8"
+_E0_HEAP_LINE = 'Exception in thread "main" java.lang.OutOfMemoryError: Java heap space'
+_E0_HEAP_STDERR = "\n".join(
+    [
+        _E0_BANNER,
+        'tbl["Symbol"].astype(str).str',
+        "measured.pct_change(fill_method = None).replace([np.inf, -np.inf], 0.0)",
+        'panel["close"].pct_change(fill_method = None)',
+        _E0_HEAP_LINE,
+        *(
+            (
+                "\tat io.joern.joerncli.JoernParse$$$Lambda/0x00007f8df40f2950.apply(Unknown Source)",
+                "\tat scala.util.Success.flatMap(Try.scala:244)",
+                "\tat io.joern.joerncli.JoernParse$.run$$anonfun$2(JoernParse.scala:88)",
+                "\tat io.joern.joerncli.JoernParse$.run(JoernParse.scala:87)",
+            )
+            * 175
+        ),
+    ]
+)
+_E0_ASSERTION = "java.lang.AssertionError: Iterable was expected to have exactly one element, but it has 2."
+
+
+def test_an_engine_failure_names_the_line_wherever_it_sits_in_the_output() -> None:
+    from openultrasast.cpg.backend import _engine_failure
+
+    named = _engine_failure(subprocess.CompletedProcess(["joern-parse"], 1, "", _E0_HEAP_STDERR))
+    assert named == _E0_HEAP_LINE, named
+    # A launcher's banner that names OutOfMemoryError in an operator's JVM flag is not the cause.
+    flagged = f"{_E0_BANNER} -XX:+HeapDumpOnOutOfMemoryError\n{_E0_ASSERTION}\n"
+    assert _engine_failure(subprocess.CompletedProcess(["joern"], 1, "", flagged)) == _E0_ASSERTION
+
+
+def test_a_failed_build_logs_the_line_that_names_its_cause(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog) -> None:  # type: ignore[no-untyped-def]
+    from openultrasast.cpg.backend import JoernBackend
+
+    def runner(command, **kwargs):  # type: ignore[no-untyped-def]
+        return subprocess.CompletedProcess(args=command, returncode=1, stdout="", stderr=_E0_HEAP_STDERR)
+
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+    with caplog.at_level("WARNING", logger="openultrasast.cpg.backend"):
+        assert JoernBackend(runner=runner).build(tmp_path, language="python") is None
+    failed = [record.getMessage() for record in caplog.records if "failed for" in record.getMessage()]
+    assert len(failed) == 2, failed  # joern-parse, then the frontend it retries through
+    assert all(_E0_HEAP_LINE in message for message in failed), failed
+
+
+def _overlay_failing(built: list[str], overlay_status: int = 1):  # type: ignore[no-untyped-def]
+    """A runner whose frontends build and whose overlay step fails as the E0 overlay steps failed; keeps every program."""
+    from openultrasast.cpg.backend import BEGIN, END
+
+    def runner(command, **kwargs):  # type: ignore[no-untyped-def]
+        built.append(next((Path(str(part)).name for part in command if str(part).endswith(".sc")), Path(str(command[0])).name))
+        if "-r" in command:
+            return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
+        if _is_overlay(command):
+            failed = f"{_E0_BANNER}\n{_E0_ASSERTION}\n"
+            return subprocess.CompletedProcess(args=command, returncode=overlay_status, stdout="", stderr=failed)
+        if "--script" in command:
+            census = f'{BEGIN}\n{{"files": "1", "methods": "1"}}\n{END}\n'
+            return subprocess.CompletedProcess(args=command, returncode=0, stdout=census, stderr="")
+        if Path(str(command[0])).name == "joern-parse":
+            return subprocess.CompletedProcess(args=command, returncode=1, stdout="", stderr="")
+        Path(command[command.index("-o") + 1]).write_text("raw")
+        return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
+
+    return runner
+
+
+@pytest.mark.parametrize(
+    ("language", "programs"),
+    [
+        ("python", ["joern-parse", "pysrc2cpg", "overlay.sc"]),
+        ("javascript", ["jssrc2cpg", "overlay.sc"]),
+        ("php", ["php2cpg", "overlay.sc"]),
+    ],
+)
+def test_a_caller_can_refuse_the_raw_graph_after_a_failed_overlay_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, language: str, programs: list[str]
+) -> None:
+    """By default a failed overlay step keeps the raw graph (the scan degrades); the dspy-driver producer refuses it:
+    the build ends there, failed by name, and nothing more is started -- not joern-parse after a php build, not a census
+    that would redo the overlays on the raw graph inside the query ceiling (dspy-driver design.md, Amendment 18)."""
+    from openultrasast.cpg.backend import RAW_GRAPH_REFUSED, JoernBackend
+
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+    kept: list[str] = []
+    result = JoernBackend(runner=_overlay_failing(kept)).build(tmp_path, language=language)
+    assert result is not None and result.cpg_path.read_text() == "raw", "the default keeps the raw graph"
+    refused: list[str] = []
+    backend = JoernBackend(runner=_overlay_failing(refused), falls_back_to_raw_graph=False)
+    assert backend.build(tmp_path, language=language) is None
+    assert refused == programs, refused
+    assert backend.last_failure == RAW_GRAPH_REFUSED
+
+
+def _php_shards(programs: list[str], failing: int, saved: bool = False):  # type: ignore[no-untyped-def]
+    """A runner over a two-file PHP tree: the whole-tree php2cpg build drops `b.php`, the census finds one file of two, and
+    overlay step number `failing` (1 the whole tree, 2 the remainder, 3 the island) fails as the E0 overlay steps failed,
+    or with `saved` exits 0 with its payload and saves no graph. Keeps every program."""
+    from openultrasast.cpg.backend import BEGIN, END
+
+    steps = {"overlay": 0}
+
+    def runner(command, **kwargs):  # type: ignore[no-untyped-def]
+        parts = [str(part) for part in command]
+        programs.append(next((Path(part).name for part in parts if part.endswith(".sc")), Path(parts[0]).name))
+        if _is_overlay(parts):
+            steps["overlay"] += 1
+            if steps["overlay"] != failing:
+                return _overlaid(parts, kwargs.get("cwd"))
+            if saved:
+                return subprocess.CompletedProcess(args=command, returncode=0, stdout=f"{BEGIN}\n{{}}\n{END}\n", stderr="")
+            return subprocess.CompletedProcess(args=command, returncode=1, stdout="", stderr=f"{_E0_BANNER}\n{_E0_ASSERTION}\n")
+        if "--script" in parts:
+            census = f'{BEGIN}\n{{"files": "1", "methods": "1"}}\n{END}\n'
+            return subprocess.CompletedProcess(args=command, returncode=0, stdout=census, stderr="")
+        Path(parts[parts.index("-o") + 1]).write_text("raw")
+        whole_tree = "--exclude" not in parts and not any("excluded-root" in part for part in parts)
+        said = "WARN AstCreationPass Failed to process 'b.php'\n" if whole_tree else ""
+        return subprocess.CompletedProcess(args=command, returncode=0, stdout=said, stderr="")
+
+    return runner
+
+
+_PHP_WHOLE_TREE = ["php2cpg"] * 4 + ["overlay.sc", "census.sc"]
+_PHP_REMAINDER = [*_PHP_WHOLE_TREE, "php2cpg", "overlay.sc"]
+_PHP_ISLAND = [*_PHP_REMAINDER, "php2cpg", "overlay.sc"]
+
+
+@pytest.mark.parametrize(
+    ("failing", "saved", "programs"),
+    [(2, False, _PHP_REMAINDER), (3, False, _PHP_ISLAND), (2, True, _PHP_REMAINDER), (3, True, _PHP_ISLAND)],
+    ids=["remainder", "island", "remainder-no-saved-graph", "island-no-saved-graph"],
+)
+def test_a_refused_raw_graph_on_a_php_shard_ends_the_sharded_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: int, saved: bool, programs: list[str]
+) -> None:
+    """With the raw graph refused, a failed overlay step on the remainder or the island ends the whole build there, by
+    name: before, the shard was dropped and the build went on without it (dspy-driver design.md, Amendment 18)."""
+    from openultrasast.cpg.backend import RAW_GRAPH_REFUSED, JoernBackend
+
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}" if name != "php" else None)
+    (tmp_path / "a.php").write_text("<?php function a($x) { return $x; }\n")
+    (tmp_path / "b.php").write_text("<?php function b($y) { return $y; }\n")
+    refused: list[str] = []
+    backend = JoernBackend(runner=_php_shards(refused, failing, saved), falls_back_to_raw_graph=False)
+    assert backend.build(tmp_path, language="php") is None
+    assert refused == programs, refused
+    assert backend.last_failure == RAW_GRAPH_REFUSED
+
+
+@pytest.mark.parametrize("failing", [2, 3], ids=["remainder", "island"])
+def test_by_default_a_php_shard_whose_overlay_step_failed_keeps_its_raw_graph(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: int
+) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}" if name != "php" else None)
+    (tmp_path / "a.php").write_text("<?php function a($x) { return $x; }\n")
+    (tmp_path / "b.php").write_text("<?php function b($y) { return $y; }\n")
+    kept: list[str] = []
+    backend = JoernBackend(runner=_php_shards(kept, failing))
+    result = backend.build(tmp_path, language="php")
+    assert result is not None and result.unparsed == ()
+    assert kept == _PHP_ISLAND, kept
+    assert backend.last_failure == ""
+    shards = sorted(path.name for path in result.cpg_path.parent.glob("cpg*.bin"))
+    assert shards == ["cpg-excluded.bin", "cpg.bin"]
+    raw = result.cpg_path.parent / ("cpg.bin" if failing == 2 else "cpg-excluded.bin")
+    assert raw.read_text() == "raw", "the shard whose overlay step failed is queried over its raw graph"
+    if result.cleanup is not None:
+        result.cleanup()
+
+
+# The engine's own lines for memory exhaustion in the E0 logs and replays (2026-12-07; `engine-replays/` and `run1.log`
+# beside the E0 record): each on a line of its own, never inside another line. Below them, lines that only mention the
+# words: a frontend's warning echoing source text, a file named after the error, a launcher's exit code other than 137.
+_E0_MEMORY_LINES = (
+    'Exception in thread "main" java.lang.OutOfMemoryError: Java heap space',  # vibe-trading joern-parse
+    "java.lang.OutOfMemoryError: Java heap space",  # vibe-trading overlay step
+    "java.lang.OutOfMemoryError",  # trigger.dev jssrc2cpg after astgen was killed
+    "Caused by: java.lang.OutOfMemoryError: Java heap space",  # the same
+    "Killed",  # mage-ai joern-parse's frontend, killed by the cgroup's OOM killer
+    "replpp.scripting.ScriptRunner$: error while invoking replpp.scripting.NonForkingScriptRunner: exit code was 137",
+)
+_ECHOED_SOURCE = (
+    "2026-12-07 15:08:54.381 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = raise "
+    "OutOfMemoryError('x')) @ app/mem.py#L3"
+)
+_NAMED_FILE = "2026-12-07 20:14:35.701 WARN  AstCreationPass           Failed to process 'src/errors/OutOfMemoryError.ts'"
+_NOT_MEMORY_LINES = (
+    _ECHOED_SOURCE,
+    _NAMED_FILE,
+    "NOTE: Picked up JDK_JAVA_OPTIONS: -XX:+HeapDumpOnOutOfMemoryError",
+    "src/Killed",
+    "replpp.scripting.ScriptRunner$: error while invoking replpp.scripting.NonForkingScriptRunner: exit code was 1370",
+    "self.log(f'exit code was 137') @ app/run.py#L9",
+)
+
+
+def test_only_the_engines_own_lines_name_memory_exhaustion() -> None:
+    from openultrasast.cpg.backend import _names_memory_exhaustion
+
+    assert [line for line in _E0_MEMORY_LINES if not _names_memory_exhaustion(line)] == []
+    assert [line for line in _E0_MEMORY_LINES if not _names_memory_exhaustion(f"  {line}\t")] == []
+    assert [line for line in _NOT_MEMORY_LINES if _names_memory_exhaustion(line)] == []
+
+
+@pytest.mark.parametrize("look_alike", [_ECHOED_SOURCE, _NAMED_FILE], ids=["echoed-source", "file-named-after-the-error"])
+def test_a_line_that_mentions_the_error_is_not_the_cause(look_alike: str) -> None:
+    from openultrasast.cpg.backend import _engine_failure
+
+    failed = subprocess.CompletedProcess(["joern"], 1, "", f"{_E0_BANNER}\n{look_alike}\n{_E0_ASSERTION}\n")
+    assert _engine_failure(failed) == _E0_ASSERTION

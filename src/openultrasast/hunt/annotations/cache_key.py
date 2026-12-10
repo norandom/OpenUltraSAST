@@ -23,8 +23,10 @@ graph (`census.sc`, `overlay.sc`); the digests of the code that builds, renders,
 `cpg/backend.py`, this package's own `__init__.py` (`code`), and every other module of this package (`modules`,
 since task 2.6 split the one module in two producers and the cache; the package is listed where the interpreter
 loaded it, so a module added to it is in the key without anyone adding it; an edit to any module of the package, task
-2.9's included, voids every entry stored before it); the image digest and the Joern version; the
-producer version
+2.9's included, voids every entry stored before it); since task 4.4 the bytes of every module of this project the
+Joern path can import (`closure`, `import_closure`: the static import closure of this package, found by construction
+and read once per process), because by Amendment 17 the image digest no longer covers this project's own package;
+the image digest and the Joern version; the producer version
 (version 3 since task 2.8, which resolves a repeated method name by Joern's numbered name and sends the taint
 query that name; version 2 since task 2.5, whose statements and decorator subjects differ from version 1's for the
 same input; so no entry of an earlier version is served). Any changed part is a miss; there is no other pruning. Two
@@ -59,7 +61,7 @@ from ...cpg.backend import HEAP_ENV, engine_runtime_identity
 from ...memory import MemoryStore, repo_key
 from ...memory import image_digest as reference_digest
 from ..producers import Context, _Absent
-from . import asked_subject, shared
+from . import asked_subject, import_closure, shared
 from .asked_subject import _Asked
 from .commit_export import _git_line, _revision, _tree_clean
 from .engine_session import _INCLUDE_BUILD_CONFIGS, _INCLUDE_TESTS, _UTF8_LOCALE, _asked_build, _stable_environment
@@ -244,9 +246,10 @@ def _joern_key_parts(path: str, line: int, ctx: Context, image: str, identity: t
     the environment every engine process is handed, but for its unstable HOME and TMPDIR
     (`_stable_environment`); per question its family and the digests of the script the backend runs, of the spec and of the
     parameters it is sent; the start-up scripts that shape the graph; the digests of this package's modules and of
-    `cpg/backend.py`; the image digest and the Joern version; the producer version, whose change voids
-    the producer's stored annotations. Scripts and modules are read from where the backend and the
-    interpreter read them, at call time.
+    `cpg/backend.py`; the digest of every module of this project the Joern path can import (`closure`); the image
+    digest and the Joern version; the producer version, whose change voids the producer's stored annotations.
+    Scripts and modules are read from where the backend and the interpreter read them, at call time; the closure
+    once per process.
     """
     language = source.canonical_language(shared.detect_language(ctx.root / path))
     taint_spec = shared.taint_specs(language=language).get(shared._TAINT_FAMILY)
@@ -254,7 +257,7 @@ def _joern_key_parts(path: str, line: int, ctx: Context, image: str, identity: t
     if taint_spec is None or dominance_spec is None:
         raise _Absent("language_unsupported")
     asked = asked_subject._asked(path, line, ctx)
-    requests = shared._requests(taint_spec, dominance_spec, asked)
+    requests = shared._requests(taint_spec, dominance_spec, asked, language=language)
     queries = Path(cpg_backend.QUERIES_DIR)
     repository, revision = identity
     return {
@@ -279,6 +282,7 @@ def _joern_key_parts(path: str, line: int, ctx: Context, image: str, identity: t
         "startup_scripts": {name: _sha256((queries / f"{name}.sc").read_bytes()) for name in _STARTUP_SCRIPTS},
         "code": _code_digests(),
         "modules": _module_digests(),
+        "closure": dict(import_closure.closure_digests()),
         "image_digest": image,
         "joern_version": shared._version_text(),
     }

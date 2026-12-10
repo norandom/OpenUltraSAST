@@ -26,7 +26,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from benchmarks.driver import e0_report
+from benchmarks.driver import e0_operations, e0_report
 from openultrasast import source
 from openultrasast.hunt.annotation_state import PRODUCERS, AnnotationState, annotation_state, covers, labelled_state
 from openultrasast.hunt.annotations.asked_subject import _decorators_above
@@ -135,8 +135,18 @@ def _count(value: object) -> int:
     return len(value) if isinstance(value, list) else 0
 
 
+def row_digest(row: Mapping[str, Any], producer: str) -> str:
+    """The sha256 of one producer's annotation in one row, as `annotation_digest` reads it: its feature columns, its
+    success flag and its reason code. Two runs compare a row by it (`e0_compare`, requirement 5.7)."""
+    columns = sorted(name for name in row if name.startswith(f"feature.{producer}."))
+    payload = [[name, row[name]] for name in columns]
+    payload.append([row.get(f"provenance.{producer}.ok"), e0_report.reason_code(row.get(f"provenance.{producer}.reason"))])
+    return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
+
+
 def row_record(root: Path, row: Mapping[str, Any]) -> dict[str, Any]:
-    """What E0 keeps of one row: where it is, its label, and per producer the annotation state and the instrument."""
+    """What E0 keeps of one row: where it is, its label, and per producer the annotation state, the digest of the
+    annotation and the instrument."""
     record: dict[str, Any] = {
         "path": row.get("path"),
         "line": row.get("line"),
@@ -148,6 +158,7 @@ def row_record(root: Path, row: Mapping[str, Any]) -> dict[str, Any]:
         state = annotation_state(row, producer)
         instrument = {name: row.get(f"provenance.{producer}.{name}") for name in provenance_names(producer)}
         record[producer] = {**instrument, "state": state.state, "statement": state.statement, "reason": state.reason}
+        record[producer]["annotation_digest"] = row_digest(row, producer)
     record["trace"]["traces"] = _count(row.get("feature.trace.trace"))
     record["joern"]["flows"] = _count(row.get("feature.joern.flows"))
     record["joern"]["dominance"] = _count(row.get("feature.joern.dominance"))
@@ -169,9 +180,17 @@ def annotation_digest(rows: Sequence[Mapping[str, Any]]) -> str:
     return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
 
 
+def _cause(row: Mapping[str, Any]) -> str:
+    """Why a row's engine session ran as it did: "answered", or the row's recorded reason code, whatever it is."""
+    if row.get("ok") is True:
+        return "answered"
+    return e0_report.reason_code(row.get("reason")) or str(row.get("statement") or "failed")
+
+
 def _session(build_language: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """One engine session of a change, from its rows: start-up once (every row of a session repeats it), the queries
-    summed, the exit statuses and the source bytes the rows carry. A row answered from the store started nothing."""
+    summed, the exit statuses and the source bytes the rows carry, and the recorded cause of the rows that started it
+    (Amendment 18: a second run says why it rebuilt a session). A row answered from the store started nothing."""
     engine = [
         row for row in rows if row.get("cache") != "hit" and (row.get("exit_status") is not None or (row.get("startup_seconds") or 0) > 0)
     ]
@@ -184,6 +203,7 @@ def _session(build_language: str, rows: Sequence[Mapping[str, Any]]) -> dict[str
         "query_seconds": round(sum(float(row.get("query_seconds") or 0.0) for row in engine), 3),
         "exit_statuses": sorted({int(row["exit_status"]) for row in engine if row.get("exit_status") is not None}),
         "source_bytes": max((int(row.get("bytes_read") or 0) for row in engine), default=0),
+        "causes": dict(sorted(Counter(_cause(row) for row in engine).items())),
     }
 
 
@@ -293,6 +313,7 @@ def _labelled(rows: Sequence[Mapping[str, Any]], failure: str | None, family: st
 
 
 def _times(entry: Mapping[str, Any], checkout_seconds: float, compute_seconds: float) -> dict[str, float]:
+    """The change's parts, which overlap (the rows' time holds the trace's and the engine's); its wall time is apart."""
     runs = entry["sessions"]
     return {
         "checkout_seconds": round(checkout_seconds, 3),
@@ -332,7 +353,9 @@ def measure_change(
     entry["times"] = _times(entry, checkout_seconds, compute_seconds)
     if change.get("kind") == "vulnerability":
         entry["labelled"] = _labelled(carrying_image(rows, image), entry.get("failure"), str(change.get("family")))
+        entry["covering_operations"] = e0_operations.covering(carrying_image(rows, image), str(change.get("family")))
         if change.get("family") == "access_control":
             entry["decorators"] = decorator_decision(clone, change)
     entry["annotation_digest"] = annotation_digest(rows)
+    entry["times"]["wall_seconds"] = round(time.perf_counter() - started, 3)
     return entry, rows

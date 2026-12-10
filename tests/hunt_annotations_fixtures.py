@@ -136,6 +136,18 @@ def _dominance_context(methods, path="app.py"):
     return rows
 
 
+def _save_overlaid(parts, cwd):
+    """The build-time overlay step as Joern answers it: the overlaid graph saved under `<cwd>/workspace/<name>/cpg.bin`.
+
+    The producer's backend does not keep a raw graph after a failed overlay step (design.md, Amendment 18), so a
+    scripted overlay step that saved nothing would end every JavaScript and TypeScript session of these tests.
+    """
+    graph = Path(next(part for part in parts if part.startswith("cpgFile=")).split("=", 1)[1])
+    saved = Path(cwd or graph.parent) / "workspace" / graph.name / "cpg.bin"
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_bytes(b"cpg+overlays")
+
+
 class _ScriptedEngine:
     """A scripted engine at the process edge: the real JoernBackend over a fake JVM.
 
@@ -175,6 +187,8 @@ class _ScriptedEngine:
                 self.queries.append("dominance")
                 context = _dominance_context(self.methods) if "contextEvidence=true" in parts else []
                 return self._fenced(command, [*self.dominance, *context])
+            if name == "overlay.sc":
+                _save_overlaid(parts, kwargs.get("cwd"))
             return self._fenced(command, {})
         self.builds += 1
         if self.timeout:

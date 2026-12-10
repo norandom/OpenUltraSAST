@@ -74,8 +74,8 @@ change, so that a driver run measures the engine and not the hunter of October.
    sanitizers on that path, and the dominance answer.
 3. If a producer has no result for a location, then the driver work shall record one cause from a closed
    list (no entry recognised; operation not recognised; call unresolved; no source-to-sink path; language
-   not supported; engine did not start; engine timed out; function not found in graph; source could not
-   be read: the last two by design.md Amendment 3) and shall hand the driver that statement in
+   not supported; engine did not start; engine timed out; engine out of memory; function not found in
+   graph; source could not be read: the last two by design.md Amendment 3) and shall hand the driver that statement in
    place of a result.
 4. The driver work shall record, for every producer run, the number of source bytes read, the engine's
    exit status and its run time.
@@ -239,3 +239,7 @@ that a good result here can still be tested fairly.
   repository is cloned here. Requirement 1 gains criterion 8: When the example book is set up on a machine,
   the driver work shall fetch every repository of the book from its recorded address and revisions with one
   command, and shall need no file that is not in the repository of this project.
+- **2026-12-10, E1 keeps the readiness gate.** The maintainer chose engine work first if the pair of E0
+  runs leaves both families below four covered examples. Requirement 5.4 is unchanged: E1 waits for a ready
+  family, and the uncovered examples go to `engine-change-scoped-analysis`. Before any E1 work, including
+  task 5.1, the maintainer is asked again with the numbers of the E0 pair.

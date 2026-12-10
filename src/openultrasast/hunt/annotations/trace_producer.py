@@ -3,21 +3,25 @@
 The `trace` producer runs one `prove_change` per change and renders the changed function's traces as ordered text,
 or hands the driver one cause from its closed list.
 
-First check of task 2.1, run on 2026-12-03 with instrumented fixtures: the prover's
-`coverage.unchecked_by_reason` is a counter over the whole change and its `degradations` name
-files only with exception type names, so the two fields do not attribute a closed-list cause to
-a location. A degradation that names the location's file and carries one of the prover's own
-reasons ("language_unsupported", "no_facts", "framework_unrecognised") decides "language not
-supported" or "no entry recognised"; every other location without a trace is recorded as "to be
-read". "operation not recognised" and "call unresolved" have no reason vocabulary anywhere in
-the prover's fields and stay unproducible from them; the gap is reported, not papered over with
-an invented mapping.
+Task 2.1 found that the prover kept its reasons only in whole-change counts, so every location without a trace read
+"to be read". Since task 4.4 (c) the prover also keeps two facts with their location (`ProverResult.location_reasons`):
+a file it could not read into IR, with the reason, and a touched function with a call bound to no single target whose
+name names a declaration holding an operation, with the function's first and last line. The producer states positive
+facts only (design.md Amendment 21): "language not supported" where the prover names its own failure on the file, else
+"call unresolved" for the asked function, else "to be read". Whatever the prover merely failed to find (an entry, an
+operation) reads "to be read". A function's record is taken by the row whose function has its lines, never by name: a
+row names a function by its declarator and the prover by its parser, and in JavaScript and TypeScript the two differ.
+The prover locates no function whose name or lines another function of its file shares (design.md Amendment 20).
+
+A trace counts for the asked function only when the hop in that function is in the asked file and has the asked
+function's exact source span: the prover records each hop as `(path, start_line, end_line)` in
+`ProverResult.trace_nodes`. A function that merely shares a name or lines is not this function.
 """
 
 from __future__ import annotations
 
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -25,15 +29,22 @@ from ... import source
 from ..producers import Change, Context, Producer, _Absent
 from ..prover import ProverResult, prove_change
 
-TRACE_VERSION = "1"
+TRACE_VERSION = "2"  # 2: "call unresolved" per function, by its lines, and only traces of the asked file (task 4.4 (c))
 TRACE_COLUMNS = ("trace",)
 TRACE_CAUSES = ("no entry recognised", "operation not recognised", "call unresolved", "language not supported")
 TRACE_UNDECIDED = "to be read"
+# The prover's reason words, each mapped to one statement of the closed list; a reason missing here has none. Only
+# positive facts are stated (design.md Amendment 21): the prover's own failure on the file, and a call it read and
+# could not bind. "no entry recognised" and "operation not recognised" stay in the closed list as words, but no reason
+# maps to them: an unreached function, an unrecognised framework or a function without an operation is only what the
+# prover failed to find, and reads "to be read".
 _CAUSE_BY_REASON = {
     "language_unsupported": "language not supported",
     "no_facts": "language not supported",
-    "framework_unrecognised": "no entry recognised",
+    "call_unresolved": "call unresolved",
 }
+# One cause per location: the prover's failure on the file comes before a call in it.
+_CAUSE_ORDER = ("language not supported", "call unresolved")
 _PROVER_RESULT_KEY = "prover_result"
 
 
@@ -71,22 +82,54 @@ def _changed_function(path: str, line: int, ctx: Context) -> source.FunctionRang
     return min(spans, key=lambda span: span.end - span.start) if spans else None
 
 
-def _lies_in_changed_function(trace: Mapping[str, Any], span: source.FunctionRange) -> bool:
+def _lies_in_changed_function(
+    trace: Mapping[str, Any],
+    span: source.FunctionRange,
+    ctx: Context,
+    node: tuple[str, int, int] | None = None,
+    nodes: Sequence[tuple[str, int, int]] = (),
+) -> bool:
     """True when the trace's operation or one of its hops lies in the changed function.
 
-    A trace record names functions without their files, so the last hop (the operation's
-    function) matches by name and the operation's line by the changed function's span; an
-    earlier hop matches by the line of the call it makes inside the span.
+    A result built by hand without nodes matches by name, as before task 4.4. A prover result identifies the hop by
+    its file and exact function span. In both cases an earlier hop's call line, or the final hop's operation line,
+    must also lie in the asked span.
     """
     hops = trace.get("hops") or ()
     last = len(hops) - 1
     for index, hop in enumerate(hops):
-        if hop.get("function") != span.name:
+        if node is None:
+            if hop.get("function") != span.name:
+                continue
+        elif index >= len(nodes) or nodes[index] != node or not _hop_is_unique(hop, nodes[index], ctx):
             continue
         line = trace.get("operation_line") if index == last else hop.get("call_line")
         if line is not None and span.start <= int(line) <= span.end:
             return True
     return False
+
+
+def _hop_is_unique(hop: Mapping[str, Any], node: tuple[str, int, int], ctx: Context) -> bool:
+    """True when the hop's parser name and source span each identify one function in its file."""
+    path, start, end = node
+    functions = ctx.ir(path).functions
+    name = hop.get("function")
+    names = sum(function.name == name for function in functions)
+    lines = sum(function.name != "<module>" and (function.start_line, function.end_line) == (start, end) for function in functions)
+    return names == lines == 1
+
+
+def _selected_traces(result: ProverResult, path: str, span: source.FunctionRange, ctx: Context) -> list[Mapping[str, Any]]:
+    """The traces of the changed function of the asked file.
+
+    `prove_change` gives every trace its nodes (tested); a result built by hand without them is matched by name and
+    line alone, as before task 4.4.
+    """
+    if len(result.trace_nodes) != len(result.traces):
+        return [trace for trace in result.traces if _lies_in_changed_function(trace, span, ctx)]
+    node = (path, span.start, span.end)
+    pairs = zip(result.traces, result.trace_nodes, strict=True)
+    return [trace for trace, nodes in pairs if _lies_in_changed_function(trace, span, ctx, node, nodes)]
 
 
 def _show(value: Any) -> str:
@@ -119,28 +162,43 @@ def _render_trace(trace: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _select_cause(result: ProverResult, path: str) -> str:
+def _about(record: Mapping[str, Any], path: str, span: source.FunctionRange | None) -> bool:
+    """True when a record of the prover is about the asked location: its file is the asked file, the same string, and
+    it names no function (a reason for the whole file) or a function whose first and last line are the asked span's.
+
+    Names are not compared: a row names a function by its declarator and the prover's IR by its parser, and in
+    JavaScript and TypeScript the two differ (`exports.load = function realName`, an arrow named after its parameter).
+    The span and the IR function come from one parse of the same text (`source.ranges_from_ir`), so one function has
+    one pair of lines. A record without lines, or with lines that are not exactly the span's, is not taken.
+    """
+    if record.get("path") != path:
+        return False
+    if record.get("function") is None:
+        return True
+    return span is not None and (record.get("start_line"), record.get("end_line")) == (span.start, span.end)
+
+
+def _select_cause(result: ProverResult, path: str, span: source.FunctionRange | None) -> str:
     """One closed-list cause for a location without a trace, or the undecided statement.
 
-    The two fields decide a cause only where a degradation names this location's file and
-    carries one of the prover's own reasons; every other case is recorded as "to be read" and
-    the gap is reported, not papered over (first check of task 2.1).
+    The prover's reasons about the asked location (`_about`) are read from `location_reasons` and from `degradations`
+    (where an exception names a file); the first in `_CAUSE_ORDER` wins. With no function at the location only the
+    file's reasons apply. Anything else is "to be read".
     """
-    for degradation in result.degradations:
-        reason = degradation.get("reason")
-        if degradation.get("path") == path and isinstance(reason, str) and reason in _CAUSE_BY_REASON:
-            return _CAUSE_BY_REASON[reason]
-    return TRACE_UNDECIDED
+    records = (*result.location_reasons, *result.degradations)
+    reasons = {record.get("reason") for record in records if _about(record, path, span)}
+    causes = {_CAUSE_BY_REASON[reason] for reason in reasons if isinstance(reason, str) and reason in _CAUSE_BY_REASON}
+    return min(causes, key=_CAUSE_ORDER.index) if causes else TRACE_UNDECIDED
 
 
 def _trace(root: Path, change: Change, path: str, line: int, ctx: Context) -> dict[str, object]:
     """The trace texts of the changed function, or one cause statement in place of a result."""
     result = _prover_result(root, change, ctx)
     span = _changed_function(path, line, ctx)
-    selected = [trace for trace in result.traces if span is not None and _lies_in_changed_function(trace, span)]
+    selected = _selected_traces(result, path, span, ctx) if span is not None else []
     if selected:
         return {"trace": [_render_trace(trace) for trace in selected]}
-    return {"trace": _select_cause(result, path)}
+    return {"trace": _select_cause(result, path, span)}
 
 
 def _trace_producer() -> Producer:

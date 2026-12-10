@@ -212,3 +212,18 @@ id = "url_allowlist"
 framework = "django"
 calls = ["url_has_allowed_host_and_scheme", "is_safe_url"]
 guard = true
+
+# --- dspy-driver task 4.4 (a), design.md Amendment 18 ----------------------------------------------------
+# The calls that register a function as a web route. The framework calls a registered function with request
+# data as its arguments -- the URL's path segments, the query, the body, the form, an upload -- so the taint
+# query counts the parameters of such a function as sources, and no other function's. Each is named
+# `package.Class.method` and matched against the RESOLVED name of the call a decorator makes. FastAPI's registrars
+# belong to the hunter producer (`hunt/annotations/route_registrars.toml`), outside these shared facts.
+[[route]]
+id = "flask-route"
+framework = "flask"
+registrars = [
+  "flask.Flask.route", "flask.Flask.get", "flask.Flask.post", "flask.Flask.put", "flask.Flask.patch", "flask.Flask.delete",
+  "flask.Blueprint.route", "flask.Blueprint.get", "flask.Blueprint.post", "flask.Blueprint.put", "flask.Blueprint.patch",
+  "flask.Blueprint.delete",
+]

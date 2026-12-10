@@ -1031,3 +1031,268 @@ def test_the_python_and_the_typescript_row_of_one_mixed_change_each_receive_thei
     assert any("source req.query.name" in flow and "readFileSync(" in flow for flow in flows), flows
     # Both sessions and the export went with the change.
     assert payload["left_in_tmpdir"] == [], payload["left_in_tmpdir"]
+
+
+# ---- task 4.4 (a): route-handler parameters as taint sources, and the access-control names of the diagnosis ----
+#
+# design.md Amendment 18: in the taint question the parameters of a route handler the graph recognises count as
+# sources; call depth stays 0; the parameters of any other function do not. One graph of three Python files answers
+# every row below, so the engine runs once for the module.
+
+# Shaped like open-notebook's `create_source` (api/routers/sources.py): the request data arrives as one `Depends`
+# parameter, the upload is saved by a callee that holds the `open`, and the handler's own sink is the cleanup unlink.
+PY_FASTAPI_ROUTES = """import os
+from typing import Optional
+
+from fastapi import APIRouter, Depends, FastAPI, File, Form, UploadFile
+
+router = APIRouter()
+app = FastAPI()
+
+
+def parse_source_form_data(type: str = Form(...), file: Optional[UploadFile] = File(None)):
+    return type, file
+
+
+async def save_uploaded_file(upload_file: UploadFile) -> str:
+    file_path = os.path.join("/srv/uploads", upload_file.filename)
+    with open(file_path, "wb") as handle:
+        handle.write(await upload_file.read())
+    return file_path
+
+
+@router.post("/sources")
+async def create_source(form_data: tuple = Depends(parse_source_form_data)):
+    source_type, upload_file = form_data
+    file_path = await save_uploaded_file(upload_file)
+    if source_type != "upload":
+        os.unlink(file_path)
+    return {"file_path": file_path}
+
+
+@app.get("/files/{name}")
+def read_file(name: str):
+    return open(os.path.join("/srv/files", name)).read()
+"""
+
+# Shaped like changedetection's `static_content` (a route defined inside the app factory, its path parameters filtered
+# by `re.sub` and served by `send_from_directory`), with a blueprint route under a second decorator, a route whose
+# parameter reaches no sink, a plain helper, and a function decorated by an object that is no web framework.
+PY_FLASK_ROUTES = r"""import os
+import re
+
+from flask import Blueprint, Flask, send_from_directory
+
+app = Flask(__name__)
+files = Blueprint("files", __name__)
+datastore_path = "/datastore"
+
+
+def login_required(view):
+    return view
+
+
+def changedetection_app():
+    @app.route("/static/<string:group>/<string:filename>", methods=["GET"])
+    def static_content(group, filename):
+        group = re.sub(r"[^\w.-]+", "", group.lower())
+        filename = re.sub(r"[^\w.-]+", "", filename.lower())
+        if group == "screenshot":
+            return send_from_directory(os.path.join(datastore_path, filename), "last-screenshot.png")
+        return send_from_directory(f"static/{group}", path=filename)
+
+    return app
+
+
+@files.route("/attachments/<name>")
+@login_required
+def attachment(name):
+    return open(os.path.join("/srv/attachments", name)).read()
+
+
+@app.route("/hello/<name>")
+def hello(name):
+    banner = open("/etc/motd").read()
+    return banner + " hello " + name
+
+
+def read_text(path):
+    return open(path).read()
+
+
+class Registry:
+    def get(self, key):
+        return lambda view: view
+
+
+registry = Registry()
+
+
+@registry.get("cached")
+def cached(path):
+    return open(path).read()
+"""
+
+# Lookups shaped like langflow's SQLModel `session.get`/`session.exec` and openniw's asyncpg `fetchrow`; they are not
+# access-control operations (design.md Amendment 19) and serve here as plain functions of the fixture.
+PY_LOOKUPS = """from sqlmodel import select
+
+from .models import Flow
+
+
+def get_flow_by_id_or_endpoint_name(session, flow_id: str):
+    flow = session.get(Flow, flow_id)
+    if flow is None:
+        flow = session.exec(select(Flow).where(Flow.endpoint_name == flow_id)).first()
+    return flow
+
+
+async def get_job(db, job_id: str):
+    return await db.fetchrow("select * from jobs where id=$1", job_id)
+"""
+
+_ROUTE_TREE = {
+    "api/routers/sources.py": PY_FASTAPI_ROUTES,
+    "changedetectionio/flask_app.py": PY_FLASK_ROUTES,
+    "api/helpers.py": PY_LOOKUPS,
+}
+
+# Each asked function and a line of its body.
+_ROUTE_ASKS = {
+    "create_source": ("api/routers/sources.py", 24),
+    "read_file": ("api/routers/sources.py", 32),
+    "static_content": ("changedetectionio/flask_app.py", 18),
+    "attachment": ("changedetectionio/flask_app.py", 30),
+    "hello": ("changedetectionio/flask_app.py", 35),
+    "read_text": ("changedetectionio/flask_app.py", 40),
+    "cached": ("changedetectionio/flask_app.py", 53),
+    "get_flow_by_id_or_endpoint_name": ("api/helpers.py", 7),
+    "get_job": ("api/helpers.py", 14),
+}
+
+# The files of this change, under the installed package: the image must hold each as it is on disk. The producer's own
+# modules are edited by other parts of task 4.4 at the same time, so they are not compared here.
+_ROUTE_FILES = (
+    "cpg/queries/taint.sc",
+    "ruleset/semantic/python.toml",
+    "ruleset/obligations/python.toml",
+    "ruleset/frameworks.toml",
+    "semantic/facts.py",
+    "model/specs.py",
+    "model/taint.py",
+    "hunt/annotations/shared.py",
+)
+
+_ROUTE_DRIVER = """import hashlib
+import json
+import sys
+from pathlib import Path
+
+import openultrasast
+from openultrasast.hunt.annotations import JOERN
+from openultrasast.hunt.producers import Context
+
+change = json.loads(sys.argv[1])
+root = Path("/case")
+context = Context(root, change)
+package = Path(openultrasast.__file__).parent
+payload = {
+    "rows": [JOERN.compute(root, change, path, int(line), context) for path, line in json.loads(sys.argv[2])],
+    "_sha256": {name: hashlib.sha256((package / name).read_bytes()).hexdigest() for name in json.loads(sys.argv[3])},
+}
+print("---JOERN-ROW-BEGIN---")
+print(json.dumps(payload, sort_keys=True))
+print("---JOERN-ROW-END---")
+"""
+
+
+def _route_files_on_disk():
+    """The sha256 of each file of this change where the host's interpreter loads the package."""
+    package = Path(module.__file__).parents[2]
+    return {name: hashlib.sha256((package / name).read_bytes()).hexdigest() for name in _ROUTE_FILES}
+
+
+@pytest.fixture(scope="module")
+def route_rows(tmp_path_factory):
+    """The joern producer's row for each function of `_ROUTE_ASKS`, from one run of the shipped image over one graph."""
+    image, digest = _shipped_image()
+    tmp_path = tmp_path_factory.mktemp("routes")
+    (first, text), *rest = _ROUTE_TREE.items()
+    (tmp_path / first).parent.mkdir(parents=True, exist_ok=True)
+    root, change = repository(tmp_path, text, extra=dict(rest), name=first)
+    change["files"] = [{"path": path, "head_lines": [[1, len(body.splitlines())]]} for path, body in _ROUTE_TREE.items()]
+    # The instrument reads its input: every file is on disk as written, before the image runs.
+    for path, body in _ROUTE_TREE.items():
+        assert (root / path).stat().st_size == len(body.encode("utf-8")), path
+    asks = [list(ask) for ask in _ROUTE_ASKS.values()]
+    payload = _payload_from_image(image, digest, root, _ROUTE_DRIVER, [json.dumps(change), json.dumps(asks), json.dumps(_ROUTE_FILES)])
+    assert payload["_sha256"] == _route_files_on_disk(), "the image holds older route or spec files: rebuild it"
+    assert len(payload["rows"]) == len(asks)
+    return dict(zip(_ROUTE_ASKS, payload["rows"], strict=True)), sum(len(body.encode("utf-8")) for body in _ROUTE_TREE.values())
+
+
+def _route_flows(route_rows, name):
+    rows, _ = route_rows
+    return rows[name]["feature.joern.flows"]
+
+
+@pytest.mark.docker
+def test_the_route_rows_ran_the_engine_over_the_whole_tree_in_the_image(route_rows):
+    rows, tree_bytes = route_rows
+    for name, row in rows.items():
+        said = {part: row[f"provenance.joern.{part}"] for part in ("reason", "exit_status", "bytes_read", "startup_seconds")}
+        assert row["provenance.joern.ok"] is True, (name, said)
+        assert row["provenance.joern.exit_status"] == 0, (name, said)
+        # One Python graph of the three files answers every row.
+        assert row["provenance.joern.bytes_read"] == tree_bytes, (name, said)
+        assert row["provenance.joern.startup_seconds"] > 1.0, "a JVM takes seconds to start: this was no launch"
+        assert row["provenance.joern.query_seconds"] > 1.0, (name, said)
+        assert isinstance(row["feature.joern.dominance"], list), (name, row)
+
+
+@pytest.mark.docker
+def test_a_fastapi_path_parameter_reaching_open_is_a_flow_in_the_image(route_rows):
+    flows = _route_flows(route_rows, "read_file")
+    assert isinstance(flows, list) and flows, flows
+    assert all(" file api/routers/sources.py line 32 method read_file" in flow for flow in flows), flows
+    assert any(flow.startswith("source name kind route\n") and "sink open(" in flow for flow in flows), flows
+
+
+@pytest.mark.docker
+def test_a_flask_route_parameter_reaching_send_from_directory_is_a_flow_in_the_image(route_rows):
+    flows = _route_flows(route_rows, "static_content")
+    assert isinstance(flows, list) and flows, flows
+    assert all(" file changedetectionio/flask_app.py line " in flow and " method static_content" in flow for flow in flows), flows
+    assert all("sink send_from_directory(" in flow for flow in flows), flows
+    assert any(flow.startswith("source filename kind route\n") for flow in flows), flows
+
+
+@pytest.mark.docker
+def test_a_blueprint_route_under_a_second_decorator_is_a_route_in_the_image(route_rows):
+    flows = _route_flows(route_rows, "attachment")
+    assert isinstance(flows, list) and flows, flows
+    assert all(" file changedetectionio/flask_app.py line 30 method attachment" in flow for flow in flows), flows
+    assert any(flow.startswith("source name kind route\n") and "sink open(" in flow for flow in flows), flows
+
+
+@pytest.mark.docker
+def test_an_upload_parameter_shaped_like_open_notebook_reaches_only_the_handlers_own_sink_in_the_image(route_rows):
+    # Call depth 0: the `open` of the upload is in the callee `save_uploaded_file` and is never credited to the
+    # handler. What the handler holds is its own cleanup `os.unlink(file_path)` on line 26.
+    flows = _route_flows(route_rows, "create_source")
+    assert isinstance(flows, list) and flows, flows
+    assert all(" file api/routers/sources.py line 26 method create_source" in flow for flow in flows), flows
+    assert any(flow.startswith("source form_data kind route\n") and "sink os.unlink(" in flow for flow in flows), flows
+    assert not any("sink open(" in flow for flow in flows), flows
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize("name", ["read_text", "cached"])
+def test_a_plain_helper_and_a_function_under_a_decorator_of_no_framework_stay_without_a_flow_in_the_image(route_rows, name):
+    assert _route_flows(route_rows, name) == "no source-to-sink path"
+
+
+@pytest.mark.docker
+def test_a_route_parameter_that_reaches_no_sink_stays_without_a_flow_in_the_image(route_rows):
+    # `hello` holds a sink, `open("/etc/motd")`, and a route parameter; the parameter never reaches the sink.
+    assert _route_flows(route_rows, "hello") == "no source-to-sink path"

@@ -47,6 +47,13 @@ computed one after another and the backend runs every build and every query as a
 it (no engine server: the producer's backend has no execution budget, so `session_transport` never applies), so two
 JVMs of one change never run at once; what two sessions hold at once is their graphs on disk under TMPDIR, until the
 change is done. A build that fails or is refused fails only the rows of its language.
+
+A failed overlay step ends the session (task 4.4 part b; design.md, Amendment 18). The backend keeps the raw graph after
+a failed overlay step for its other callers; this producer's backend does not (`falls_back_to_raw_graph` off), so the
+build fails with the step's own cause (its memory exhaustion, its timeout, or the backend's refusal with the line the
+step printed), and every row of that build language reads it without another process. In the first E0 run every
+overlay step that failed did so out of heap, and the census on the raw graph then redid the overlays until the 300 s
+query ceiling: a memory failure read as "engine timed out", after another five minutes.
 """
 
 from __future__ import annotations
@@ -220,6 +227,17 @@ def _session_environment(backend: JoernBackend, ctx: Context) -> Callable[[], di
     return lambda: dict(handed)
 
 
+def _session_backend(meter: _EngineMeter) -> JoernBackend:
+    """The backend of one session: every engine call through the meter, the producer's input policy, and no raw graph
+    after a failed overlay step (module docstring, "A failed overlay step ends the session"; design.md, Amendment 18)."""
+    return JoernBackend(
+        runner=meter.runner,
+        include_tests=_INCLUDE_TESTS,
+        include_build_configs=_INCLUDE_BUILD_CONFIGS,
+        falls_back_to_raw_graph=False,
+    )
+
+
 def _build_session(root: Path, ctx: Context, language: str) -> _EngineSession:
     """Build the head revision's graph for `language` once, through JoernBackend, with the instrument on.
 
@@ -237,7 +255,7 @@ def _build_session(root: Path, ctx: Context, language: str) -> _EngineSession:
         graph_files=(),
         language=language,
     )
-    backend = JoernBackend(runner=meter.runner, include_tests=_INCLUDE_TESTS, include_build_configs=_INCLUDE_BUILD_CONFIGS)
+    backend = _session_backend(meter)
     # The availability probe (`joern --help`) runs with this process's environment, outside the meter: a no is
     # "engine_did_not_start", never stored, so its answer cannot reach a stored row (module docstring).
     if not backend.available():
@@ -261,10 +279,11 @@ def _build_session(root: Path, ctx: Context, language: str) -> _EngineSession:
     if result is None:
         session.reason = _failure_reason(meter, refused=backend.last_failure)
         return session
+    built = len(meter.outcomes)
     census = result.run("census", {})
     if census is None:
         _dispose(result)
-        session.reason = _failure_reason(meter)
+        session.reason = _failure_reason(meter, built)
         return session
     files = _graph_files(census)
     if not files:

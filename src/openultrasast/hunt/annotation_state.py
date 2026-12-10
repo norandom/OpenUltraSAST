@@ -12,7 +12,7 @@ never decide it again. It reads one table row and one producer's columns, and no
   empty dominance list; for the prover, a trace list with no trace in it. Empty does not cover the function.
 * present: an answer. At least one rendered flow or dominance answer of Joern, at least one rendered trace.
 
-The prover's trace producer hands a cause statement in place of a trace with ok provenance ("no entry recognised",
+The prover's trace producer hands a cause statement in place of a trace with ok provenance ("call unresolved",
 ..., "to be read"). Each is counted failed, not empty: the prover's two fields do not say whether it ran over the
 function and found nothing, or could not see it (task 2.1, first check), and a zero that cannot be told from a
 clean answer is read as a failure. The trace producer emits no empty trace, so empty arises only from Joern

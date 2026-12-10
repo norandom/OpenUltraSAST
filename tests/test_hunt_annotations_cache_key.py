@@ -5,8 +5,10 @@ import dataclasses
 import hashlib
 import importlib
 import json
+import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -36,7 +38,7 @@ from hunt_annotations_fixtures import (
 
 from openultrasast.cpg import backend as cpg_backend
 from openultrasast.hunt import annotations as module
-from openultrasast.hunt.annotations import commit_export, engine_session, shared
+from openultrasast.hunt.annotations import commit_export, engine_session, import_closure, shared
 from openultrasast.memory import FileStore
 
 
@@ -578,3 +580,153 @@ def test_git_output_that_is_not_utf8_is_no_answer_and_never_an_exception(tmp_pat
     (row,) = _run(monkeypatch, store, root, change, [("app.py", 4)], _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS))
     assert row["provenance.joern.ok"] is True, row
     assert row["provenance.joern.cache"] == "off_no_repository"
+
+
+# Task 4.4 (design.md Amendment 17): the image digest no longer covers this project's own package, so every module of
+# `openultrasast` the Joern path can import is in the key by its bytes ("closure"). The set is the static import
+# closure of the producer's package; these cases check it against modules a survey found on the path, and against one
+# that is clearly not (the MCP server).
+_SURVEYED = (
+    "openultrasast.cpg.artifact",
+    "openultrasast.cpg.capability",
+    "openultrasast.cpg.session",
+    "openultrasast.hunt.producers",
+    "openultrasast.hunt.table",
+    "openultrasast.memory",
+    "openultrasast.model.contracts",
+    "openultrasast.model.dominance",
+    "openultrasast.model.specs",
+    "openultrasast.model.taint",
+    "openultrasast.preprocess",
+    "openultrasast.semantic.cst",
+    "openultrasast.source",
+)
+_UNRELATED = "openultrasast.mcp"
+
+
+@pytest.fixture
+def fresh_closure():
+    """The closure's digests are read once per process: start and end each case with none read."""
+    import_closure.closure_digests.cache_clear()
+    yield
+    import_closure.closure_digests.cache_clear()
+
+
+def _edit_module(tmp_path, monkeypatch, name):
+    """Point the loaded module at a copy with one more line, where the key's module-bytes reader reads it."""
+    owner = importlib.import_module(name)
+    edited = tmp_path / f"{name}.py"
+    edited.write_bytes(Path(owner.__file__).read_bytes() + b"\n# edited: the same module with one more line\n")
+    monkeypatch.setattr(owner, "__file__", str(edited))
+    import_closure.closure_digests.cache_clear()
+
+
+def test_the_closure_holds_the_surveyed_modules_and_not_the_mcp_server():
+    names = import_closure.closure_names()
+    assert names == tuple(sorted(set(names)))
+    assert set(_SURVEYED) <= set(names), sorted(set(_SURVEYED) - set(names))
+    producer = {module.__name__, cpg_backend.__name__, *(f"{module.__name__}.{name}" for name in _PACKAGE_MODULES)}
+    assert producer <= set(names), sorted(producer - set(names))
+    assert _UNRELATED not in names
+    # The instrument: the unrelated module exists and resolves to a file of the package.
+    assert import_closure._module_path(_UNRELATED) == Path(importlib.import_module(_UNRELATED).__file__)
+
+
+@pytest.mark.parametrize("name", _SURVEYED)
+def test_a_changed_module_the_joern_path_imports_is_a_miss(tmp_path, monkeypatch, fresh_closure, name):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path, extra={"copy.py": PY_APP})
+    store = FileStore(tmp_path / "store")
+    first = _stored_then_hit(tmp_path, monkeypatch, store, root, change)
+    _edit_module(tmp_path, monkeypatch, name)
+    engine = _answers()
+    (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations > 0, f"a changed {name} must start the engine"
+    assert second["provenance.joern.ok"] is True, second
+    assert second["provenance.joern.cache"] == "stored"
+    before, after = _key_of(tmp_path, first), _key_of(tmp_path, second)
+    assert [part for part in before if before[part] != after[part]] == ["closure"]
+    assert [each for each in before["closure"] if before["closure"][each] != after["closure"][each]] == [name]
+
+
+def test_a_changed_module_outside_the_closure_is_a_hit(tmp_path, monkeypatch, fresh_closure):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path, extra={"copy.py": PY_APP})
+    store = FileStore(tmp_path / "store")
+    first = _stored_then_hit(tmp_path, monkeypatch, store, root, change)
+    shipped = import_closure._module_bytes(_UNRELATED)
+    _edit_module(tmp_path, monkeypatch, _UNRELATED)
+    # The instrument: the reader the key uses sees the edit.
+    assert import_closure._module_bytes(_UNRELATED) != shipped
+    engine = _answers()
+    (second,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+    assert engine.invocations == 0 and second["provenance.joern.cache"] == "hit", second
+    assert second["provenance.joern.cache_key"] == first["provenance.joern.cache_key"]
+
+
+def test_the_closure_is_read_once_per_process(monkeypatch, fresh_closure):
+    read = []
+    real = import_closure._module_bytes
+    monkeypatch.setattr(import_closure, "_module_bytes", lambda name: read.append(name) or real(name))
+    first = dict(import_closure.closure_digests())
+    assert sorted(read) == list(import_closure.closure_names())
+    assert dict(import_closure.closure_digests()) == first and len(read) == len(first)
+
+
+_PROBE = """
+import json, sys
+{imports}
+before = sorted(name for name in sys.modules if name.split(".")[0] == "openultrasast")
+from openultrasast.hunt.annotations import import_closure
+print(json.dumps({{"before": before, "closure": dict(import_closure.closure_digests())}}))
+"""
+
+
+def _closure_in_a_fresh_process(seed, first):
+    code = _PROBE.format(imports="\n".join(f"import {name}" for name in first))
+    env = {**os.environ, "PYTHONHASHSEED": seed}
+    root = Path(__file__).resolve().parents[1]
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=root, timeout=120)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout.splitlines()[-1])
+
+
+def test_the_closure_is_the_same_in_fresh_processes_whatever_was_imported_first(fresh_closure):
+    # One process imports nothing first; one is the E0 driver's, one the hunt runner's with the MCP server and the CLI.
+    bare = _closure_in_a_fresh_process("1", [])
+    driver = _closure_in_a_fresh_process("2", ["benchmarks.driver.e0"])
+    runner = _closure_in_a_fresh_process("3", ["openultrasast.mcp", "openultrasast.cli", "openultrasast.hunt.runner"])
+    # The instrument: the processes did load different modules of the package before the closure was read.
+    assert bare["before"] == [] and len(set(map(tuple, (bare["before"], driver["before"], runner["before"])))) == 3
+    assert _UNRELATED in runner["before"]
+    assert bare["closure"] == driver["closure"] == runner["closure"] == dict(import_closure.closure_digests())
+
+
+def _parsed_imports(name, path):
+    """Every name a module's import statements name, read by parsing the whole file: the reference for the scan."""
+    package = name if path.name == "__init__.py" else name.rpartition(".")[0]
+    found = set()
+    for node in ast.walk(ast.parse(path.read_bytes())):
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            parts = package.split(".")
+            base = ".".join([*parts[: len(parts) - node.level + 1], *([node.module] if node.module else [])]) if node.level else node.module
+            found.add(base)
+            found.update(f"{base}.{alias.name}" for alias in node.names if alias.name != "*")
+    return found
+
+
+def test_the_import_scan_finds_every_import_parsing_the_whole_file_finds():
+    root = Path(importlib.import_module("openultrasast").__file__).parent
+    paths = sorted(root.rglob("*.py"))
+    # The instrument: the whole package is read, not an empty tree.
+    assert len(paths) > 100
+    for path in paths:
+        parts = ("openultrasast", *path.relative_to(root).with_suffix("").parts)
+        name = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+        scanned, parsed = import_closure._imported_names(name, path), _parsed_imports(name, path)
+        assert parsed <= scanned, (name, sorted(parsed - scanned))
+        # A statement written in a string (a script run elsewhere) is read too: it may only name modules that are
+        # not this project's, so the closure is the one parsing would give.
+        assert not [extra for extra in scanned - parsed if import_closure._module_path(extra)], (name, sorted(scanned - parsed))

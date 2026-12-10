@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
+import string
+import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -14,7 +16,7 @@ from ..preprocess import FileTarget, count_loc, detect_language, detect_tags
 from ..semantic.cfg import ControlContext, FunctionCfg
 from ..semantic.cst import parse_function_nodes
 from ..semantic.facts import load_facts
-from ..semantic.ir import FileIR, FunctionIR, trailing_name
+from ..semantic.ir import CallSite, FileIR, FunctionIR, trailing_name
 from ..semantic.obligations.abstract_domain import (
     Completeness,
     EvidenceRelation,
@@ -34,7 +36,7 @@ from ..semantic.obligations.judgment import aggregate_judgments, judgment_for_pa
 from ..semantic.obligations.operations import Discharge, Operation, find_discharges, find_operations, valid_witness
 from ..semantic.obligations.paths import compose_paths
 from ..semantic.obligations.policy import DEFAULT_POLICY_RELPATH, load_declared_policy
-from ..semantic.obligations.resolution import CallBindings, bind_calls
+from ..semantic.obligations.resolution import CallBindings, CallTargetSet, SymbolId, bind_calls
 from ..semantic.obligations.trace import AbstractTraceState, build_trace
 from ..semantic.obligations.witness import match_witness
 from .producers import Context, _safe_path
@@ -65,6 +67,142 @@ class ProverResult:
     coverage: Coverage
     degradations: tuple[dict[str, Any], ...]
     traces: tuple[dict[str, Any], ...] = ()
+    # For a caller that asks about one location (dspy-driver task 4.4): the path and exact source span of each hop
+    # of each trace, in the order of `traces`; and what the trace producer states for a location without a trace
+    # (design.md Amendment 21): each file the prover could not read into IR, with the reason it counted
+    # (`function` None), and each touched function with a call bound to no single target whose name names a
+    # declaration holding an operation (`call_unresolved`, which no count holds), with the function's first and last
+    # line as the IR has them (`start_line`, `end_line`): a caller identifies the function by its file and lines, not
+    # by its name. Neither changes a verdict, a trace or a count.
+    trace_nodes: tuple[tuple[tuple[str, int, int], ...], ...] = ()
+    location_reasons: tuple[dict[str, Any], ...] = ()
+
+
+def _note(reasons: Counter[str], location_reasons: list[dict[str, Any]], reason: str, path: str) -> None:
+    """Count one reason the prover could not read a file, and keep the file it was counted for."""
+    reasons[reason] += 1
+    location_reasons.append({"path": path, "function": None, "reason": reason})
+
+
+def _call_resolutions(key: tuple[str, str], function: FunctionIR, bindings: CallBindings) -> Iterator[tuple[CallSite, CallTargetSet]]:
+    """Each call of the function with its own resolution: `bind_calls` keeps the calls of one line in order."""
+    by_line: dict[int, list[CallSite]] = {}
+    for call in function.calls:
+        by_line.setdefault(call.line, []).append(call)
+    for line, calls in by_line.items():
+        yield from zip(calls, bindings.resolutions.get((key[0], key[1], line), ()), strict=False)
+
+
+def _exact(target_set: CallTargetSet) -> bool:
+    """A complete resolution to a single target: the only binding a path follows (Reqs 3.3/3.4)."""
+    return not target_set.completeness.reasons and len(target_set.targets) == 1
+
+
+# A language that reads two spellings as one function name, and the key it reads them by: PHP function and method
+# names ignore ASCII case, Python reads identifiers in NFKC. Elsewhere a name is its source text, as the index keys it.
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+_NAME_KEY: dict[str, Callable[[str], str]] = {
+    "php": lambda text: text.translate(_ASCII_LOWER),
+    "python": lambda text: unicodedata.normalize("NFKC", text),
+}
+# A call names declarations of its own file's language only; JavaScript and TypeScript are one.
+_FAMILY = {"typescript": "javascript"}
+
+
+def _called_name(call: CallSite, calls: Sequence[CallSite]) -> str | None:
+    """The name a call is read by: what follows its last member access (`a.b`, `a?.b`), spelled as the symbol index
+    keys a declaration (its source text). None when the IR named a call on a call's result (`f().g()`) after the inner
+    call, one that starts on the same line, carries the same name and ends first: the name is then the inner call's,
+    not the called one's. A name that is no identifier (a computed member, a JavaScript private name, a PHP variable)
+    is kept: no declaration has it.
+    """
+    name = call.name.rsplit(".", 1)[-1].strip()
+    inner = (other for other in calls if other.line == call.line and other.order < call.order and other.name == call.name)
+    return None if call.receiver is None and any(inner) else name
+
+
+@dataclass
+class _Read:
+    """What the prover read of the change, to say which touched function calls an operation it could not follow.
+
+    `functions` and `operations` hold every function of every file the prover read, `irs` those files, `by_name` the
+    change's symbol index by name. The index keyed by a language's reading of a name is built on first use.
+    """
+
+    functions: Mapping[tuple[str, str], FunctionIR]
+    operations: Mapping[tuple[str, str], tuple[Operation, ...]]
+    bindings: CallBindings
+    irs: Mapping[str, tuple[FileIR, str]]
+    by_name: Mapping[str, tuple[SymbolId, ...]]
+    keyed: dict[str, dict[str, list[SymbolId]]] = field(default_factory=dict)
+
+    def family(self, path: str) -> str:
+        language = self.irs[path][0].language
+        return _FAMILY.get(language, language)
+
+    def named_once(self, key: tuple[str, str]) -> bool:
+        """True when no other function of the key's file has its name: the prover reads one function per name."""
+        return sum(function.name == key[1] for function in self.irs[key[0]][0].functions) == 1
+
+    def lines_once(self, key: tuple[str, str]) -> bool:
+        """True when no other function of the key's file starts and ends on the function's lines, which then name it
+        (a one-line function and a callback written on its line share them). The module is not counted: no row asks
+        about it, and a function that is the whole file has its lines."""
+        lines = (self.functions[key].start_line, self.functions[key].end_line)
+        functions = self.irs[key[0]][0].functions
+        return sum((other.start_line, other.end_line) == lines for other in functions if other.name != "<module>") == 1
+
+    def names_operation(self, name: str | None, path: str) -> bool:
+        """True when a declaration of the name, in a file of the calling file's language family, holds an operation."""
+        if name is None:
+            return False
+        language = self.irs[path][0].language
+        key = _NAME_KEY.get(language, str)
+        if language not in self.keyed:
+            self.keyed[language] = {}
+            for declared, symbols in self.by_name.items():
+                self.keyed[language].setdefault(key(declared), []).extend(symbols)
+        return any(
+            self.operations.get((symbol.module, symbol.name)) and self.family(symbol.module) == self.family(path)
+            for symbol in self.keyed[language].get(key(name), ())
+        )
+
+    def calls_unresolved(self, key: tuple[str, str]) -> bool:
+        """True when a call of the function is bound to no single target and its name names a declaration that holds
+        an operation (`names_operation`): a path follows exact bindings only, so no trace runs through that call."""
+        function = self.functions[key]
+        return any(
+            not _exact(target_set) and self.names_operation(_called_name(call, function.calls), key[0])
+            for call, target_set in _call_resolutions(key, function, self.bindings)
+        )
+
+
+def _unresolved_calls(
+    touched: set[tuple[str, str]],
+    functions: Mapping[tuple[str, str], FunctionIR],
+    operations: Mapping[tuple[str, str], tuple[Operation, ...]],
+    bindings: CallBindings,
+    irs: Mapping[str, tuple[FileIR, str]],
+    by_name: Mapping[str, tuple[SymbolId, ...]],
+) -> list[dict[str, Any]]:
+    """A `call_unresolved` record for each touched function whose calls the prover read and left unresolved
+    (`_Read.calls_unresolved`), with its file and its first and last line as the IR has them. A row names a function by
+    its declarator and the IR by its parser, and in JavaScript and TypeScript the two differ, so the trace producer
+    identifies the function by its lines. A function whose name another function of its file shares has none: the
+    prover keys a function by file and name and read only one of them (design.md Amendments 20 and 21). Nor has one
+    whose lines another function shares: they would name two functions."""
+    read = _Read(functions, operations, bindings, irs, by_name)
+    located = [key for key in sorted(touched) if read.named_once(key) and read.lines_once(key) and read.calls_unresolved(key)]
+    return [
+        {
+            "path": path,
+            "function": name,
+            "reason": "call_unresolved",
+            "start_line": functions[path, name].start_line,
+            "end_line": functions[path, name].end_line,
+        }
+        for path, name in located
+    ]
 
 
 def _resolution_bindings(
@@ -238,6 +376,8 @@ def prove_change(
     languages: Counter[str] = Counter()
     frameworks: Counter[str] = Counter()
     degradations: list[dict[str, Any]] = []
+    location_reasons: list[dict[str, Any]] = []
+    trace_nodes: list[tuple[tuple[str, int, int], ...]] = []
     touched: set[tuple[str, str]] = set()
     functions: dict[tuple[str, str], FunctionIR] = {}
     operations: dict[tuple[str, str], tuple[Operation, ...]] = {}
@@ -297,11 +437,11 @@ def prove_change(
                 ),
             )
             if not ir.parse_ok:
-                reasons["language_unsupported" if ir.reason == "language_unsupported" else "parse_failed"] += 1
+                _note(reasons, location_reasons, "language_unsupported" if ir.reason == "language_unsupported" else "parse_failed", path)
                 failed.add(path)
                 return None
             if not facts.for_language(ir.language).operations:
-                reasons["no_facts"] += 1
+                _note(reasons, location_reasons, "no_facts", path)
                 failed.add(path)
                 return None
             irs[path] = ir, text
@@ -367,6 +507,7 @@ def prove_change(
     for node in unreached:
         path = node.rpartition("::")[0]
         reasons["unreached" if path in recognised else "framework_unrecognised"] += 1
+    location_reasons.extend(_unresolved_calls(touched, functions, operations, bindings, irs, ctx.symbol_index.by_name))
     entry_index = {f"{e.path}::{e.function_name}": e for e in entries}
     policy = load_declared_policy(_safe_path(root, DEFAULT_POLICY_RELPATH.as_posix()))
     handler_ends: dict[Operation, int] = {}
@@ -451,6 +592,13 @@ def prove_change(
                     abstract_state=_abstract_state(judgment, op),
                 ).record()
                 traces.append(trace)
+                trace_nodes.append(
+                    tuple(
+                        (path, functions[path, name].start_line, functions[path, name].end_line)
+                        for node, _ in record.hops
+                        for path, _, name in (node.rpartition("::"),)
+                    )
+                )
                 trace_by_op[op] = trace
                 continue
             # Silence from a public premise is not evidence that a check dominated the operation.
@@ -481,6 +629,13 @@ def prove_change(
                 missing=missing,
             ).record()
             traces.append(trace)
+            trace_nodes.append(
+                tuple(
+                    (path, functions[path, name].start_line, functions[path, name].end_line)
+                    for node, _ in record.hops
+                    for path, _, name in (node.rpartition("::"),)
+                )
+            )
             pair_traces[op] = trace
         for finding in result.findings if not judgment_mode else ():
             op = finding.operation
@@ -534,7 +689,14 @@ def prove_change(
         resolution_counts=dict(bindings.counts),
         pair_judgments=pair_counts,
     )
-    return ProverResult(tuple(findings.values()), coverage, tuple(degradations), tuple(traces))
+    return ProverResult(
+        tuple(findings.values()),
+        coverage,
+        tuple(degradations),
+        tuple(traces),
+        trace_nodes=tuple(trace_nodes),
+        location_reasons=tuple(location_reasons),
+    )
 
 
 class _HandlerDominance:

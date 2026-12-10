@@ -35,7 +35,8 @@ _SANITIZED_FLOW = {
 
 
 def test_joern_closed_cause_list_matches_the_design():
-    # design.md, Amendment 3 (maintainer, 2026-12-05): two statements added to the four of "Producer `joern`".
+    # design.md, Amendment 3 (maintainer, 2026-12-05): two statements added to the four of "Producer `joern`";
+    # Amendment 18 (2026-12-08): "engine out of memory" beside "engine timed out" and "engine did not start".
     assert JOERN_CAUSES == (
         "no source-to-sink path",
         "language not supported",
@@ -43,6 +44,7 @@ def test_joern_closed_cause_list_matches_the_design():
         "engine timed out",
         "function not found in graph",
         "source could not be read",
+        "engine out of memory",
     )
 
 
@@ -72,9 +74,17 @@ def test_joern_closed_cause_list_matches_the_design():
         ("source_unreadable: git exited 128: fatal: not a git repository", "source could not be read"),
         ("source_unreadable: OSError: [Errno 13] Permission denied: '/case/app.py'", "source could not be read"),
         ("source_unreadable: the export needs 9000 bytes and /small has 4096 free", "source could not be read"),
+        # The tree-sitter grammar rejected the asked file (Amendment 18; E0's openniw page.tsx).
+        ("source_parse_failed: webpage/app/page.tsx: source parse failed", "source could not be read"),
+        # Memory exhaustion read from the engine's output, its status or the cgroup's OOM-kill count (Amendment 18).
+        ("engine_out_of_memory: java.lang.OutOfMemoryError: Java heap space", "engine out of memory"),
+        ("engine_out_of_memory: Killed", "engine out of memory"),
+        ("engine_out_of_memory", "engine out of memory"),
         # A reason that only resembles one of the new ones keeps the general statement.
         ("dominance_function_unresolved: and more", "engine did not start"),
         ("source_unreadable_elsewhere", "engine did not start"),
+        ("source_parse_failed_elsewhere", "engine did not start"),
+        ("engine_out_of_memory_elsewhere", "engine did not start"),
     ],
 )
 def test_failure_reasons_map_to_the_closed_list(reason, statement):
@@ -196,7 +206,8 @@ def test_the_record_holds_the_instrument_fields(tmp_path, monkeypatch):
     assert row["provenance.joern.reason"] is None
     # Version 2 (task 2.5): the statements of a failure and the subject of a decorator line changed.
     # Version 3 (task 2.8): a repeated method name resolves by Joern's numbered name on the subject's own lines.
-    assert row["provenance.joern.version"] == "3"
+    # Version 4 (task 4.4 part b): engine failures read their real cause; a source the parser rejects is unreadable.
+    assert row["provenance.joern.version"] == "4"
     assert row["provenance.joern.bytes_read"] == len(PY_APP.encode("utf-8"))
     assert row["provenance.joern.image_digest"] == digest
     assert row["provenance.joern.exit_status"] == 0
@@ -247,6 +258,9 @@ def test_the_reason_names_this_rows_failure_not_an_earlier_one(tmp_path, monkeyp
     second = JOERN.compute(root, change, "app.py", 6, ctx)
     assert first["provenance.joern.reason"] == "engine_timeout"
     assert first["feature.joern.flows"] == "engine timed out"
+    # The timed-out question has no exit status of its own, and carries no other call's (task 4.4 part b).
+    assert first["provenance.joern.exit_status"] is None
+    assert second["provenance.joern.exit_status"] == 1
     assert second["provenance.joern.reason"] == "engine_exit_1"
     assert second["feature.joern.flows"] == "engine did not start"
 

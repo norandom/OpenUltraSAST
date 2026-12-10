@@ -6,11 +6,12 @@ the dominance query with the `access_control` spec. It hands the driver either t
 one cause from its closed list (`shared`). The cache around this row is `cache_key` and `cache`.
 
 The reason names the failure that produced the row: the instrument keeps every invocation's
-outcome in order, and a row is failed by the last failed invocation of its own work (the session's
-build for a build failure, this row's two questions otherwise), never by an earlier row's. Any
-outcome other than "ok" among this row's own invocations fails it, even when the backend still
-handed back rows: a graph split into shards answers from the shards that ran, and an answer from
-half a graph is not an answer about the subject.
+outcome in order, and a row's reason and the exit status it reports come from one invocation of its
+own work, the decisive call (`engine_edge._decisive_call`): the session's last start-up call for a
+build failure, this row's own question otherwise, never an earlier row's. Any outcome other than
+"ok" among this row's own invocations fails it, even when the backend still handed back rows: a graph
+split into shards answers from the shards that ran, and an answer from half a graph is not an answer
+about the subject.
 
 Known gaps outside this task, reported rather than papered over:
 
@@ -43,11 +44,15 @@ from .engine_edge import _EngineMeter, _failure_reason
 from .engine_session import _asked_build, _engine_session, _file_in_graph, _row_session
 
 
-def _own_failure(meter: _EngineMeter, since: int) -> str | None:
-    """The reason this row's own invocations failed, or None when every one of them came back "ok"."""
-    if any(outcome != "ok" for outcome in meter.outcomes[since:]):
-        return _failure_reason(meter, since)
-    return None
+def _question_failure(meter: _EngineMeter, since: int, answered: bool) -> str | None:
+    """The reason a question failed, or None when it was answered and every one of its own calls came back "ok".
+
+    Read from the question's own decisive call (`engine_edge._decisive_call`), which also sets the exit status the row
+    reports, so the two come from one call.
+    """
+    if answered and all(outcome == "ok" for outcome in meter.outcomes[since:]):
+        return None
+    return _failure_reason(meter, since, question=True)
 
 
 def _joern(root: Path, change: Change, path: str, line: int, ctx: Context) -> dict[str, object]:
@@ -68,25 +73,41 @@ def _joern(root: Path, change: Change, path: str, line: int, ctx: Context) -> di
         # The engine's own census says the graph never read this file, so no query about it can
         # mean anything; "no path" would read as a clean result over an input nobody opened.
         raise _Absent("source_file_absent_from_graph")
-    asked = asked_subject._asked(path, line, ctx)
-    requests = shared._requests(taint_spec, dominance_spec, asked)
+    asked = _asked_subject(path, line, ctx)
+    requests = shared._requests(taint_spec, dominance_spec, asked, language=language)
     # Dominance first: its context rows are the engine's own account of whether the graph holds the
     # asked subject, and the taint flow query has no such account (`engine_answers`, module docstring).
     since = len(session.meter.outcomes)
     answers = session.result.run("dominance", requests["dominance"])
-    failed = _own_failure(session.meter, since)
-    if answers is None or failed is not None:
-        raise _Absent(failed or _failure_reason(session.meter, since))
+    failed = _question_failure(session.meter, since, answers is not None)
+    if failed is not None:
+        raise _Absent(failed)
     # The graph's name of the subject: Joern's numbered name of a repeated method (`value1` for a setter after
     # its getter), which the taint query needs to answer about it at all (`engine_answers._resolved`).
     dominance, function = _dominance(answers, asked)
-    taint_request = shared._requests(taint_spec, dominance_spec, asked, function)["taint"]
+    taint_request = shared._requests(taint_spec, dominance_spec, asked, function, language=language)["taint"]
     since = len(session.meter.outcomes)
     rows = session.result.run("taint", taint_request)
-    failed = _own_failure(session.meter, since)
-    if rows is None or failed is not None:
-        raise _Absent(failed or _failure_reason(session.meter, since))
+    failed = _question_failure(session.meter, since, rows is not None)
+    if failed is not None:
+        raise _Absent(failed)
     return {"flows": _flows(rows, taint_spec, asked), "dominance": dominance}
+
+
+def _asked_subject(path: str, line: int, ctx: Context) -> asked_subject._Asked:
+    """The asked subject of `path:line`; a source the parser rejects fails the row as "source_parse_failed".
+
+    The subject is read from the source's own ranges, and `source.ranges` raises ValueError when the tree-sitter
+    grammar rejects the text (in E0, valid TSX holding `&&` in JSX text). That is the producer failing to read the
+    source, stated "source could not be read", never "engine did not start" beside a healthy engine. The file is
+    read first, so a path the checkout cannot serve keeps its own failure.
+    """
+    ctx.read(path)
+    try:
+        ctx.ranges(path)
+    except ValueError as error:
+        raise _Absent(f"{shared._SOURCE_PARSE_FAILED}: {error}") from error
+    return asked_subject._asked(path, line, ctx)
 
 
 def _engine_row(root: Path, change: Change, path: str, line: int, ctx: Context) -> dict[str, object]:
@@ -96,7 +117,8 @@ def _engine_row(root: Path, change: Change, path: str, line: int, ctx: Context) 
     records that session's start-up beside its own query seconds, and a row of another language records
     its own session's. The instrument columns are filled from the row's own session (`_row_session`)
     even when the compute failed, because a failed run is exactly the one whose bytes, exit status and
-    times have to be shown; a row no session answered (an unsupported language) shows none.
+    times have to be shown; a row no session answered (an unsupported language) shows none. The exit
+    status of a row the engine failed is its decisive call's, set with its reason (`_failure_reason`).
     """
     result: dict[str, object] = dict.fromkeys(f"feature.joern.{name}" for name in shared.JOERN_COLUMNS)
     reason: str | None = None

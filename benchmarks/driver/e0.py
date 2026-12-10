@@ -9,8 +9,9 @@ never read). No program is built and no model is called. Before the first checko
 
 * an API key in the environment: DEEPSEEK_API_KEY, OPENROUTER_API_KEY, or any variable whose name holds API_KEY, with
   a value (requirement 8.5); an empty one, as docker-compose passes them, is removed and counts as unset;
-* a run outside the stamped image, or one whose OUSAST_ENGINE_IMAGE_DIGEST does not name the image's stamp (design.md,
-  Amendment 8; `python -m benchmarks.driver.image_stamp show` prints the digest to assert);
+* a run outside the stamped image, or one whose OUSAST_ENGINE_IMAGE_DIGEST does not name the image stamp's engine
+  digest (design.md, Amendments 8 and 17; `python -m benchmarks.driver.image_stamp show` prints the digest to assert),
+  or whose package and driver no longer digest to the stamp's code digest, or run from outside them;
 * a set PYTHONPATH, and an engine found outside the stamped roots: `joern`, `joern-parse` or a frontend the backend
   starts for the book's languages (ENGINE_PROGRAMS), found on PATH as the backend finds them, the java Joern's launchers
   start (from JAVA_HOME, else PATH), or JAVA_HOME itself, each resolved through its links (`image_stamp.verify_engine`);
@@ -26,9 +27,14 @@ Each change is checked out as a fresh worktree of its clone under TMPDIR (so the
 computed and written to OUT/rows/<case>.jsonl, and its entry is kept. OUT/e0-record.json and OUT/e0-report.md hold:
 per family and language the vulnerable examples whose annotation covers the labelled function, the causes for the rest
 by recorded reason, whether each access-control example's guard is a decorator, the ordinary examples with an
-annotation, the readiness of each family, producer times with start-up once per engine session, every row's bytes read
-and exit status, the cache states and the rows not stored, the book's digest, the image stamp, and the engine processes
-this run started, so that a second run on the unchanged book shows none and the same annotation digest (5.7).
+annotation, the operation each covering annotation names (Amendment 18), the readiness of each family, beside path
+coverage the ordinary changes that received a flow and, per covered path example, whether its fixing revision still
+receives one (Amendment 19, `e0_fix`: the same change measured at the book's fixing revision, its rows under
+OUT/fix-rows/<case>.jsonl, a side reading that changes no coverage, no exit status and no change's digest), producer times
+with start-up once per engine session, every row's bytes read, exit status and annotation digest, the cache states and
+the rows not stored, the book's digest, the image stamp's engine digest (the Joern cache key's) and code digest (not in
+the key), the engine sessions the run started with the recorded cause of their rows, and the engine processes it
+started. `python -m benchmarks.driver.e0_compare RUN1 RUN2` reads two records: requirement 5.7 for answered rows.
 
 Exit status: 0 when every change was measured; 2 when the run was refused before the first checkout (nothing written);
 3 (NOT_MEASURED_EXIT) when the run went through but at least one change could not be measured (its checkout refused, a
@@ -48,7 +54,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from benchmarks.driver import e0_change, e0_markdown, e0_report, image_stamp
+from benchmarks.driver import e0_change, e0_fix, e0_markdown, e0_report, image_stamp
 from openultrasast.cpg.backend import _FRONTENDS
 from openultrasast.hunt import book
 from openultrasast.hunt.contamination import report_repositories
@@ -170,22 +176,30 @@ def _progress(entry: Mapping[str, Any]) -> str:
     labelled = entry.get("labelled")
     states = f", trace {labelled['trace']['state']}, joern {labelled['joern']['state']}" if labelled else ""
     failure = f", not measured: {entry['failure']}" if "failure" in entry else ""
-    return f"{entry['case_id']}: {len(entry['rows'])} rows{states}{failure}, {sum(entry['times'].values()):.1f} s"
+    # The change's wall seconds: its parts overlap (the rows' time holds the trace's and the engine's), so no sum.
+    return f"{entry['case_id']}: {len(entry['rows'])} rows{states}{failure}, {entry['times']['wall_seconds']:.1f} s"
 
 
 def _measure(
     changes: Sequence[Mapping[str, Any]], clone_by_repo: Mapping[str, Path], store: Path, out: Path, image: str
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """Every change in the book's order, its rows written as it is done; and every process the run started, by program."""
+    """Every change in the book's order, its rows written as it is done, and for a covered path example the check of
+    its fixing revision (`e0_fix`); and every process the run started, by program."""
     producers = with_joern_cache(FileStore(store))
     (out / "rows").mkdir(parents=True, exist_ok=True)
     entries = []
     with e0_change.counting_processes() as counted:
         for change in changes:
-            entry, rows = e0_change.measure_change(change, clone_by_repo[str(change["repo"])], producers, image)
-            FeatureTable(rows).write_jsonl(out / "rows" / f"{_FILE_NAME.sub('_', str(change['case_id']))}.jsonl")
+            clone, name = clone_by_repo[str(change["repo"])], f"{_FILE_NAME.sub('_', str(change['case_id']))}.jsonl"
+            entry, rows = e0_change.measure_change(change, clone, producers, image)
+            FeatureTable(rows).write_jsonl(out / "rows" / name)
             entries.append(entry)
             print(_progress(entry), flush=True)
+            if e0_fix.applies(entry):
+                entry["fix_check"], fix_rows = e0_fix.check(change, clone, producers, image)
+                (out / "fix-rows").mkdir(exist_ok=True)
+                FeatureTable(fix_rows).write_jsonl(out / "fix-rows" / name)
+                print(e0_fix.progress(entry), flush=True)
     return entries, dict(sorted(counted.items()))
 
 
@@ -222,6 +236,8 @@ def run(
             "stamp_digest": stamp["digest"],
             **{name: stamp[name] for name in ("content", "files", "bytes", "build", "roots")},
             "engine": engine_paths,
+            "code_digest": stamp["code_digest"],
+            "code": stamp["code"],
         },
         "api_keys": keys,
         "store": str(store),
@@ -269,7 +285,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     for line in _readiness_lines(record):
         print(line)
+    print(f"ordinary changes that received a flow: {e0_report.ordinary_flow_text(record['summary']['ordinary'])}")
     print(f"engine processes started: {record['engine_processes']['total']}; annotation digest {record['summary']['annotation_digest']}")
+    print(f"engine sessions started: {e0_report.by_cause_text(record['summary']['engine_sessions'])}")
     print(f"the record is {args.out / 'e0-record.json'}, the report {args.out / 'e0-report.md'}")
     if record["exit_status"] != 0:
         unmeasured = record["summary"]["unmeasured_changes"]

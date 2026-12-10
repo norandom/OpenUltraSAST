@@ -126,6 +126,10 @@ class TaintSpec:
     quoted_sanitizers: tuple[str, ...] = ()
     # Checks that make a value safe where they held (see `SanitizerFact.guard`); never in `sanitizers`.
     guards: tuple[str, ...] = ()
+    # The calls that register a function as a web route, `package.Class.method` (see `RouteFact`). The query counts
+    # the parameters of a function the graph shows registered by one of them as sources. Language-wide like
+    # `sources`: what request data is does not depend on the family of the sink it reaches.
+    route_registrars: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -248,6 +252,7 @@ def taint_specs(
     scoped = (facts if facts is not None else load_facts()).for_language(language)
     families = taxonomy if taxonomy is not None else load_families()
     sources = tuple(sorted({pattern for fact in scoped.sources for pattern in fact.patterns}))
+    registrars = tuple(sorted({registrar for fact in scoped.routes for registrar in fact.registrars}))
 
     # A shape qualifier means "this sink is safe in this form", never "this call cleans the value".
     def _is_shape(fact: object) -> bool:
@@ -294,6 +299,7 @@ def taint_specs(
             origin_anchors=tuple(sorted(anchors.get(family_id, ()))),
             quoted_sanitizers=quoted,
             guards=guards,
+            route_registrars=registrars,
         )
         for family_id, calls in sorted(by_family.items())
     }

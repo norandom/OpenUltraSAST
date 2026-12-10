@@ -29,10 +29,13 @@ that render the same bytes ask the same question.
 No request shows our own code that turns a model's text into the stored answer: the program's answer check
 (`program.check`), its tools, how `ask` reads and keeps an answer, and this digest. So the digest also holds the
 digest of each module that decides what is stored (`modules`, `ANSWER_CODE_MODULES`, by the maintainer's word of
-2026-12-07, task 3.4): `hunt/program.py`, `hunter_tools.py` (the package-level module the tools call), `hunt/sampling.py`
-and this module, read from where the interpreter loaded them each time a digest is taken, as `annotations/cache_key.py`
-keys the Joern producer's modules. An edit of any of them voids every stored answer. Reading the stored answers
-(`sampling_vote`, the pages) decides nothing that is stored and is not a part.
+2026-12-07, task 3.4, and Amendment 17): `hunt/program.py`, `hunter_tools.py` (the package-level module the tools call),
+`hunt/sampling.py`, this module, the answer store's module (`hunt/annotations/cache.py`: `answer_key`, `put_answer`,
+`get_answer`), the family list (`model/taxonomy.py`, whose `FAMILY_IDS` the answer check reads) and the source readers
+behind the tools (`preprocess.py` and `source.py`, which `hunter_tools` imports). Their bytes are read once, from where
+the interpreter loaded them, when this module is imported (`_LOADED`), so a source edited during a run cannot key the
+old code's answers under the new code's digest. An edit of any of them voids every stored answer. Reading the stored
+answers (`sampling_vote`, the pages) decides nothing that is stored and is not a part.
 """
 
 from __future__ import annotations
@@ -59,6 +62,10 @@ ANSWER_CODE_MODULES = (
     "openultrasast.hunter_tools",
     "openultrasast.hunt.sampling",
     "openultrasast.hunt.sampling_request",
+    "openultrasast.hunt.annotations.cache",
+    "openultrasast.model.taxonomy",
+    "openultrasast.preprocess",
+    "openultrasast.source",
 )
 
 
@@ -164,9 +171,15 @@ def _adapter(adapter: Any) -> dict[str, Any]:
     return {"class": f"{type(adapter).__module__}.{type(adapter).__qualname__}", "settings": settings}
 
 
-def _module_bytes(name: str) -> bytes:
-    """The bytes of a loaded module's file, read now from where the interpreter loaded it (its `__file__`)."""
+def _read_module(name: str) -> bytes:
+    """The bytes of a module's file, read from where the interpreter loaded it (its `__file__`)."""
     return Path(str(importlib.import_module(name).__file__)).read_bytes()
+
+
+def _module_bytes(name: str) -> bytes:
+    """The bytes of a module of the answer key as they were when this module was imported (`_LOADED`): a source edited
+    during a run (a live mount) would otherwise key the old code's answers under the new code's digest."""
+    return _LOADED[name]
 
 
 def module_digests() -> dict[str, str]:
@@ -209,5 +222,12 @@ def message_request(lm: Any, messages: list[dict[str, str]]) -> dict[str, Any]:
 
 
 def dspy_cache_key(lm: Any, messages: list[dict[str, str]]) -> str:
-    """DSPy's own response-cache key of `lm(messages=messages)` (`execution.py` `_cached`, line 376), for the record."""
+    """DSPy's own response-cache key of `lm(messages=messages)` (`execution.py` `_cached`, line 376), for the record.
+
+    Kept last: `_LOADED` below imports the answer key's modules, and `hunt/sampling.py`, which imports this module,
+    finds every name it takes from here already defined when this module is imported from it."""
     return str(dspy.cache.cache_key(prepare(lm, None, messages, {}).key(lm, False), IGNORED_CACHE_KEYS))
+
+
+# The answer key's module bytes, read once when this module is imported (tasks.md, the 3.4 note).
+_LOADED: dict[str, bytes] = {name: _read_module(name) for name in ANSWER_CODE_MODULES}

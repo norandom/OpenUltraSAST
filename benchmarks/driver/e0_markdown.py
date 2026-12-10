@@ -1,8 +1,11 @@
 """E0's report in Markdown, from the record `e0.run` writes (tasks.md 4.1); the numbers are `e0_report`'s.
 
-The sections, in order: the run's header (book, image, guard, keys, engine processes, exit status), readiness one
-verdict per family with the counts per producer beside it, the vulnerable examples by family and language and one by
-one (which producers cover each), the causes, the ordinary examples, the producer times, the Joern cache, and every row.
+The sections, in order: the run's header (book, image's engine and code digests, guard, keys, engine sessions by cause,
+engine processes, exit status), readiness one verdict per family with the counts per producer beside it and, for path,
+how many covered examples' fixes still flow and how many ordinary changes received a flow (Amendment 19), the
+vulnerable examples by family and language and one by one (which producers cover each, whether the fix still flows),
+the operation each covering annotation names, the causes, the ordinary examples, the producer times (the fixing-
+revision checks among them), the Joern cache, and every row.
 """
 
 from __future__ import annotations
@@ -12,10 +15,15 @@ from typing import Any
 
 from benchmarks.driver.e0_report import (
     FAMILY_PRODUCERS,
+    FIX_UNIT,
     Entry,
+    by_cause_text,
     cause_statement,
     covered_by,
+    fix_cell,
+    ordinary_flow_text,
     reason_code,
+    session_units,
     verdict,
     vulnerable,
 )
@@ -50,11 +58,15 @@ def _header(record: Mapping[str, Any]) -> list[str]:
         "",
         f"- book: {book['digest']} (frozen {book['frozen_at']})",
         f"- changes: {book['changes']}, {book['vulnerable']} vulnerable, {book['ordinary']} ordinary",
-        f"- image stamp: {image['stamp_digest']} ({image['files']} entries, {image['bytes']} bytes under {', '.join(image['roots'])})",
+        f"- image stamp, engine digest (in the Joern cache key): {image['stamp_digest']} ({image['files']} entries, "
+        f"{image['bytes']} bytes under {', '.join(image['roots'])}, without the package)",
+        f"- code digest (the package and the driver, not in the Joern cache key): {image['code_digest']} "
+        f"({image['code']['files']} entries, {image['code']['bytes']} bytes under {', '.join(image['code']['paths'])})",
         f"- engine as the run finds it: {', '.join(f'{name} {path}' for name, path in image['engine'].items())}",
         f"- reserved-repository guard: {record['guard']['reserved_identities_read']} identities read from "
         + ", ".join(f"{count} of {pattern}" for pattern, count in record["guard"]["sources"].items()),
         f"- API keys: {'none set' if not keys['set'] else ', '.join(keys['set'])} (checked: {', '.join(keys['checked'])})",
+        f"- engine sessions started: {by_cause_text(record['summary']['engine_sessions'])}",
         f"- engine processes started: {processes['total']} ({by_program}); every process started: {processes['all']}",
         f"- wall: {record['wall_seconds']:.1f} s; annotation digest: {record['summary']['annotation_digest']}",
         f"- changes not measured: {', '.join(record['summary']['unmeasured_changes']) or 'none'}",
@@ -79,6 +91,11 @@ READINESS_RULE = (
     "source-to-sink flow reaches the labelled function: a Joern answer with a dominance answer and no flow is counted "
     "under dominance only and does not cover. The columns per producer are counts beside the verdict, not verdicts."
 )
+PATH_COVERAGE = (
+    "A covered path example means a route-handler parameter or request accessor reaches a listed file sink in the "
+    'labelled function; it does not say the flow is the defect: see the column "covered, fix still flows" (whether '
+    "the fixing revision still receives a flow) and the count of ordinary changes that received a flow (Amendment 19)."
+)
 
 
 def _held_item(item: Mapping[str, Any], producers: Sequence[str]) -> str:
@@ -91,12 +108,34 @@ def _readiness(summary: Mapping[str, Any]) -> list[str]:
     for family, found in summary["readiness"].items():
         of = found["examples"]
         counts = [f"{found['by_producer'][p]} of {of}" if p in found["by_producer"] else None for p in PRODUCERS]
-        rows.append((family, f"{found['covered']} of {of}", verdict(found), *counts, found.get("dominance_only")))
+        fix = fix_cell(found) if "fix_still_flows" in found else None
+        rows.append((family, f"{found['covered']} of {of}", verdict(found), *counts, found.get("dominance_only"), fix))
         if found["ready"] is not True:
             items = "; ".join(_held_item(item, FAMILY_PRODUCERS[family]) for item in found["not_covered"])
             held.append(f"- {family}: {verdict(found)}, held by {items}")
-    header = ("family", "covered by any annotation", "readiness", *(f"{p} covers" for p in PRODUCERS), "joern dominance only")
-    return ["## Readiness", "", READINESS_RULE, "", *_table(header, rows), *held, ""]
+    header = (
+        "family",
+        "covered by any annotation",
+        "readiness",
+        *(f"{p} covers" for p in PRODUCERS),
+        "joern dominance only",
+        "covered, fix still flows",
+    )
+    plain = summary["ordinary"]
+    present = ", ".join(f"{p} {plain[p]['with_present']} of {plain['examples']}" for p in PRODUCERS)
+    ordinary = [
+        f"Ordinary changes that received a flow (at least one Joern row with a flow): {ordinary_flow_text(plain)}. "
+        f"Ordinary changes with a present annotation: {present}.",
+    ]
+    return ["## Readiness", "", READINESS_RULE, "", *_table(header, rows), *held, "", PATH_COVERAGE, "", *ordinary, ""]
+
+
+def _fix_reading(entry: Entry) -> str | None:
+    fix = entry.get("fix_check")
+    if fix is None:
+        return None
+    reading = str(fix["fix_still_flows"])
+    return f"{reading}: {'; '.join(fix['sinks'])}" if reading == "yes" and fix.get("sinks") else reading
 
 
 def _families(summary: Mapping[str, Any]) -> list[str]:
@@ -134,6 +173,7 @@ def _examples(entries: Sequence[Entry]) -> list[str]:
                 flows,
                 dominance,
                 decorator,
+                _fix_reading(entry),
             )
         )
     header = (
@@ -147,9 +187,29 @@ def _examples(entries: Sequence[Entry]) -> list[str]:
         "flows",
         "dominance answers",
         "guard is a decorator",
+        "fix still flows",
     )
     rule = next((entry["decorators"]["how"] for entry in entries if "decorators" in entry), "")
-    return ["## Vulnerable examples", "", *_table(header, rows), f"Guard is a decorator: {rule}.", ""]
+    fix_rule = next((entry["fix_check"]["how"] for entry in entries if "fix_check" in entry), "")
+    notes = [f"Guard is a decorator: {rule}.", "", f"Fix still flows (covered path examples only): {fix_rule}."]
+    return ["## Vulnerable examples", "", *_table(header, rows), *notes, ""]
+
+
+OPERATIONS_RULE = (
+    "Per vulnerable example and producer, the operation each annotation that covers the labelled function names, so a "
+    "person can read whether it is the vulnerable one (Amendment 18): Joern's dominance operation or flow sink with its "
+    "file and line (for path, only flows cover), the trace's operation with its line and the function of its last hop."
+)
+
+
+def _operations(entries: Sequence[Entry]) -> list[str]:
+    rows: list[tuple[object, ...]] = []
+    for entry in vulnerable(entries):
+        named = entry.get("covering_operations") or {}
+        found = [(entry["case_id"], entry["family"], p, text) for p in PRODUCERS for text in named.get(p, [])]
+        rows += found or [(entry["case_id"], entry["family"], "-", "none covers")]
+    header = ("case", "family", "producer", "operation named")
+    return ["## What the covering annotations name", "", OPERATIONS_RULE, "", *_table(header, rows)]
 
 
 def _causes(summary: Mapping[str, Any]) -> list[str]:
@@ -168,11 +228,13 @@ def _ordinary(summary: Mapping[str, Any]) -> list[str]:
 
 
 def _times(entries: Sequence[Entry]) -> list[str]:
-    names = ("checkout_seconds", "compute_seconds", "trace_seconds", "joern_startup_seconds", "joern_query_seconds")
-    rows = [(entry["case_id"], *(entry["times"][name] for name in names)) for entry in entries]
+    names = ("wall_seconds", "checkout_seconds", "compute_seconds", "trace_seconds", "joern_startup_seconds", "joern_query_seconds")
+    measured = [(str(entry["case_id"]), entry) for entry in entries]
+    measured += [(f"{entry['case_id']} {FIX_UNIT}", entry["fix_check"]) for entry in entries if "fix_check" in entry]
+    rows = [(name, *(part["times"][time] for time in names)) for name, part in measured]
     sessions = [
         (
-            entry["case_id"],
+            name,
             s["build_language"],
             s["rows"],
             s["answered_from_store"],
@@ -181,22 +243,37 @@ def _times(entries: Sequence[Entry]) -> list[str]:
             s["query_seconds"],
             s["exit_statuses"] or "-",
             s["source_bytes"],
+            ", ".join(f"{cause} {count}" for cause, count in s.get("causes", {}).items()) or "-",
         )
         for entry in entries
-        for s in entry["sessions"]
+        for name, s in session_units(entry)
     ]
-    header = ("case", "build language", "rows", "from the store", "started", "start-up s", "query s", "exit", "source bytes")
+    header = (
+        "case",
+        "build language",
+        "rows",
+        "from the store",
+        "started",
+        "start-up s",
+        "query s",
+        "exit",
+        "source bytes",
+        "cause of its rows",
+    )
     lines = ["## Producer times", "", "Start-up once per engine session, apart from the query time (requirement 5.6).", ""]
+    lines += ["The parts of a change overlap (its rows' time holds the trace's and the engine's); its wall time is apart.", ""]
     return [
         *lines,
-        *_table(("case", "checkout s", "rows s", "trace s", "joern start-up s", "joern query s"), rows),
+        *_table(("case", "wall s", "checkout s", "rows s", "trace s", "joern start-up s", "joern query s"), rows),
         *_table(header, sessions),
     ]
 
 
 def _cache(summary: Mapping[str, Any]) -> list[str]:
     rows = list(summary["cache"].items())
-    return ["## Joern cache", "", *_table(("state", "rows"), rows), f"Rows not stored: {summary['rows_not_stored']}.", ""]
+    fix = ", ".join(f"{state} {count}" for state, count in summary.get("fix_check_cache", {}).items()) or "none"
+    lines = [f"Rows not stored: {summary['rows_not_stored']}.", "", f"Rows of the fixing-revision checks, by cache state: {fix}."]
+    return ["## Joern cache", "", *_table(("state", "rows"), rows), *lines, ""]
 
 
 def _rows(entries: Sequence[Entry]) -> list[str]:
@@ -230,6 +307,7 @@ def markdown(record: Mapping[str, Any]) -> str:
         _readiness(summary),
         _families(summary),
         _examples(entries),
+        _operations(entries),
         _causes(summary),
         _ordinary(summary),
         _times(entries),

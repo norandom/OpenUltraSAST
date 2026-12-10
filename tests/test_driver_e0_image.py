@@ -17,7 +17,8 @@ import pytest
 
 IMAGE = "openultrasast:dev"
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MODULES = ("__init__.py", "e0.py", "e0_change.py", "e0_markdown.py", "e0_report.py", "image_stamp.py")
+# Every driver module on disk, so a new one cannot fall outside the in-image check.
+MODULES = tuple(sorted(path.name for path in (REPO_ROOT / "benchmarks" / "driver").glob("*.py")))
 
 
 def _in_image(*arguments: str, env: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
@@ -90,3 +91,31 @@ def test_e0_in_the_image_refuses_an_engine_off_the_stamped_roots(stamp_digest):
     assert java_home.returncode == 2 and "JAVA_HOME" in java_home.stderr
     python_path = _in_image(*run, env=(asserted, "PYTHONPATH=/tmp"))
     assert python_path.returncode == 2 and "PYTHONPATH is set" in python_path.stderr
+
+
+@pytest.mark.docker
+def test_the_image_stamp_keeps_the_package_and_the_driver_out_of_the_engine_digest(stamp_digest):
+    """Amendment 17 in the built image: `show` prints the engine digest, `show --all` both; the code digest's roots are
+    the installed package (its directory, its dist-info, its scripts) and the driver, and none of them is digested in
+    the engine part, which keeps the engine, the JDK and /venv."""
+    shown = _in_image("-m", "benchmarks.driver.image_stamp", "show", "--all")
+    assert shown.returncode == 0, shown.stderr[-2000:]
+    engine, code = shown.stdout.splitlines()
+    assert engine == f"engine {stamp_digest}" and re.fullmatch(r"code [0-9a-f]{64}", code) and code != f"code {stamp_digest}"
+    script = (
+        "import json, openultrasast, benchmarks.driver; from benchmarks.driver import image_stamp as s; "
+        "stamp = s.read_stamp(s.STAMP_PATH); print(json.dumps({'roots': stamp['roots'], 'paths': stamp['code']['paths'], "
+        "'package': openultrasast.__file__, 'driver': benchmarks.driver.__file__}))"
+    )
+    done = _in_image("-c", script)
+    assert done.returncode == 0, done.stderr[-2000:]
+    found = json.loads(done.stdout)
+    assert found["roots"] == ["/opt/joern-cli", "/opt/java/openjdk", "/venv"]
+    paths = found["paths"]
+    assert "/app/benchmarks/driver" in paths
+    assert any(re.fullmatch(r"/venv/lib/python3\.\d+/site-packages/openultrasast", path) for path in paths)
+    assert any(re.fullmatch(r"/venv/lib/python3\.\d+/site-packages/openultrasast-[^/]+\.dist-info", path) for path in paths)
+    assert "/venv/bin/ousast" in paths
+    # The code that runs lies under the stamped code, so `verify_running` admits it.
+    assert any(found["package"].startswith(path + "/") for path in paths)
+    assert found["driver"].startswith("/app/benchmarks/driver/")

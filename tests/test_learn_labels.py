@@ -391,3 +391,4 @@ def test_frameworks_from_manifests_and_plugin_header() -> None:
     assert L.frameworks_from({"requirements.txt": "Django==4.2\nrequests"}) == ("django", "requests")
     assert L.frameworks_from({}, ["<?php\n/*\n * Plugin Name: Shop\n */"]) == ("wordpress",)
     assert L.frameworks_from({"package.json": '{"dependencies": {"express-session": "1"}}'}) == ()
+    assert L.frameworks_from({"requirements.txt": "fastapi==0.115.0"}) == ()

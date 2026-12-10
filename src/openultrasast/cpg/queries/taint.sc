@@ -20,7 +20,9 @@
 //   parameterSources ("true" to treat the labeled function's parameters as untrusted -- see below),
 //   file (optional: restrict sinks to this source file),
 //   callDepth (optional: how many call-graph levels below the labeled method may hold a sink),
-//   boundedSinks (optional: sinks whose danger is a LENGTH, which a dominating bound discharges)
+//   boundedSinks (optional: sinks whose danger is a LENGTH, which a dominating bound discharges),
+//   routeRegistrars (optional: the calls, as `package.Class.method`, that register a function as a web route; the
+//     parameters of a function the graph shows registered by one of them are sources -- see `routeParameterNodes`)
 //
 // `file` is what makes a region with no enclosing function askable at all. Without it such a region sends
 //   function="" and matches every sink in the repository, and the driver attributes that whole answer to
@@ -57,7 +59,8 @@
     contextPaths: String = "",
     requests: String = "",
     requestsFile: String = "",
-    trace: String = ""
+    trace: String = "",
+    routeRegistrars: String = ""
 ) = {
   importCpg(cpgFile)
 
@@ -86,6 +89,8 @@
   val seedsByFile    = scala.collection.mutable.Map.empty[(String, String, String), List[io.shiftleft.codepropertygraph.generated.nodes.CfgNode]]
   val fieldTaintMemo = scala.collection.mutable.Map.empty[(String, String, String, String, String), Boolean]
   val hookKeysMemo   = scala.collection.mutable.Map.empty[(String, String, String), Set[String]]
+  // The full names of the route handlers the graph holds, per registrar list: the same for every request.
+  val routeHandlersMemo = scala.collection.mutable.Map.empty[String, Set[String]]
 
   def rowsFor(
       sourcesS: String,
@@ -109,7 +114,8 @@
       fixedOriginS: String = "",
       originAnchorsS: String = "",
       quotedSanitizersS: String = "",
-      guardsS: String = ""
+      guardsS: String = "",
+      routeRegistrarsS: String = ""
   ): List[ujson.Obj] = {
 
   // Word-boundary matching, never substring. `resolveUrl` contains `resolve`, so a bare-substring sanitizer
@@ -278,6 +284,65 @@
     } else {
       (fileS.isEmpty || m.filename.endsWith(fileS)) && nestedInLabeled(m)
     }
+
+  // ---- route handlers: parameters a web framework fills from the request (dspy-driver, Amendment 18) ----
+  //
+  // A handler's request data often arrives as its PARAMETERS rather than through an accessor the source
+  // patterns name: Flask hands `static_content(group, filename)` the URL's path segments, FastAPI hands
+  // `read_file(name: str)` a path or query value and `create_source(form_data = Depends(parse_form))` the
+  // parsed form. So the parameters of a function the graph shows REGISTERED AS A ROUTE count as sources, and
+  // no other function's do: a helper's parameters carry whatever its caller had, which is why `parameterNodes`
+  // is off unless the caller says the region is an entry point.
+  //
+  // Registered is read from the graph, never guessed from a name. pysrc2cpg lowers
+  //     @router.post("/sources")
+  //     async def create_source(...)
+  // to `create_source = router.post("/sources")(<method ref create_source>)`, and its type recovery resolves the
+  // decorator call to the class the receiver was made from: `fastapi.py:<module>.APIRouter.post` (measured on
+  // Joern 4.0.625, the same for a route defined inside an app factory). `routeRegistrars` names such methods as
+  // `package.Class.method`, from the facts (`[[route]]`); a decorator call matches when it resolved into that
+  // package, any module of it, and to that class and method. A call the frontend could not resolve, or a
+  // `.get(...)` of an object that is no framework's, registers nothing.
+  //
+  // Every parameter of a recognised handler counts. The graph holds no parameter default (`Depends(get_db)`,
+  // `Depends(parse_form)` and `Form(...)` are all absent from it, measured), so an injected service cannot be
+  // told from request data here -- and open-notebook's request data arrives as exactly such a parameter.
+  //
+  // Only when the caller has not already made the region's parameters sources: with `parameterSources` on, the
+  // question is answered as before, with the same rows and the same source kind.
+  val routeRegistrars = split(routeRegistrarsS)
+
+  def dottedName(fullName: String): String = fullName.replace(".py:<module>", "").replace('/', '.')
+
+  def registrarMatches(fullName: String, registrar: String): Boolean = {
+    val name   = dottedName(fullName)
+    val pkg    = registrar.takeWhile(_ != '.')
+    val member = registrar.split("\\.").takeRight(2).mkString(".")
+    name == registrar || (name.startsWith(pkg + ".") && name.endsWith("." + member))
+  }
+
+  def registersRoute(c: io.shiftleft.codepropertygraph.generated.nodes.Call): Boolean =
+    routeRegistrars.exists(r => registrarMatches(c.methodFullName, r))
+
+  // Out through stacked decorators: `@files.route(...)` over `@login_required` is
+  // `files.route(...)(login_required(<method ref>))`. Each step must be the FIRST argument of the call applying a
+  // decorator, so a lambda written inside a decorator's own arguments is never taken for the handler.
+  def registeredAsRoute(node: io.shiftleft.codepropertygraph.generated.nodes.Expression, hops: Int): Boolean =
+    node.argumentIndex == 1 && node.inCall.l.exists { applied =>
+      applied.receiver.isCall.exists(registersRoute) || (hops > 0 && registeredAsRoute(applied, hops - 1))
+    }
+
+  lazy val routeHandlers: Set[String] =
+    routeHandlersMemo.getOrElseUpdate(
+      routeRegistrarsS,
+      if (routeRegistrars.isEmpty) Set.empty
+      else cpg.methodRef.filter(ref => registeredAsRoute(ref, 8)).methodFullName.toSet
+    )
+
+  // Scoped like the sinks (`inScope`): the asked function itself when it is a handler, and a handler nested in it.
+  def routeParameterNodes =
+    if (parameterSources == "true" || routeHandlers.isEmpty) Iterator.empty
+    else cpg.method.fullNameExact(routeHandlers.toSeq: _*).filter(inScope).parameter.filterNot(_.name == "this").iterator
 
   // ---- the field half of the two-stage join (task 5.11) ---------------------------------------------
   //
@@ -1043,7 +1108,8 @@
   lazy val parameterList = parameterNodes.toList
   lazy val fieldList     = fieldSourceNodes.toList
   lazy val hookList      = hookSourceNodes.toList
-  def sourceNodes = frameworkList.iterator ++ parameterList.iterator ++ fieldList.iterator ++ hookList.iterator
+  lazy val routeList     = routeParameterNodes.toList
+  def sourceNodes = frameworkList.iterator ++ parameterList.iterator ++ fieldList.iterator ++ hookList.iterator ++ routeList.iterator
 
   // WHICH KIND of source a flow started from, reported per row so the driver can tell them apart.
   //
@@ -1056,12 +1122,15 @@
   lazy val frameworkIds = frameworkList.map(_.id).toSet
   lazy val fieldIds     = fieldList.map(_.id).toSet
   lazy val hookIds      = hookList.map(_.id).toSet
+  // A route handler's parameter is named apart from a bare parameter: the graph showed the framework fills it.
+  lazy val routeIds     = routeList.map(_.id).toSet
 
   def sourceKindOf(head: Option[io.shiftleft.codepropertygraph.generated.nodes.AstNode]): String =
     head match {
       case Some(node) if frameworkIds.contains(node.id) => "framework"
       case Some(node) if hookIds.contains(node.id)      => "hook"
       case Some(node) if fieldIds.contains(node.id)     => "field"
+      case Some(node) if routeIds.contains(node.id)     => "route"
       case Some(_)                                      => "parameter"
       case None                                         => ""
     }
@@ -1527,7 +1596,8 @@
           field("fixedOrigin"),
           field("originAnchors"),
           field("quotedSanitizers"),
-          field("guards")
+          field("guards"),
+          routeRegistrarsS = if (field("routeRegistrars").nonEmpty) field("routeRegistrars") else routeRegistrars
         ): _*
       )
       println(ujson.write(ujson.Obj("id" -> id, "rows" -> rows, "ms" -> ((System.nanoTime() - started) / 1000000L).toDouble)))
@@ -1540,7 +1610,7 @@
   } else {
     println("---OUSAST-CPG-BEGIN---")
     println(
-      ujson.write(ujson.Arr(rowsFor(sources, sinks, sanitizers, hookCallbacks, dispatchApply, dispatchValue, function, parameterSources, parameterSources, fieldSources, evidenceOnly, file, callDepth, boundedSinks, traceS = trace): _*))
+      ujson.write(ujson.Arr(rowsFor(sources, sinks, sanitizers, hookCallbacks, dispatchApply, dispatchValue, function, parameterSources, parameterSources, fieldSources, evidenceOnly, file, callDepth, boundedSinks, traceS = trace, routeRegistrarsS = routeRegistrars): _*))
     )
   }
   println("---OUSAST-CPG-END---")

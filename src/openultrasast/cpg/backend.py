@@ -127,6 +127,9 @@ MAX_SOURCE_BYTES = 1_000_000
 # The overlay a graph must carry for `reachableByFlows` to be answered from the saved graph rather than
 # recomputed at every load; Joern names it so in `cpg.metaData.overlays`.
 DATAFLOW_OVERLAY = "dataflowOss"
+# The words a refused raw graph leaves in `last_failure`: the overlay step failed and `falls_back_to_raw_graph` is off
+# (`_overlaid`).
+RAW_GRAPH_REFUSED = "the overlay step failed, so the raw graph is not used"
 # Frontends that shell out to a separate interpreter, and the command that proves it can read a file.
 # `php2cpg` drives PHP-Parser through whatever `php` is on PATH, so the frontend is only as good as that
 # interpreter's view of the filesystem -- and a `php` that cannot see the tree does not fail, it produces an
@@ -408,6 +411,10 @@ class JoernBackend:
     queries_dir: Path = field(default_factory=lambda: QUERIES_DIR)
     # Why the last build refused, so the driver can name it instead of reporting a bare `cpg_build_failed`.
     last_failure: str = ""
+    # A failed overlay step keeps the raw graph by default, so a scan degrades rather than losing its graph
+    # (`_apply_overlays`). The dspy-driver producer turns this off: its build ends at the failed step, by name
+    # (`RAW_GRAPH_REFUSED`), and starts nothing more for that graph (`_overlaid`; its design.md, Amendment 18).
+    falls_back_to_raw_graph: bool = True
     execution_budget: ExecutionBudget | None = None
     # M2 11.3: opt-in transport. Off by default, so shipped behaviour stays the disposable
     # invocation this project has measured. A session that cannot answer falls back to it rather
@@ -674,11 +681,23 @@ class JoernBackend:
         if language.lower() in {"javascript", "typescript"}:
             # Use the declared frontend rather than language autodetection. The versioned
             # retention adaptation consumes the explicit include_tests subprocess policy.
-            direct = self._build_with_frontend(root, cpg_path, scratch, language, exclude)
-            if direct is not None:
-                self._apply_overlays(cpg_path, scratch)
-            return direct
+            return self._overlaid(self._build_with_frontend(root, cpg_path, scratch, language, exclude), cpg_path, scratch)
         return self._build_with_parse(parse, root, cpg_path, scratch, language)
+
+    def _overlaid(self, built: tuple[str, ...] | None, cpg_path: Path, scratch: Path) -> tuple[str, ...] | None:
+        """A frontend's graph with Joern's overlays applied: ``built`` (the files it dropped), or ``None`` for no graph.
+
+        A failed overlay step keeps the raw graph unless ``falls_back_to_raw_graph`` is off; then the build ends here,
+        failed by name (``RAW_GRAPH_REFUSED``), so nothing more is started for it: not joern-parse after a sharded
+        build, not a census that would redo the overlays on the raw graph inside the query ceiling. Measured in the
+        first dspy-driver E0 run (2026-12-07): every overlay step that failed did so out of heap, and every census
+        that followed on the raw graph ran into the 300 s ceiling.
+        """
+        if built is None or self._apply_overlays(cpg_path, scratch) or self.falls_back_to_raw_graph:
+            return built
+        self.last_failure = RAW_GRAPH_REFUSED
+        logger.warning("cpg build for %s: %s", cpg_path, RAW_GRAPH_REFUSED)
+        return None
 
     def _build_with_parse(self, parse: str, root: Path, cpg_path: Path, scratch: Path, language: str) -> tuple[str, ...] | None:
         """Build through ``joern-parse``, told the declared language, then through that language's frontend if it fails.
@@ -695,12 +714,8 @@ class JoernBackend:
         completed = self._run(command, timeout=self.build_timeout, cwd=scratch)
         if completed is not None and completed.returncode == 0 and cpg_path.is_file():
             return _unparsed_files(completed)
-        detail = (completed.stderr or completed.stdout or "")[-400:] if completed is not None else "timeout"
-        logger.warning("cpg build failed for %s: %s", root, detail)
-        retried = self._build_with_frontend(root, cpg_path, scratch, language)
-        if retried is not None:
-            self._apply_overlays(cpg_path, scratch)
-        return retried
+        logger.warning("cpg build failed for %s: %s", root, _engine_failure(completed))
+        return self._overlaid(self._build_with_frontend(root, cpg_path, scratch, language), cpg_path, scratch)
 
     def _files_too_large_to_flow(self, root: Path, language: str) -> tuple[str, ...]:
         """Source files over `MAX_SOURCE_BYTES`, relative to the root, in the language the build is about."""
@@ -816,8 +831,30 @@ class JoernBackend:
         its sink in the rest of the tree is invisible, and no merging of results can recover it -- which is
         why the driver reports the split rather than quietly serving a partial answer.
 
-        Returns the CPGs to query and the files that defeated even a shard of their own.
+        Returns the CPGs to query and the files that defeated even a shard of their own. A refused raw graph on any
+        shard (``_overlaid``) ends the whole build at once with no shards, failed by name: no further process is
+        started, so no other shard is built over a graph the caller has said it will not use.
         """
+        defective = self._excluded_from_the_start(root, language, exclude)
+        main = scratch / "cpg.bin"
+        dropped = self._build_with_retries(root, main, scratch, language, exclude=defective)
+        if dropped is None:
+            return (), ()
+        if not dropped:
+            return self._checked_whole_graph(main, root, language, defective)
+
+        # A warning is a symptom, not a verdict. `php2cpg` logs `Failed to process` for files that are
+        # nonetheless in the finished graph -- measured: a build reporting two drops produced a graph holding
+        # both of its files and all 139 methods, the same size as a clean one. Splitting on that evidence is
+        # actively harmful, because shards cannot see each other's flows: it cost a two-file WordPress pair
+        # its CVE. So ask the graph before doing anything drastic to it.
+        if self._graph_is_complete(main, root, language):
+            logger.info("the frontend warned about %d file(s) under %s but the graph holds them all", len(dropped), root)
+            return (main,), ()
+        return self._split_into_shards(root, scratch, language, dropped)
+
+    def _excluded_from_the_start(self, root: Path, language: str, exclude: Sequence[str]) -> tuple[str, ...]:
+        """The files a sharded build leaves out before it starts: the caller's, the miscompiled, the oversized."""
         # Excluded from the start, because one of them costs the entire graph rather than itself.
         # `exclude` is the caller's: the vendored trees the `[[layout]]` facts put out of scope. This seam
         # imports only the standard library, so it is handed the names rather than reading the table.
@@ -839,40 +876,42 @@ class JoernBackend:
                 ", ".join(f"{Path(name).name} ({(root / name).stat().st_size // 1024} KB)" for name in oversized[:5]),
             )
             defective = (*defective, *oversized)
+        return defective
 
-        main = scratch / "cpg.bin"
-        dropped = self._build_with_retries(root, main, scratch, language, exclude=defective)
-        if dropped is None:
+    def _checked_whole_graph(
+        self, main: Path, root: Path, language: str, defective: tuple[str, ...]
+    ) -> tuple[tuple[Path, ...], tuple[str, ...]]:
+        """A build that warned about nothing, checked by its census: the one graph, or none when it cannot answer."""
+        # A build that warned about nothing is exactly the build that needs checking, because a graph
+        # holding nothing arrives with no warnings at all. Silence is the symptom that has no symptom.
+        census = self._graph_census(main, root, language)
+        if census is None:
+            # A graph the census cannot load inside the query timeout cannot answer a taint batch
+            # either; every one would time out and read as "nothing here". Measured: `cpg query census
+            # failed: timeout` was logged as a warning during a build whose every later query then
+            # timed out, and the warning was read as a warning. A build with no usable graph has failed.
+            self.last_failure = "the graph could not answer the census (timeout or no payload), so no query would be answered either"
+            logger.error("cpg build for %s: %s", root, self.last_failure)
             return (), ()
-        if not dropped:
-            # A build that warned about nothing is exactly the build that needs checking, because a graph
-            # holding nothing arrives with no warnings at all. Silence is the symptom that has no symptom.
-            census = self._graph_census(main, root, language)
-            if census is None:
-                # A graph the census cannot load inside the query timeout cannot answer a taint batch
-                # either; every one would time out and read as "nothing here". Measured: `cpg query census
-                # failed: timeout` was logged as a warning during a build whose every later query then
-                # timed out, and the warning was read as a warning. A build with no usable graph has failed.
-                self.last_failure = "the graph could not answer the census (timeout or no payload), so no query would be answered either"
-                logger.error("cpg build for %s: %s", root, self.last_failure)
-                return (), ()
-            if census[0] < census[1] - len(defective):
-                self.last_failure = f"the frontend reported no failures but the graph holds {census[0]} of {census[1]} source files"
-                logger.error("cpg build for %s: %s", root, self.last_failure)
-            return (main,), defective
+        if census[0] < census[1] - len(defective):
+            self.last_failure = f"the frontend reported no failures but the graph holds {census[0]} of {census[1]} source files"
+            logger.error("cpg build for %s: %s", root, self.last_failure)
+        return (main,), defective
 
-        # A warning is a symptom, not a verdict. `php2cpg` logs `Failed to process` for files that are
-        # nonetheless in the finished graph -- measured: a build reporting two drops produced a graph holding
-        # both of its files and all 139 methods, the same size as a clean one. Splitting on that evidence is
-        # actively harmful, because shards cannot see each other's flows: it cost a two-file WordPress pair
-        # its CVE. So ask the graph before doing anything drastic to it.
-        if self._graph_is_complete(main, root, language):
-            logger.info("the frontend warned about %d file(s) under %s but the graph holds them all", len(dropped), root)
-            return (main,), ()
+    def _split_into_shards(
+        self, root: Path, scratch: Path, language: str, dropped: tuple[str, ...]
+    ) -> tuple[tuple[Path, ...], tuple[str, ...]]:
+        """The remainder of the tree without ``dropped``, and ``dropped`` in a shard of its own (the island).
 
+        A refused raw graph on either ends the build here with no shards (``_raw_graph_refused``): the island is not
+        built after a refused remainder, and a refused island does not leave the remainder to answer alone.
+        """
         # Second pass over the same tree, this time telling the frontend to leave the difficult files alone,
         # so the rest of the repository is analysed instead of nothing being analysed.
+        main = scratch / "cpg.bin"
         remainder = self._build_with_retries(root, main, scratch, language, exclude=dropped)
+        if self._raw_graph_refused():
+            return (), ()
         shards: list[Path] = []
         if remainder is not None and main.is_file():
             shards.append(main)
@@ -882,10 +921,16 @@ class JoernBackend:
             return tuple(shards), dropped
         second = scratch / "cpg-excluded.bin"
         still = self._build_with_retries(island, second, scratch, language)
+        if self._raw_graph_refused():
+            return (), ()
         if still is not None and second.is_file():
             shards.append(second)
             return tuple(shards), tuple(still)
         return tuple(shards), dropped
+
+    def _raw_graph_refused(self) -> bool:
+        """Did the last overlay step fail with the raw graph refused (``_overlaid``)? Never with the default fallback."""
+        return not self.falls_back_to_raw_graph and self.last_failure == RAW_GRAPH_REFUSED
 
     def _graph_census(self, cpg_path: Path, root: Path, language: str) -> tuple[int, int] | None:
         """``(files_in_graph, files_expected)``, or ``None`` when the question cannot be asked.
@@ -1048,8 +1093,8 @@ class JoernBackend:
 
         `queries/overlay.sc` is that once: `importCpg`, `save`, and the saved graph replaces the raw one
         under the same path. (`joern-parse --overlaysonly` is the obvious tool and is broken in 4.0.623: joernio/joern#6283.)
-        A failure here is logged and the raw graph kept, so the scan degrades to the old cost rather than
-        losing its graph.
+        A failure here is logged and the raw graph stays at ``cpg_path``; by default the build keeps it, so the scan
+        degrades to the old cost rather than losing its graph (``_overlaid`` decides, ``falls_back_to_raw_graph``).
         """
         # M2 11.4: the overlay is a whole JVM start, 15.8 s in the measured Node runs, and it is the
         # last fixed cost that bypassed the session. `save` writes under the PROCESS working
@@ -1073,8 +1118,7 @@ class JoernBackend:
             completed = self._run(command, timeout=self.build_timeout, cwd=scratch)
             answered = completed is not None and completed.returncode == 0 and extract_payload(completed.stdout or "") is not None
             if not answered:
-                detail = (completed.stderr or completed.stdout or "")[-400:] if completed is not None else "timeout"
-                logger.warning("overlays could not be applied to %s, keeping the raw graph: %s", cpg_path, detail)
+                logger.warning("overlays could not be applied to %s: %s", cpg_path, _engine_failure(completed))
         saved = next((w / cpg_path.name / "cpg.bin" for w in workspaces if (w / cpg_path.name / "cpg.bin").is_file()), None)
         try:
             if not answered or saved is None:
@@ -1091,10 +1135,7 @@ class JoernBackend:
     def _build_with_retries(
         self, root: Path, cpg_path: Path, scratch: Path, language: str, exclude: Sequence[str] = ()
     ) -> tuple[str, ...] | None:
-        outcome = self._build_with_retries_raw(root, cpg_path, scratch, language, exclude)
-        if outcome is not None:
-            self._apply_overlays(cpg_path, scratch)
-        return outcome
+        return self._overlaid(self._build_with_retries_raw(root, cpg_path, scratch, language, exclude), cpg_path, scratch)
 
     def _build_with_retries_raw(
         self, root: Path, cpg_path: Path, scratch: Path, language: str, exclude: Sequence[str] = ()
@@ -1148,8 +1189,7 @@ class JoernBackend:
             command += ["--exclude", name]
         completed = self._run(command, timeout=self.build_timeout, cwd=scratch)
         if completed is None or completed.returncode != 0 or not cpg_path.is_file():
-            detail = (completed.stderr or completed.stdout or "")[-400:] if completed is not None else "timeout"
-            logger.warning("%s also failed for %s: %s", frontend, root, detail)
+            logger.warning("%s also failed for %s: %s", frontend, root, _engine_failure(completed))
             return None
         logger.info("built the cpg for %s with %s after joern-parse failed", root, frontend)
         return _unparsed_files(completed)
@@ -1790,16 +1830,58 @@ def _engine_failure(completed: subprocess.CompletedProcess[str] | None) -> str:
 
     A stack trace's exception is on its FIRST line and its frames follow, so logging only the tail
     reports frames and discards the cause. Four PHP investigations were spent on `cpg batch taint
-    failed: dure1.java:10)`, which is the middle of a frame and says nothing at all.
+    failed: dure1.java:10)`, which is the middle of a frame and says nothing at all. And the first lines are
+    not it either: in the first dspy-driver E0 run they were the JVM banners and the engine's chatter, and the
+    OutOfMemoryError line sat 700 lines above the end. So the line that names the cause is looked for in the
+    whole output (`_cause_line`), and the head of the output is the answer only when no line names one.
     """
     if completed is None:
         return "timeout"
     text = (completed.stderr or completed.stdout or "").strip()
     if not text:
         return f"exit {completed.returncode} with no output"
+    cause = _cause_line(f"{completed.stderr or ''}\n{completed.stdout or ''}")
+    if cause:
+        return cause[:600]
     lines = [line for line in text.splitlines() if line.strip() and not line.strip().startswith("at ")]
     head = " | ".join(lines[:4])[:600]
     return head or text[:300]
+
+
+# The engine's own words for running out of memory, as the first dspy-driver E0 run printed them (2026-12-07), each a
+# whole line of its own: the JVM's `java.lang.OutOfMemoryError` (heap, and any other pool it names), bare, after
+# `Exception in thread "main" ` or after `Caused by: `; the shell's "Killed" for a child the cgroup's OOM killer ended
+# with signal 9; and the script launcher reporting its worker JVM's exit as 137, signal 9's status. Anchored to those
+# forms, so a frontend's warning that echoes source text or a file path naming the error is not one of them.
+_MEMORY_EXHAUSTED = re.compile(
+    r"^(?:Exception in thread \"[^\"]*\" |Caused by: )?java\.lang\.OutOfMemoryError\b"
+    r"|^Killed$"
+    r"|^replpp\.scripting\.ScriptRunner\$: error while invoking \S+: exit code was 137$"
+)
+# A line that names an exception class: `java.lang.RuntimeException: ...`, `Caused by: java.lang.AssertionError`.
+_EXCEPTION_NAMED = re.compile(r"(?:^|[\s:])(?:[a-z_][\w$]*\.)+[A-Z][\w$]*(?:Exception|Error)\b")
+
+
+def _names_memory_exhaustion(line: str) -> bool:
+    """Does this line of engine output say the engine ran out of memory, or was killed for it? (`_MEMORY_EXHAUSTED`)"""
+    return bool(_MEMORY_EXHAUSTED.match(line.strip()))
+
+
+def _cause_line(text: str) -> str:
+    """The first line of an engine's output that names memory exhaustion or a kill; else the first that names an
+    uncaught exception; else the first that names an exception class; ``""`` when none does.
+
+    Read over the whole output, never its head or its tail. A stack frame is never the cause, and neither is a
+    launcher's ``Picked up JAVA_TOOL_OPTIONS`` banner, which echoes the operator's JVM flags (one of which may name
+    ``OutOfMemoryError``).
+    """
+    lines = [line.strip() for line in text.splitlines()]
+    lines = [line for line in lines if line and not line.startswith(("at ", "Picked up "))]
+    for names_cause in (_names_memory_exhaustion, lambda line: line.startswith("Exception in thread"), _EXCEPTION_NAMED.search):
+        found = next((line for line in lines if names_cause(line)), None)
+        if found is not None:
+            return found
+    return ""
 
 
 def _declared_exec_params(source: str) -> frozenset[str]:
