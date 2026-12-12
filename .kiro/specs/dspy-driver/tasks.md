@@ -130,7 +130,7 @@ by a green test.
   - _Requirements: 2.2, 2.3, 2.5, 2.6, 5.5, 5.6_
   - _Design: Amendments 17 to 22_
   - _Depends: 4.3_
-- [ ] 4.5 The pair of E0 runs on the final image; task 4.2 closes on it
+- [x] 4.5 The pair of E0 runs on the final image; task 4.2 closes on it
   - _Requirements: 5.2, 5.4, 5.7_
   - _Depends: 4.6_
 - [x] 4.6 Fail answers that stand on unclean engine work
