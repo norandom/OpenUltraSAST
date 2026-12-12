@@ -1,0 +1,89 @@
+the frontend could not parse 5 file(s) under /scratch/ousast-export-78wavzhe: packages/core/src/v3/sessionStreams/manager.ts, packages/redis-worker/src/fair-queue/tests/raceConditions.test.ts, apps/webapp/app/v3/otlpExporter.server.ts, apps/webapp/app/v3/otlpWorkerPool.server.ts, packages/core/src/v3/inputStreams/manager.ts
+triggerdotdev-trigger.dev-30dec4b7031de737: 1 rows, trace present, joern failed, 1397.4 s
+jssrc2cpg also failed for /scratch/ousast-export-cw_9k0s8: timeout
+triggerdotdev-trigger.dev-ordinary-7b2cff92f10e560c999ee34d6c00d6880c2a5f9f: 1 rows, 1052.8 s
+jssrc2cpg also failed for /scratch/ousast-export-uzipb9tv: timeout
+triggerdotdev-trigger.dev-ordinary-a4a08c449926ad24407f3f03e76fc2e08db9dfb7: 3 rows, 1061.8 s
+<unknown>:19: SyntaxWarning: invalid escape sequence '\W'
+<unknown>:19: SyntaxWarning: invalid escape sequence '\W'
+<unknown>:260: SyntaxWarning: invalid escape sequence '\d'
+<unknown>:260: SyntaxWarning: invalid escape sequence '\d'
+<unknown>:250: SyntaxWarning: invalid escape sequence '\d'
+<unknown>:250: SyntaxWarning: invalid escape sequence '\d'
+mage-ai-mage-ai-c9810ee637c308c0: 1 rows, trace present, joern present, 79.4 s
+<unknown>:20: SyntaxWarning: invalid escape sequence '\W'
+<unknown>:20: SyntaxWarning: invalid escape sequence '\W'
+<unknown>:241: SyntaxWarning: invalid escape sequence '\d'
+<unknown>:241: SyntaxWarning: invalid escape sequence '\d'
+mage-ai-mage-ai-ordinary-03a5ef8fea4b88d8505644ac4802d3ef0a68b82a: 1 rows, 304.8 s
+<unknown>:20: SyntaxWarning: invalid escape sequence '\W'
+<unknown>:20: SyntaxWarning: invalid escape sequence '\W'
+<unknown>:241: SyntaxWarning: invalid escape sequence '\d'
+<unknown>:241: SyntaxWarning: invalid escape sequence '\d'
+mage-ai-mage-ai-ordinary-a8c93b212b5e8560d4a10f6323fe9e64c5dc241a: 3 rows, 308.7 s
+andrea9293-mcp-documentation-server-0913a4303cf82c9a: 1 rows, trace failed, joern empty, 1.1 s
+andrea9293-mcp-documentation-server-ordinary-5c4d84b4f6214400e50991df13e65feaed058605: 1 rows, 1.1 s
+andrea9293-mcp-documentation-server-ordinary-ddf4e1cc3e6ac4477408878fbbe6e4cd6918de8a: 1 rows, 0.7 s
+openniw-jobs-0fc947: 1 rows, trace failed, joern empty, 1.3 s
+openniw-ordinary-35c0e29ef88f676c96de22b9d82ab4f8106f0f12: 4 rows, 47.4 s
+openniw-ordinary-66894ec6e00ac5cabf82ec1ac73f1843cef63ff6: 2 rows, 19.5 s
+cpg query census failed: timeout
+langflow-get-flow-by-id-or-endpoint-name-2c9f498: 1 rows, trace failed, joern failed, 588.4 s
+cpg build failed for /scratch/ousast-export-u1jbpy4j: Exception in thread "main" java.lang.OutOfMemoryError: Java heap space
+overlays could not be applied to /scratch/ousast-cpg-7wyj4i6u/cpg.bin: java.lang.OutOfMemoryError: Java heap space
+cpg build for /scratch/ousast-cpg-7wyj4i6u/cpg.bin: the overlay step failed, so the raw graph is not used
+langflow-ordinary-42fe47d1a45d607d1bcc334837d8231723170f08: 2 rows, 1093.2 s
+langflow-ordinary-01d0d04d74a808598d9eb8f49eef726357c1ee34: 2 rows, 116.3 s
+lfnovo-open-notebook-create-source-1a35240e: 1 rows, trace failed, joern empty, 10.1 s
+lfnovo-open-notebook-ordinary-f0ca1382b7dc4d1ebeb769d5f4ba12bda403eb42: 4 rows, 13.2 s
+the frontend could not parse 1 file(s) under /scratch/ousast-export-mm67kisc: frontend/src/lib/utils/source-references.tsx
+lfnovo-open-notebook-ordinary-c439586afbb3b0fe6813b68f055607f313654b4d: 2 rows, 138.0 s
+hkuds-vibe-trading-16a24d8276343ff1: 1 rows, trace failed, joern empty, 17.0 s
+cpg build failed for /scratch/ousast-export-10e8e79w: Exception in thread "main" java.lang.OutOfMemoryError: Java heap space
+overlays could not be applied to /scratch/ousast-cpg-3ayb_846/cpg.bin: java.lang.OutOfMemoryError: Java heap space
+cpg build for /scratch/ousast-cpg-3ayb_846/cpg.bin: the overlay step failed, so the raw graph is not used
+hkuds-vibe-trading-ordinary-dce4eecd1d0ddc4f2f010f7acb0e03392cea6479: 3 rows, 928.9 s
+cpg build failed for /scratch/ousast-export-263eed8y: Exception in thread "main" java.lang.OutOfMemoryError: Java heap space
+overlays could not be applied to /scratch/ousast-cpg-o1_h9ky8/cpg.bin: java.lang.OutOfMemoryError: Java heap space
+cpg build for /scratch/ousast-cpg-o1_h9ky8/cpg.bin: the overlay step failed, so the raw graph is not used
+hkuds-vibe-trading-ordinary-9e4be3bf3df633808e41802ac1f0506ff99b9168: 2 rows, 901.7 s
+<unknown>:141: SyntaxWarning: invalid escape sequence '\d'
+<unknown>:141: SyntaxWarning: invalid escape sequence '\d'
+<unknown>:530: SyntaxWarning: invalid escape sequence '\['
+<unknown>:606: SyntaxWarning: invalid escape sequence '\s'
+<unknown>:530: SyntaxWarning: invalid escape sequence '\['
+<unknown>:606: SyntaxWarning: invalid escape sequence '\s'
+<unknown>:23: SyntaxWarning: invalid escape sequence '\['
+<unknown>:23: SyntaxWarning: invalid escape sequence '\['
+changedetectionio-static-content-9d38b45: 2 rows, trace failed, joern present, 10.7 s
+<unknown>:141: SyntaxWarning: invalid escape sequence '\d'
+<unknown>:141: SyntaxWarning: invalid escape sequence '\d'
+<unknown>:530: SyntaxWarning: invalid escape sequence '\['
+<unknown>:606: SyntaxWarning: invalid escape sequence '\s'
+<unknown>:530: SyntaxWarning: invalid escape sequence '\['
+<unknown>:606: SyntaxWarning: invalid escape sequence '\s'
+<unknown>:23: SyntaxWarning: invalid escape sequence '\['
+<unknown>:23: SyntaxWarning: invalid escape sequence '\['
+changedetectionio-static-content-9d38b45 (fixing revision): fix still flows yes, 10.9 s
+<unknown>:922: SyntaxWarning: invalid escape sequence '\s'
+<unknown>:922: SyntaxWarning: invalid escape sequence '\s'
+<unknown>:23: SyntaxWarning: invalid escape sequence '\['
+<unknown>:23: SyntaxWarning: invalid escape sequence '\['
+changedetectionio-ordinary-e6a023a56c8712d42e7125f956147421ee3a1000: 5 rows, 19.3 s
+<unknown>:922: SyntaxWarning: invalid escape sequence '\s'
+<unknown>:922: SyntaxWarning: invalid escape sequence '\s'
+<unknown>:23: SyntaxWarning: invalid escape sequence '\['
+<unknown>:23: SyntaxWarning: invalid escape sequence '\['
+changedetectionio-ordinary-387ebbaf2516df69740c7e3e9eedbca7c62a20bb: 2 rows, 19.3 s
+tiny-scientist-review-paper-7fd4287: 1 rows, trace failed, joern empty, 3.1 s
+tiny-scientist-ordinary-ce3e036c3caafa657b0c014e06fe1215ed44b145: 3 rows, 3.7 s
+tiny-scientist-ordinary-2ec90d3b19c448a060c79efa0e2e8a06317e2bf8: 7 rows, 7.6 s
+openhop-filepath-c8190fb: 1 rows, trace failed, joern empty, 2.5 s
+openhop-ordinary-c502a9ec698eeb2c4b57b66ee2c8c6b007f6cebe: 1 rows, 2.4 s
+openhop-ordinary-e01f7e73731521bbeb3f3302bbb73f8fe351d2ad: 2 rows, 2.4 s
+access_control: 2 of 5 covered by any annotation (trace 2, joern 1); not ready
+path: 1 of 5 covered by any annotation (joern 1, dominance only 0, fix still flows 1 of 1); not ready
+ordinary changes that received a flow: 0 of 20
+engine processes started: 35; annotation digest b471b388b9210f1a1a8a05bcebfbc010c1f59f2d0d16e2a0d7db670f62dc3ebd
+engine sessions started: 9, by the recorded cause of their rows: engine_out_of_memory 3, engine_timeout 3, graph_incomplete 2, source_parse_failed 1
+the record is /out/e0-record.json, the report /out/e0-report.md
