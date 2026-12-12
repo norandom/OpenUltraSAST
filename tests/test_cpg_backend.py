@@ -1678,6 +1678,48 @@ def test_by_default_a_php_shard_whose_overlay_step_failed_keeps_its_raw_graph(
         result.cleanup()
 
 
+def test_a_php_remainder_that_writes_no_graph_never_opens_the_whole_tree_graph(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An exit-0 frontend owns no graph unless that invocation wrote one.
+
+    The whole-tree graph and the remainder share ``cpg.bin``.  Before task 4.8, a remainder invocation
+    that wrote nothing found the whole-tree graph still there, passed it to the remainder overlay, and
+    returned it as the remainder shard.
+    """
+    from openultrasast.cpg.backend import BEGIN, END, JoernBackend
+
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}" if name != "php" else None)
+    (tmp_path / "a.php").write_text("<?php function a($x) { return $x; }\n")
+    (tmp_path / "b.php").write_text("<?php function b($y) { return $y; }\n")
+    overlay_inputs: list[str] = []
+
+    def runner(command, **kwargs):  # type: ignore[no-untyped-def]
+        parts = [str(part) for part in command]
+        if _is_overlay(parts):
+            graph = Path(next(part for part in parts if part.startswith("cpgFile=")).split("=", 1)[1])
+            overlay_inputs.append(graph.read_text())
+            return _overlaid(parts, kwargs.get("cwd"))
+        if "-r" in parts:
+            return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
+        if "--script" in parts:
+            census = f'{BEGIN}\n{{"files": "1", "methods": "1"}}\n{END}\n'
+            return subprocess.CompletedProcess(args=command, returncode=0, stdout=census, stderr="")
+        whole_tree = "--exclude" not in parts and not any("excluded-root" in part for part in parts)
+        remainder = "--exclude" in parts
+        if not remainder:
+            output = Path(parts[parts.index("-o") + 1])
+            output.write_text("whole-tree" if whole_tree else "island")
+        warning = "WARN AstCreationPass Failed to process 'b.php'\n" if whole_tree else ""
+        return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr=warning)
+
+    backend = JoernBackend(runner=runner)
+    result = backend.build(tmp_path, language="php")
+
+    assert result is None, "a sharded build cannot answer after its remainder produced no graph"
+    assert overlay_inputs == ["whole-tree"], "the remainder must not overlay the preceding whole-tree graph"
+    assert backend.last_failure == "", "the existing engine_failure cause is not renamed"
+
+
 # The engine's own lines for memory exhaustion in the E0 logs and replays (2026-12-07; `engine-replays/` and `run1.log`
 # beside the E0 record): each on a line of its own, never inside another line. Below them, lines that only mention the
 # words: a frontend's warning echoing source text, a file named after the error, a launcher's exit code other than 137.

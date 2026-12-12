@@ -890,6 +890,36 @@ class _AnsweringShards(_PhpShards):
         return super().__call__(command, **kwargs)
 
 
+class _MissingRemainderGraph(_AnsweringShards):
+    """The remainder frontend exits zero but writes nothing; the island and every question answer normally."""
+
+    def __call__(self, command, **kwargs):
+        parts = [str(part) for part in command]
+        if parts[0].endswith("php2cpg") and "--exclude" in parts:
+            self.called.append("php2cpg")
+            return subprocess.CompletedProcess(command, 0, "", "")
+        return super().__call__(command, **kwargs)
+
+
+def test_a_php_row_over_a_missing_remainder_graph_stays_failed_and_not_stored(tmp_path, monkeypatch):
+    """The backend refuses the incomplete session, which cannot become a stored answer."""
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path, text=_A_PHP, name="a.php", extra={"b.php": _B_PHP})
+    _frontends_on_path(tmp_path, monkeypatch, ("joern", "joern-parse", "php2cpg"))
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    store = FileStore(tmp_path / "store")
+    engine = _MissingRemainderGraph({})
+    monkeypatch.setattr(engine_edge, "_engine_call", engine)
+
+    row = module.joern_producer(store).compute(root, change, "b.php", 2, Context(root, change))
+
+    assert engine.called == [*_WHOLE_TREE, "php2cpg"], "the missing remainder starts no overlay or island build"
+    assert row["provenance.joern.ok"] is False, row
+    assert row["provenance.joern.reason"] == "engine_failure"
+    assert row["provenance.joern.cache"] == "not_stored"
+    assert store.blob_names(module.JOERN_CACHE_PREFIX) == []
+
+
 _TS_MAIN = 'export function main(req: any, res: any): void {\n  res.send("x");\n}\n'
 _TS_CENSUS = {**_PHP_CENSUS, "file_names": ["main.ts"]}
 _PY_CENSUS = {**_PHP_CENSUS, "file_names": ["app.py"]}
@@ -918,7 +948,7 @@ _BUILD_PATHS = {
         ("joern", "joern-parse", "php2cpg"),
         lambda: _AnsweringShards({}),
         _shard_steps,
-        109,
+        91,
     ),
 }
 

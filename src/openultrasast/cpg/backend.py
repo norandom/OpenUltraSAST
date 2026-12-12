@@ -427,6 +427,7 @@ class JoernBackend:
     _cancel_deadline: float | None = field(default=None, init=False, repr=False)
     _session: EngineSession | None = field(default=None, init=False, repr=False)
     _defined: set[str] = field(default_factory=set, init=False, repr=False)
+    _frontend_output_missing: bool = field(default=False, init=False, repr=False)
     # Declared `@main def exec(...)` parameter names per shipped script, parsed once. See `_declared_params`.
     _script_params: dict[str, frozenset[str]] = field(default_factory=dict, init=False, repr=False)
 
@@ -597,6 +598,7 @@ class JoernBackend:
         codebase and what a 637-file WordPress plugin needed. With no ``language`` joern-parse picks the frontend
         by the tree's majority language, as it always did.
         """
+        self._frontend_output_missing = False
         parse = shutil.which("joern-parse")
         if parse is None and os.environ.get("OPENULTRASAST_JOERN_PROBE", "").strip().lower() not in {"1", "on", "true", "yes"}:
             return None
@@ -630,7 +632,7 @@ class JoernBackend:
         if language.lower() in _PREFER_FRONTEND:
             self.last_failure = ""
             shards, unparsed = self._build_sharded(root, scratch, language, exclude=exclude)
-            if shards or self.last_failure:
+            if shards or self.last_failure or self._frontend_output_missing:
                 return self._sharded_result(root, shards, unparsed, dispose)
             # No graph and no named failure: the build goes on through joern-parse, told the declared language.
         built = self._build_one_graph(parse or "joern-parse", root, cpg_path, scratch, language, exclude)
@@ -709,6 +711,8 @@ class JoernBackend:
         if declared is None:
             self.last_failure = f"joern-parse has no frontend named for the declared language {language!r}, so no graph is built for it"
             logger.error("cpg build refused for %s: %s", root, self.last_failure)
+            return None
+        if not self._fresh_graph_target(cpg_path):
             return None
         command = [parse, self._heap_flag(), str(root), *declared, "--output", str(cpg_path)]
         completed = self._run(command, timeout=self.build_timeout, cwd=scratch)
@@ -910,6 +914,8 @@ class JoernBackend:
         # so the rest of the repository is analysed instead of nothing being analysed.
         main = scratch / "cpg.bin"
         remainder = self._build_with_retries(root, main, scratch, language, exclude=dropped)
+        if self._frontend_output_missing:
+            return (), ()
         if self._raw_graph_refused():
             return (), ()
         shards: list[Path] = []
@@ -921,6 +927,8 @@ class JoernBackend:
             return tuple(shards), dropped
         second = scratch / "cpg-excluded.bin"
         still = self._build_with_retries(island, second, scratch, language)
+        if self._frontend_output_missing:
+            return (), ()
         if self._raw_graph_refused():
             return (), ()
         if still is not None and second.is_file():
@@ -1145,7 +1153,8 @@ class JoernBackend:
         Retrying is only sound because the failure is INTERMITTENT and the frontend says when it happened.
         Retrying a silent failure would be superstition; retrying a reported one is just using the report.
         The loop stops at the first clean build, and returns the last attempt's dropped files rather than
-        pretending a partial graph is a whole one.
+        pretending a partial graph is a whole one. If a later attempt writes no graph, the build fails;
+        it cannot fall back to a graph owned by an earlier invocation.
 
         ``None`` means there was nothing to build with, so the caller falls back to ``joern-parse``.
         """
@@ -1154,7 +1163,7 @@ class JoernBackend:
             self._checkpoint()
             unparsed = self._build_with_frontend(root, cpg_path, scratch, language, exclude)
             if unparsed is None:
-                return best  # the frontend is missing or failed outright; keep any earlier partial build
+                return None
             if not unparsed:
                 return ()
             best = unparsed
@@ -1175,7 +1184,8 @@ class JoernBackend:
         Returns the files the frontend dropped -- possibly none -- or ``None`` when there is nothing to retry
         with or the retry failed too. An empty tuple and ``None`` are different answers here for the same
         reason they are everywhere else in this module: one means "built, and complete", the other means
-        "could not build".
+        "could not build". The output target is cleared first, so its existence proves this invocation
+        produced the graph.
         """
         frontend = _FRONTENDS.get(language.lower())
         if not frontend:
@@ -1184,15 +1194,31 @@ class JoernBackend:
         if binary is None:
             logger.warning("no frontend %s on PATH to retry the build for %s", frontend, root)
             return None
+        if not self._fresh_graph_target(cpg_path):
+            return None
         command = [binary, self._heap_flag(), str(root), "-o", str(cpg_path)]
         for name in exclude:
             command += ["--exclude", name]
         completed = self._run(command, timeout=self.build_timeout, cwd=scratch)
         if completed is None or completed.returncode != 0 or not cpg_path.is_file():
+            if completed is not None and completed.returncode == 0 and not cpg_path.is_file():
+                self._frontend_output_missing = True
             logger.warning("%s also failed for %s: %s", frontend, root, _engine_failure(completed))
             return None
         logger.info("built the cpg for %s with %s after joern-parse failed", root, frontend)
         return _unparsed_files(completed)
+
+    def _fresh_graph_target(self, cpg_path: Path) -> bool:
+        """Remove another invocation's graph before a frontend is allowed to claim this target."""
+        self._frontend_output_missing = False
+        try:
+            cpg_path.unlink(missing_ok=True)
+        except OSError as error:
+            self._frontend_output_missing = True
+            self.last_failure = f"could not clear the graph target before the frontend ran: {error}"
+            logger.warning("cpg build for %s: %s", cpg_path, self.last_failure)
+            return False
+        return True
 
     def query_batch(self, cpg_path: Path, query: str, requests: Mapping[str, Mapping[str, object]]) -> dict[str, list[object]] | None:
         """Answer many requests, as one invocation where that works and in parts where it does not.

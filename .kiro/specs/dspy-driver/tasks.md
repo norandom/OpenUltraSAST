@@ -154,6 +154,16 @@ by a green test.
   - _Design: Amendments 18 and 20_
   - _Boundary: hunt/annotations/engine_row.py, hunt/annotations/shared.py, tests/test_hunt_annotations_joern.py_
   - _Depends: 4.6_
+- [x] 4.8 Refuse a PHP shard that produced no fresh graph
+  - Every whole-tree, selected-file or remainder frontend invocation must produce the graph consumed by
+    its own overlay; an exit-0 remainder that writes no graph never reuses or overlays an earlier
+    whole-tree graph
+  - Done when a test first proves that a missing remainder output opens the prior graph, then proves no
+    overlay or successful build uses it and the resulting failed annotation remains `not_stored`
+  - _Requirements: 2.3, 2.4, 2.5_
+  - _Design: Amendments 18 and 23_
+  - _Boundary: cpg/backend.py, tests/test_cpg_backend.py, tests/test_hunt_annotations_failures.py_
+  - _Depends: 4.7_
 
 - [ ] 5. E1, the baseline
 - [ ] 5.1 The E1 manifest and its refusals
