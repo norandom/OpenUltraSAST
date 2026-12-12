@@ -1,0 +1,4021 @@
+{
+  "api_keys": {
+    "checked": [
+      "DEEPSEEK_API_KEY",
+      "OPENROUTER_API_KEY"
+    ],
+    "removed_empty": [],
+    "set": []
+  },
+  "book": {
+    "changes": 30,
+    "digest": "a1960d395316e50eba6d5ded5521150e191da407922ef27da03a98e749b5c823",
+    "frozen_at": "2026-12-03",
+    "manifest": "book.toml",
+    "ordinary": 20,
+    "vulnerable": 10
+  },
+  "changes": [
+    {
+      "annotation_digest": "ef300819036681f57fb178661b86db9826d391b260321fcb8fc5bf1671c6de33",
+      "base": "6997aeb05e27d2db47f9eda01fdc8a17c81a1ae0",
+      "case_id": "triggerdotdev-trigger.dev-30dec4b7031de737",
+      "covering_operations": {
+        "joern": [],
+        "trace": [
+          "operation privileged_action remix-handler line 12 (last hop action)"
+        ]
+      },
+      "decorators": {
+        "decorators_at_fix": [],
+        "decorators_at_head": [],
+        "guard_is_decorator": "no",
+        "how": "the decorators written above the labelled function at the vulnerable head and at the fixing revision, read with the parser that gives the Joern producer its decorator lines (asked_subject._decorators_above); the guard is a decorator when the fix adds, removes or changes a decorator of the function, and it is not when the fix leaves them as they are"
+      },
+      "family": "access_control",
+      "head": "cc748422d8188833948035281cc50ef4f7ab77e2",
+      "kind": "vulnerability",
+      "labelled": {
+        "joern": {
+          "covered": false,
+          "reason": "graph_incomplete: frontend dropped 5 source files",
+          "state": "failed",
+          "statement": "engine work degraded"
+        },
+        "trace": {
+          "covered": true,
+          "reason": null,
+          "state": "present",
+          "statement": null
+        }
+      },
+      "language": "typescript",
+      "repo": "triggerdotdev/trigger.dev",
+      "rows": [
+        {
+          "build_language": "javascript",
+          "function": "action",
+          "joern": {
+            "annotation_digest": "96b98cf350ab611e9b978c453c2d44f5b22304c91d52192b60821c7f0cbfd306",
+            "bytes_read": 23216187,
+            "cache": "not_stored",
+            "cache_key": "8d9be66ef17cc0197682374c2b49e14ffe2bb5ce1abf1f39cd70d1c775133bc3",
+            "dominance": 0,
+            "exit_status": 0,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 514.702,
+            "reason": "graph_incomplete: frontend dropped 5 source files",
+            "startup_seconds": 785.094,
+            "state": "failed",
+            "statement": "engine work degraded",
+            "version": "5"
+          },
+          "label": 1,
+          "line": 12,
+          "path": "apps/webapp/app/routes/api.v1.deployments.$deploymentId.cancel.ts",
+          "trace": {
+            "annotation_digest": "5109d062e5c0774741bbd4c9f56a61a9c5fe3326e91819cd9289d3bf0fa300fb",
+            "bytes_read": 323404,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 60.344890281092376,
+            "state": "present",
+            "statement": null,
+            "traces": 1,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 0,
+          "build_language": "javascript",
+          "causes": {
+            "graph_incomplete": 1
+          },
+          "exit_statuses": [
+            0
+          ],
+          "query_seconds": 514.702,
+          "rows": 1,
+          "source_bytes": 23216187,
+          "started": true,
+          "startup_seconds": 785.094
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.515,
+        "compute_seconds": 1396.471,
+        "joern_query_seconds": 514.702,
+        "joern_startup_seconds": 785.094,
+        "trace_seconds": 60.345,
+        "wall_seconds": 1397.417
+      }
+    },
+    {
+      "annotation_digest": "748735b20daa8c6864a30d815b50d9f394895d2873641296460548a2b846b689",
+      "base": "269242428c7abac12ecd83d0923e06682d58b512",
+      "case_id": "triggerdotdev-trigger.dev-ordinary-7b2cff92f10e560c999ee34d6c00d6880c2a5f9f",
+      "head": "7b2cff92f10e560c999ee34d6c00d6880c2a5f9f",
+      "kind": "ordinary",
+      "repo": "triggerdotdev/trigger.dev",
+      "rows": [
+        {
+          "build_language": "javascript",
+          "function": "timeFilterFromTo",
+          "joern": {
+            "annotation_digest": "3e1f06f0d6f501fda4fa1f021675be842f71d3eee64079a43391c3218a392b64",
+            "bytes_read": 0,
+            "cache": "not_stored",
+            "cache_key": "704dd4b6b0461e51cdc98beb4c49833992dc8d7f78b50bf1ef0f11fc86aaa81e",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 0.0,
+            "reason": "engine_timeout",
+            "startup_seconds": 900.426,
+            "state": "failed",
+            "statement": "engine timed out",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 219,
+          "path": "apps/webapp/app/components/runs/v3/SharedFilters.tsx",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 35308,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 86.65314678801224,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 0,
+          "build_language": "javascript",
+          "causes": {
+            "engine_timeout": 1
+          },
+          "exit_statuses": [],
+          "query_seconds": 0.0,
+          "rows": 1,
+          "source_bytes": 0,
+          "started": true,
+          "startup_seconds": 900.426
+        }
+      ],
+      "times": {
+        "checkout_seconds": 1.131,
+        "compute_seconds": 1051.211,
+        "joern_query_seconds": 0.0,
+        "joern_startup_seconds": 900.426,
+        "trace_seconds": 86.653,
+        "wall_seconds": 1052.832
+      }
+    },
+    {
+      "annotation_digest": "650381bc4ebfbda26133e2edf21f0e2059cdb7c829b0423ce8ec35d3988f4d85",
+      "base": "0b2da255ad6797ca0be6ea118520feac04f34b45",
+      "case_id": "triggerdotdev-trigger.dev-ordinary-a4a08c449926ad24407f3f03e76fc2e08db9dfb7",
+      "head": "a4a08c449926ad24407f3f03e76fc2e08db9dfb7",
+      "kind": "ordinary",
+      "repo": "triggerdotdev/trigger.dev",
+      "rows": [
+        {
+          "build_language": "javascript",
+          "function": "BackgroundWrapper",
+          "joern": {
+            "annotation_digest": "3e1f06f0d6f501fda4fa1f021675be842f71d3eee64079a43391c3218a392b64",
+            "bytes_read": 0,
+            "cache": "not_stored",
+            "cache_key": "f2f27eaa26fca8449e1b362017f98718e37ae7eb26bb6c460b96e2cdf5f269bb",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 0.0,
+            "reason": "engine_timeout",
+            "startup_seconds": 900.435,
+            "state": "failed",
+            "statement": "engine timed out",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 34,
+          "path": "apps/webapp/app/components/BackgroundWrapper.tsx",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 3171,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 90.0390132619068,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "javascript",
+          "function": "ChoosePlanPage",
+          "joern": {
+            "annotation_digest": "3e1f06f0d6f501fda4fa1f021675be842f71d3eee64079a43391c3218a392b64",
+            "bytes_read": 0,
+            "cache": "not_stored",
+            "cache_key": "e8f3818f454ef98d1b6bd53311e6dca2befdf0936527dcbb46bfcd3fd87890ca",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 0.0,
+            "reason": "engine_timeout",
+            "startup_seconds": 900.435,
+            "state": "failed",
+            "statement": "engine timed out",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 72,
+          "path": "apps/webapp/app/routes/_app.orgs.$organizationSlug_.select-plan/route.tsx",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 4052,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 0.0005192048847675323,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "javascript",
+          "function": "FreeCardStepPage",
+          "joern": {
+            "annotation_digest": "3e1f06f0d6f501fda4fa1f021675be842f71d3eee64079a43391c3218a392b64",
+            "bytes_read": 0,
+            "cache": "not_stored",
+            "cache_key": "318fbf95c55f15fc6f95e3327fd07544cdaa1a3fbc10ac0598d5eecd33300acb",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 0.0,
+            "reason": "engine_timeout",
+            "startup_seconds": 900.435,
+            "state": "failed",
+            "statement": "engine timed out",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 105,
+          "path": "apps/webapp/app/routes/_app.orgs.$organizationSlug_.select-plan_.card/route.tsx",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 7479,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 4.714773967862129e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 0,
+          "build_language": "javascript",
+          "causes": {
+            "engine_timeout": 3
+          },
+          "exit_statuses": [],
+          "query_seconds": 0.0,
+          "rows": 3,
+          "source_bytes": 0,
+          "started": true,
+          "startup_seconds": 900.435
+        }
+      ],
+      "times": {
+        "checkout_seconds": 1.235,
+        "compute_seconds": 1060.092,
+        "joern_query_seconds": 0.0,
+        "joern_startup_seconds": 900.435,
+        "trace_seconds": 90.04,
+        "wall_seconds": 1061.849
+      }
+    },
+    {
+      "annotation_digest": "34ed04b7b0f7a9fea6c60ac436d1e00d2b6bd7496905842cd00bf68f2598ea79",
+      "base": "f63cd00f6a3be372397d37a4c9a49bfaf50d7650",
+      "case_id": "mage-ai-mage-ai-c9810ee637c308c0",
+      "covering_operations": {
+        "joern": [
+          "operation Oauth2Application.query.filter(Oauth2Application.client_id == api_key) file mage_ai/server/terminal_server.py line 71 method open"
+        ],
+        "trace": [
+          "operation protected_read orm-read line 71 (last hop open)"
+        ]
+      },
+      "decorators": {
+        "decorators_at_fix": [],
+        "decorators_at_head": [],
+        "guard_is_decorator": "no",
+        "how": "the decorators written above the labelled function at the vulnerable head and at the fixing revision, read with the parser that gives the Joern producer its decorator lines (asked_subject._decorators_above); the guard is a decorator when the fix adds, removes or changes a decorator of the function, and it is not when the fix leaves them as they are"
+      },
+      "family": "access_control",
+      "head": "e16a64962d540046b1210b5b749897cf600f0ed3",
+      "kind": "vulnerability",
+      "labelled": {
+        "joern": {
+          "covered": true,
+          "reason": null,
+          "state": "present",
+          "statement": null
+        },
+        "trace": {
+          "covered": true,
+          "reason": null,
+          "state": "present",
+          "statement": null
+        }
+      },
+      "language": "python",
+      "repo": "mage-ai/mage-ai",
+      "rows": [
+        {
+          "build_language": "python",
+          "function": "open",
+          "joern": {
+            "annotation_digest": "93ea6e9cca99fcd07de7b73ea3965cd4bad71856f34321dc8dae62ae6159b4fa",
+            "bytes_read": 4181,
+            "cache": "hit",
+            "cache_key": "ab8dd7dc1b9db2d24c634396901bfca695d4ca92ca998f00f73392d3c1e4cb59",
+            "dominance": 1,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "present",
+            "statement": null,
+            "version": "5"
+          },
+          "label": 1,
+          "line": 54,
+          "path": "mage_ai/server/terminal_server.py",
+          "trace": {
+            "annotation_digest": "14c633a7a28cfe8be0e07ad9caff83850c1653c1434cbcd55b7e338f7e0c322e",
+            "bytes_read": 4181,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 58.42444322723895,
+            "state": "present",
+            "statement": null,
+            "traces": 1,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 1,
+          "build_language": "python",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 1,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.709,
+        "compute_seconds": 78.645,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 58.424,
+        "wall_seconds": 79.441
+      }
+    },
+    {
+      "annotation_digest": "7929021b61c4cf63e004394e2bcb2fccdac2a2af5dacd72015916ca0373ff69e",
+      "base": "009c3bbf420832e8d205d8086c201abd7668393f",
+      "case_id": "mage-ai-mage-ai-ordinary-03a5ef8fea4b88d8505644ac4802d3ef0a68b82a",
+      "head": "03a5ef8fea4b88d8505644ac4802d3ef0a68b82a",
+      "kind": "ordinary",
+      "repo": "mage-ai/mage-ai",
+      "rows": [
+        {
+          "build_language": "python",
+          "function": "create_combinations",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 35451,
+            "cache": "hit",
+            "cache_key": "c450f544f455bd2667f5c7af30bd52bd195abec0b238ff415dec56d18137d1d1",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 514,
+          "path": "mage_ai/data_preparation/models/block/dynamic/utils.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 35451,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 245.48927809018642,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 1,
+          "build_language": "python",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 1,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 1.352,
+        "compute_seconds": 303.327,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 245.489,
+        "wall_seconds": 304.803
+      }
+    },
+    {
+      "annotation_digest": "42ddb601321fa2ef8e264fe33ef8267ca7cacfbe303061b446345bdd7ab5eb6c",
+      "base": "5640c790a2b68fb615299a4090ca930b950f14b0",
+      "case_id": "mage-ai-mage-ai-ordinary-a8c93b212b5e8560d4a10f6323fe9e64c5dc241a",
+      "head": "a8c93b212b5e8560d4a10f6323fe9e64c5dc241a",
+      "kind": "ordinary",
+      "repo": "mage-ai/mage-ai",
+      "rows": [
+        {
+          "build_language": "python",
+          "function": "parse_config",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 809,
+            "cache": "hit",
+            "cache_key": "a2321ac2d740d9843b7b0ada4bb14e654db16e8d06fb83e9d6b48c6eea6c2f8c",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 25,
+          "path": "mage_ai/orchestration/concurrency.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 809,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 244.97531956015155,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "test_load_ignores_unknown_keys",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 1002,
+            "cache": "hit",
+            "cache_key": "7b2bc4142d775b674538e51f0b930bce1aade0b6298e67643f5d12a5ef3bd2c9",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 8,
+          "path": "mage_ai/tests/orchestration/test_concurrency.py",
+          "trace": {
+            "annotation_digest": "77680abb8ec94a5649a71d9184e2a1d970b3e9b4064f4a41649456cc6a2a4ae7",
+            "bytes_read": 1002,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 0.0001570526510477066,
+            "state": "failed",
+            "statement": "call unresolved",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "test_load_preserves_fields_from_subclasses",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 1002,
+            "cache": "hit",
+            "cache_key": "3bd336331d02f31dab8f28cfce559bf40446d1eb4e1034b42a8b292bfdd195fb",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 19,
+          "path": "mage_ai/tests/orchestration/test_concurrency.py",
+          "trace": {
+            "annotation_digest": "77680abb8ec94a5649a71d9184e2a1d970b3e9b4064f4a41649456cc6a2a4ae7",
+            "bytes_read": 1002,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 0.00014459574595093727,
+            "state": "failed",
+            "statement": "call unresolved",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 3,
+          "build_language": "python",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 3,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 1.358,
+        "compute_seconds": 307.231,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 244.976,
+        "wall_seconds": 308.712
+      }
+    },
+    {
+      "annotation_digest": "ce3caf53d6bb9e948b64f3cf1d776f4bb3d249c6dcaaa06541022ccbd1e31146",
+      "base": "37159d4e06b8ee50c3645b2496e3d3f6d32c47f9",
+      "case_id": "andrea9293-mcp-documentation-server-0913a4303cf82c9a",
+      "covering_operations": {
+        "joern": [],
+        "trace": []
+      },
+      "decorators": {
+        "decorators_at_fix": [],
+        "decorators_at_head": [],
+        "guard_is_decorator": "no",
+        "how": "the decorators written above the labelled function at the vulnerable head and at the fixing revision, read with the parser that gives the Joern producer its decorator lines (asked_subject._decorators_above); the guard is a decorator when the fix adds, removes or changes a decorator of the function, and it is not when the fix leaves them as they are"
+      },
+      "family": "access_control",
+      "head": "06d28086dd3fe120978bfa4a49a0a93c7bba8449",
+      "kind": "vulnerability",
+      "labelled": {
+        "joern": {
+          "covered": false,
+          "reason": null,
+          "state": "empty",
+          "statement": "no source-to-sink path; dominance: none"
+        },
+        "trace": {
+          "covered": false,
+          "reason": null,
+          "state": "failed",
+          "statement": "to be read"
+        }
+      },
+      "language": "typescript",
+      "repo": "andrea9293/mcp-documentation-server",
+      "rows": [
+        {
+          "build_language": "javascript",
+          "function": "startWebServer",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 11569,
+            "cache": "hit",
+            "cache_key": "737d104187f8d90efa063a05e9dba77cbeb184d084fb198dd0077d08434ad23b",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 1,
+          "line": 24,
+          "path": "src/web-server.ts",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 398835,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 0.3302752268500626,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 1,
+          "build_language": "javascript",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 1,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.03,
+        "compute_seconds": 1.005,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 0.33,
+        "wall_seconds": 1.105
+      }
+    },
+    {
+      "annotation_digest": "ce3caf53d6bb9e948b64f3cf1d776f4bb3d249c6dcaaa06541022ccbd1e31146",
+      "base": "ec9f71541aba941d8c60196b741c8dc207145992",
+      "case_id": "andrea9293-mcp-documentation-server-ordinary-5c4d84b4f6214400e50991df13e65feaed058605",
+      "head": "5c4d84b4f6214400e50991df13e65feaed058605",
+      "kind": "ordinary",
+      "repo": "andrea9293/mcp-documentation-server",
+      "rows": [
+        {
+          "build_language": "javascript",
+          "function": "startWebServer",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 11967,
+            "cache": "hit",
+            "cache_key": "4db7af2693de7e39c38c816eb829b802daeae87235fddecfe47c99ff83f83305",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 24,
+          "path": "src/web-server.ts",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 11967,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 0.3863826752640307,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 1,
+          "build_language": "javascript",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 1,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.02,
+        "compute_seconds": 1.043,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 0.386,
+        "wall_seconds": 1.067
+      }
+    },
+    {
+      "annotation_digest": "fbb0d9cb72a595f87b340516998e0243692148788313d685d93b9e7022530576",
+      "base": "7397bcfe30c91541e94306caee7cc37771dc7c83",
+      "case_id": "andrea9293-mcp-documentation-server-ordinary-ddf4e1cc3e6ac4477408878fbbe6e4cd6918de8a",
+      "head": "ddf4e1cc3e6ac4477408878fbbe6e4cd6918de8a",
+      "kind": "ordinary",
+      "repo": "andrea9293/mcp-documentation-server",
+      "rows": [
+        {
+          "build_language": "javascript",
+          "function": "<module>",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 25089,
+            "cache": "hit",
+            "cache_key": "5336b51b1505148c04c67d9704795b1f875d0e6b8a20315b9e2fcdac57d8c9b0",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 530,
+          "path": "src/server.ts",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 25089,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 0.11810087179765105,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 1,
+          "build_language": "javascript",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 1,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.019,
+        "compute_seconds": 0.658,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 0.118,
+        "wall_seconds": 0.68
+      }
+    },
+    {
+      "annotation_digest": "6306a5daaca050ef5ed13d0d21ad116350dc2a2f3d30b8b9ce3d2681fbce85f0",
+      "base": "0fc94733f6ca3c6b129a0a8e6d7b3acce19d5a10",
+      "case_id": "openniw-jobs-0fc947",
+      "covering_operations": {
+        "joern": [],
+        "trace": []
+      },
+      "decorators": {
+        "decorators_at_fix": [
+          "@router.get(\"/{job_id}\")"
+        ],
+        "decorators_at_head": [
+          "@router.get(\"/{job_id}\")"
+        ],
+        "guard_is_decorator": "no",
+        "how": "the decorators written above the labelled function at the vulnerable head and at the fixing revision, read with the parser that gives the Joern producer its decorator lines (asked_subject._decorators_above); the guard is a decorator when the fix adds, removes or changes a decorator of the function, and it is not when the fix leaves them as they are"
+      },
+      "family": "access_control",
+      "head": "4d91ed82fa9a5ec6bf5ef96da1d221fc187700dc",
+      "kind": "vulnerability",
+      "labelled": {
+        "joern": {
+          "covered": false,
+          "reason": null,
+          "state": "empty",
+          "statement": "no source-to-sink path; dominance: none"
+        },
+        "trace": {
+          "covered": false,
+          "reason": null,
+          "state": "failed",
+          "statement": "to be read"
+        }
+      },
+      "language": "python",
+      "repo": "HHHHHejia/openniw",
+      "rows": [
+        {
+          "build_language": "python",
+          "function": "get_job",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 948,
+            "cache": "hit",
+            "cache_key": "c91f158c562358129b280e3911b8cd1a41b7bb04de1a26d549c70b2a472228e9",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 1,
+          "line": 10,
+          "path": "backend/app/routers/jobs.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 948,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 0.5212596720084548,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 1,
+          "build_language": "python",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 1,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.08,
+        "compute_seconds": 1.187,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 0.521,
+        "wall_seconds": 1.282
+      }
+    },
+    {
+      "annotation_digest": "245831e4565203c37d7004b76aabd64a8b9e5c3ebdea151e52743764821cfa20",
+      "base": "c80439bb4153b8c314f95083e876e77815bb5d48",
+      "case_id": "openniw-ordinary-35c0e29ef88f676c96de22b9d82ab4f8106f0f12",
+      "head": "35c0e29ef88f676c96de22b9d82ab4f8106f0f12",
+      "kind": "ordinary",
+      "repo": "HHHHHejia/openniw",
+      "rows": [
+        {
+          "build_language": "unknown",
+          "function": "<module>",
+          "joern": {
+            "annotation_digest": "130c968ca2e3fcbf9e7a53e58a8d7de4a1b37fba1666759fd048025df3c65bba",
+            "bytes_read": 0,
+            "cache": "off_no_key",
+            "cache_key": null,
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 0.0,
+            "reason": "language_unsupported",
+            "startup_seconds": 0.0,
+            "state": "failed",
+            "statement": "language not supported",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 9,
+          "path": "readme.md",
+          "trace": {
+            "annotation_digest": "6187d07d2db0cd5d00a8d592036c532c3677e53111912e5a2cfd68a4f43cdaed",
+            "bytes_read": 10844,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 9.65729401120916,
+            "state": "failed",
+            "statement": "language not supported",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "javascript",
+          "function": "<module>",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 1687,
+            "cache": "hit",
+            "cache_key": "21fe36739ff2eb36fed18217c2fe336542f96c431ce806ba679d6f5ae30b50ab",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 27,
+          "path": "webpage/app/layout.tsx",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 1687,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 1.8579885363578796e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "javascript",
+          "function": null,
+          "joern": {
+            "annotation_digest": "2b00dbaa48b3bffaa54d3d433aeab49e33671c0a6229e11eebf601d61ee54993",
+            "bytes_read": 146925,
+            "cache": "off_no_key",
+            "cache_key": null,
+            "dominance": 0,
+            "exit_status": 0,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 0.0,
+            "reason": "source_parse_failed: webpage/app/page.tsx: source parse failed",
+            "startup_seconds": 35.494,
+            "state": "failed",
+            "statement": "source could not be read",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 42,
+          "path": "webpage/app/page.tsx",
+          "trace": {
+            "annotation_digest": "81f78b21e2ae4dde8635f85bd9251399aa46b28f3afb80b9159799e4d378d1f2",
+            "bytes_read": 9455,
+            "ok": false,
+            "reason": "ValueError",
+            "runtime_seconds": 0.0013566967099905014,
+            "state": "failed",
+            "statement": null,
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "javascript",
+          "function": "SiteNav",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 2554,
+            "cache": "hit",
+            "cache_key": "f0590daa57bea0febcac535b69b7ed4818b308049deeaf24fe0bb780ceba583c",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 3,
+          "path": "webpage/components/nav.tsx",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 2554,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 2.3713801056146622e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 2,
+          "build_language": "javascript",
+          "causes": {
+            "source_parse_failed": 1
+          },
+          "exit_statuses": [
+            0
+          ],
+          "query_seconds": 0.0,
+          "rows": 3,
+          "source_bytes": 146925,
+          "started": true,
+          "startup_seconds": 35.494
+        },
+        {
+          "answered_from_store": 0,
+          "build_language": "unknown",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 1,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.087,
+        "compute_seconds": 47.319,
+        "joern_query_seconds": 0.0,
+        "joern_startup_seconds": 35.494,
+        "trace_seconds": 9.659,
+        "wall_seconds": 47.414
+      }
+    },
+    {
+      "annotation_digest": "4512cc756336b2d3c31487284f062ff3344852038e87093e6c3b047f38c8f930",
+      "base": "755e7250e5baa53cd5fb0d5880d38071688da1b7",
+      "case_id": "openniw-ordinary-66894ec6e00ac5cabf82ec1ac73f1843cef63ff6",
+      "head": "66894ec6e00ac5cabf82ec1ac73f1843cef63ff6",
+      "kind": "ordinary",
+      "repo": "HHHHHejia/openniw",
+      "rows": [
+        {
+          "build_language": "unknown",
+          "function": "<module>",
+          "joern": {
+            "annotation_digest": "130c968ca2e3fcbf9e7a53e58a8d7de4a1b37fba1666759fd048025df3c65bba",
+            "bytes_read": 0,
+            "cache": "off_no_key",
+            "cache_key": null,
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 0.0,
+            "reason": "language_unsupported",
+            "startup_seconds": 0.0,
+            "state": "failed",
+            "statement": "language not supported",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 440,
+          "path": "readme.md",
+          "trace": {
+            "annotation_digest": "6187d07d2db0cd5d00a8d592036c532c3677e53111912e5a2cfd68a4f43cdaed",
+            "bytes_read": 31065,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 17.16733963880688,
+            "state": "failed",
+            "statement": "language not supported",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "javascript",
+          "function": "Landing",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 20913,
+            "cache": "hit",
+            "cache_key": "1276f15ac3d86bcde0b67ed744be1f89e96e0707af9122f454ad89543e4c6eb7",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 14,
+          "path": "webpage/app/page.tsx",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 20913,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 2.1377112716436386e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 1,
+          "build_language": "javascript",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 1,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        },
+        {
+          "answered_from_store": 0,
+          "build_language": "unknown",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 1,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.109,
+        "compute_seconds": 19.396,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 17.167,
+        "wall_seconds": 19.515
+      }
+    },
+    {
+      "annotation_digest": "166b5f068384c9c9d56615fe55a083eab49d8b0e50dc49cbeb12bf765cc61c88",
+      "base": "2c9f498d664a3c32698b57d7c5e752625291060e",
+      "case_id": "langflow-get-flow-by-id-or-endpoint-name-2c9f498",
+      "covering_operations": {
+        "joern": [],
+        "trace": []
+      },
+      "decorators": {
+        "decorators_at_fix": [],
+        "decorators_at_head": [],
+        "guard_is_decorator": "no",
+        "how": "the decorators written above the labelled function at the vulnerable head and at the fixing revision, read with the parser that gives the Joern producer its decorator lines (asked_subject._decorators_above); the guard is a decorator when the fix adds, removes or changes a decorator of the function, and it is not when the fix leaves them as they are"
+      },
+      "family": "access_control",
+      "head": "f4a2179bfddf8581ff1b1c671bafbffd8d2886e4",
+      "kind": "vulnerability",
+      "labelled": {
+        "joern": {
+          "covered": false,
+          "reason": "engine_timeout",
+          "state": "failed",
+          "statement": "engine timed out"
+        },
+        "trace": {
+          "covered": false,
+          "reason": null,
+          "state": "failed",
+          "statement": "to be read"
+        }
+      },
+      "language": "python",
+      "repo": "langflow-ai/langflow",
+      "rows": [
+        {
+          "build_language": "python",
+          "function": "get_flow_by_id_or_endpoint_name",
+          "joern": {
+            "annotation_digest": "3e1f06f0d6f501fda4fa1f021675be842f71d3eee64079a43391c3218a392b64",
+            "bytes_read": 0,
+            "cache": "not_stored",
+            "cache_key": "245fc411079d994549a26db6c24a3236081adfe6eaf269ce31d03b878334f458",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 0.0,
+            "reason": "engine_timeout",
+            "startup_seconds": 497.967,
+            "state": "failed",
+            "statement": "engine timed out",
+            "version": "5"
+          },
+          "label": 1,
+          "line": 399,
+          "path": "src/backend/base/langflow/helpers/flow.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 69233,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 42.29976666811854,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 0,
+          "build_language": "python",
+          "causes": {
+            "engine_timeout": 1
+          },
+          "exit_statuses": [],
+          "query_seconds": 0.0,
+          "rows": 1,
+          "source_bytes": 0,
+          "started": true,
+          "startup_seconds": 497.967
+        }
+      ],
+      "times": {
+        "checkout_seconds": 1.677,
+        "compute_seconds": 586.272,
+        "joern_query_seconds": 0.0,
+        "joern_startup_seconds": 497.967,
+        "trace_seconds": 42.3,
+        "wall_seconds": 588.351
+      }
+    },
+    {
+      "annotation_digest": "2001a26ffc425e8bd815e1416e6cff5c774682fa16718218bc316610482dc124",
+      "base": "ce17f022bed0eac943a723b9b6c74a023e819b60",
+      "case_id": "langflow-ordinary-42fe47d1a45d607d1bcc334837d8231723170f08",
+      "head": "42fe47d1a45d607d1bcc334837d8231723170f08",
+      "kind": "ordinary",
+      "repo": "langflow-ai/langflow",
+      "rows": [
+        {
+          "build_language": "python",
+          "function": "run_flow_for_openai_responses",
+          "joern": {
+            "annotation_digest": "731a53468e778f64526174b980cb1a21be55400bfcbbfeab55e2250f5779ed92",
+            "bytes_read": 0,
+            "cache": "not_stored",
+            "cache_key": "6ffcf21259ade673739451c6d570bbc497438c7e81e0d2c9896d1125036848d3",
+            "dominance": 0,
+            "exit_status": 1,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 0.0,
+            "reason": "engine_out_of_memory: java.lang.OutOfMemoryError: Java heap space",
+            "startup_seconds": 970.564,
+            "state": "failed",
+            "statement": "engine out of memory",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 53,
+          "path": "src/backend/base/langflow/api/v1/openai_responses.py",
+          "trace": {
+            "annotation_digest": "77680abb8ec94a5649a71d9184e2a1d970b3e9b4064f4a41649456cc6a2a4ae7",
+            "bytes_read": 38652,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 55.42553270701319,
+            "state": "failed",
+            "statement": "call unresolved",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "openai_stream_generator",
+          "joern": {
+            "annotation_digest": "731a53468e778f64526174b980cb1a21be55400bfcbbfeab55e2250f5779ed92",
+            "bytes_read": 0,
+            "cache": "not_stored",
+            "cache_key": "8c24660e070f524f96a7bb5e13a91db0a275c31aac00237632a0f7a863a7b1f9",
+            "dominance": 0,
+            "exit_status": 1,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 0.0,
+            "reason": "engine_out_of_memory: java.lang.OutOfMemoryError: Java heap space",
+            "startup_seconds": 970.564,
+            "state": "failed",
+            "statement": "engine out of memory",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 105,
+          "path": "src/backend/base/langflow/api/v1/openai_responses.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 38652,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 0.00013760197907686234,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 0,
+          "build_language": "python",
+          "causes": {
+            "engine_out_of_memory": 2
+          },
+          "exit_statuses": [
+            1
+          ],
+          "query_seconds": 0.0,
+          "rows": 2,
+          "source_bytes": 0,
+          "started": true,
+          "startup_seconds": 970.564
+        }
+      ],
+      "times": {
+        "checkout_seconds": 1.369,
+        "compute_seconds": 1091.649,
+        "joern_query_seconds": 0.0,
+        "joern_startup_seconds": 970.564,
+        "trace_seconds": 55.426,
+        "wall_seconds": 1093.211
+      }
+    },
+    {
+      "annotation_digest": "bc4ea4db2c8c69d77bb07335d9295922604019b99934519f873b7772ffe1c342",
+      "base": "464f879652e8150a9853fca57f591b36bf28cae9",
+      "case_id": "langflow-ordinary-01d0d04d74a808598d9eb8f49eef726357c1ee34",
+      "head": "01d0d04d74a808598d9eb8f49eef726357c1ee34",
+      "kind": "ordinary",
+      "repo": "langflow-ai/langflow",
+      "rows": [
+        {
+          "build_language": "javascript",
+          "function": "<module>",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 81,
+            "cache": "hit",
+            "cache_key": "8e4a47ac02ce947cc4d037724ef04cf5f33e1120027476eb60db4fc8418d177b",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 1,
+          "path": "src/frontend/src/customization/utils/custom-normalizeApiTimeStamp.ts",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 81,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 54.49052332434803,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "javascript",
+          "function": "<module>",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 1755,
+            "cache": "hit",
+            "cache_key": "6a7242a7fcb134cf941a153a6bf5a73d66a093ca4d4a06b9e6dc505dd26dc911",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 1,
+          "path": "src/frontend/src/utils/dateTime.ts",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 1755,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 4.9835070967674255e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 2,
+          "build_language": "javascript",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 2,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 1.562,
+        "compute_seconds": 114.521,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 54.491,
+        "wall_seconds": 116.257
+      }
+    },
+    {
+      "annotation_digest": "a4514b9cefd2b907c036f75944f41ac0038ab9ad653de50f0a4d5453907fc1bb",
+      "base": "1a35240e1513efd856ca125d7ef243bcb4b3f936",
+      "case_id": "lfnovo-open-notebook-create-source-1a35240e",
+      "covering_operations": {
+        "joern": [],
+        "trace": []
+      },
+      "family": "path",
+      "head": "89eac04c63e1a5e6d96e65747c0770243ae7e95b",
+      "kind": "vulnerability",
+      "labelled": {
+        "joern": {
+          "covered": false,
+          "reason": null,
+          "state": "empty",
+          "statement": "no source-to-sink path; dominance: none"
+        },
+        "trace": {
+          "covered": false,
+          "reason": null,
+          "state": "failed",
+          "statement": "to be read"
+        }
+      },
+      "language": "python",
+      "repo": "lfnovo/open-notebook",
+      "rows": [
+        {
+          "build_language": "python",
+          "function": "create_source",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 39772,
+            "cache": "hit",
+            "cache_key": "d0dcfac6f14c62458904510aef2ae6480cfc04fdb1064d1bb5f91876134d0279",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 1,
+          "line": 281,
+          "path": "api/routers/sources.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 557358,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 5.181017973925918,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 1,
+          "build_language": "python",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 1,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.09,
+        "compute_seconds": 9.958,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 5.181,
+        "wall_seconds": 10.057
+      }
+    },
+    {
+      "annotation_digest": "437fc768bdea680691fabeb3942bb8a12d8f7470cc1d54b3704a38e06bd739a0",
+      "base": "0c1e7abbd77411057d8feef02fc4588ec9a556d6",
+      "case_id": "lfnovo-open-notebook-ordinary-f0ca1382b7dc4d1ebeb769d5f4ba12bda403eb42",
+      "head": "f0ca1382b7dc4d1ebeb769d5f4ba12bda403eb42",
+      "kind": "ordinary",
+      "repo": "lfnovo/open-notebook",
+      "rows": [
+        {
+          "build_language": "unknown",
+          "function": "<module>",
+          "joern": {
+            "annotation_digest": "130c968ca2e3fcbf9e7a53e58a8d7de4a1b37fba1666759fd048025df3c65bba",
+            "bytes_read": 0,
+            "cache": "off_no_key",
+            "cache_key": null,
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 0.0,
+            "reason": "language_unsupported",
+            "startup_seconds": 0.0,
+            "state": "failed",
+            "statement": "language not supported",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 26,
+          "path": "CHANGELOG.md",
+          "trace": {
+            "annotation_digest": "6187d07d2db0cd5d00a8d592036c532c3677e53111912e5a2cfd68a4f43cdaed",
+            "bytes_read": 125622,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 6.287676825653762,
+            "state": "failed",
+            "statement": "language not supported",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "list_languages",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 2316,
+            "cache": "hit",
+            "cache_key": "0db5409d870478fa987ffb550af6f3db03b902191cd0a8d04424285d7ad6eb56",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 38,
+          "path": "api/routers/languages.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 2316,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 2.5960151106119156e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "test_languages_falls_back_to_the_code_when_babel_has_no_name",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 968,
+            "cache": "hit",
+            "cache_key": "4a6861fbebb561e25d27326b43960cb12e791ab3d8bd55fb3b7c3396aff57cf8",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 10,
+          "path": "tests/test_languages_api.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 968,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 2.6030931621789932e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "fake_display_name",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 968,
+            "cache": "hit",
+            "cache_key": "71e86d5a23ed4ea09ccf603af933ec0a64178df0faa6eefbf9cd2d1ee899389a",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 14,
+          "path": "tests/test_languages_api.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 968,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 3.766501322388649e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 3,
+          "build_language": "python",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 3,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        },
+        {
+          "answered_from_store": 0,
+          "build_language": "unknown",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 1,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.095,
+        "compute_seconds": 13.084,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 6.288,
+        "wall_seconds": 13.191
+      }
+    },
+    {
+      "annotation_digest": "c30b0b04f463e0a488d58414c6c7907165593135fa51e97eb3dfd901b7e6cd3c",
+      "base": "4364e8aa6ea63d9ea9ac447a0d2a4c5a3b0f41d7",
+      "case_id": "lfnovo-open-notebook-ordinary-c439586afbb3b0fe6813b68f055607f313654b4d",
+      "head": "c439586afbb3b0fe6813b68f055607f313654b4d",
+      "kind": "ordinary",
+      "repo": "lfnovo/open-notebook",
+      "rows": [
+        {
+          "build_language": "unknown",
+          "function": "<module>",
+          "joern": {
+            "annotation_digest": "130c968ca2e3fcbf9e7a53e58a8d7de4a1b37fba1666759fd048025df3c65bba",
+            "bytes_read": 0,
+            "cache": "off_no_key",
+            "cache_key": null,
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 0.0,
+            "reason": "language_unsupported",
+            "startup_seconds": 0.0,
+            "state": "failed",
+            "statement": "language not supported",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 26,
+          "path": "CHANGELOG.md",
+          "trace": {
+            "annotation_digest": "6187d07d2db0cd5d00a8d592036c532c3677e53111912e5a2cfd68a4f43cdaed",
+            "bytes_read": 126775,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 6.313889345154166,
+            "state": "failed",
+            "statement": "language not supported",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "javascript",
+          "function": "<module>",
+          "joern": {
+            "annotation_digest": "96b98cf350ab611e9b978c453c2d44f5b22304c91d52192b60821c7f0cbfd306",
+            "bytes_read": 1993705,
+            "cache": "not_stored",
+            "cache_key": "3a71dc860f1ae61b9257ff9fdcec1e9fafd4b3dbfdde9eacf180c7d725f2f0c2",
+            "dominance": 0,
+            "exit_status": 0,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 44.999,
+            "reason": "graph_incomplete: frontend dropped 1 source file",
+            "startup_seconds": 79.361,
+            "state": "failed",
+            "statement": "engine work degraded",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 25,
+          "path": "frontend/next.config.ts",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 2692,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 2.1760351955890656e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 0,
+          "build_language": "javascript",
+          "causes": {
+            "graph_incomplete": 1
+          },
+          "exit_statuses": [
+            0
+          ],
+          "query_seconds": 44.999,
+          "rows": 1,
+          "source_bytes": 1993705,
+          "started": true,
+          "startup_seconds": 79.361
+        },
+        {
+          "answered_from_store": 0,
+          "build_language": "unknown",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 1,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.094,
+        "compute_seconds": 137.928,
+        "joern_query_seconds": 44.999,
+        "joern_startup_seconds": 79.361,
+        "trace_seconds": 6.314,
+        "wall_seconds": 138.038
+      }
+    },
+    {
+      "annotation_digest": "06da192c4906c22386ba68e42093d3d0a3daa1f39276c57b5025113c43fba92a",
+      "base": "9454d4a27a763b80e1d6eb5763b86c88e9e4e714",
+      "case_id": "hkuds-vibe-trading-16a24d8276343ff1",
+      "covering_operations": {
+        "joern": [],
+        "trace": []
+      },
+      "family": "path",
+      "head": "fd767f5c29c72cffe8e3f89c7ff006cb3041397f",
+      "kind": "vulnerability",
+      "labelled": {
+        "joern": {
+          "covered": false,
+          "reason": null,
+          "state": "empty",
+          "statement": "no source-to-sink path; dominance: none"
+        },
+        "trace": {
+          "covered": false,
+          "reason": null,
+          "state": "failed",
+          "statement": "to be read"
+        }
+      },
+      "language": "python",
+      "repo": "hkuds/vibe-trading",
+      "rows": [
+        {
+          "build_language": "python",
+          "function": "safe_user_path",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 2659,
+            "cache": "hit",
+            "cache_key": "d7f62f9891f9d02c748bef86ad47546356ccf4ed56d2a98088d3143ebd251f49",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 1,
+          "line": 52,
+          "path": "agent/src/tools/path_utils.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 202319,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 12.115242578089237,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 1,
+          "build_language": "python",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 1,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.275,
+        "compute_seconds": 16.754,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 12.115,
+        "wall_seconds": 17.047
+      }
+    },
+    {
+      "annotation_digest": "e8fec0d88f5f5b8129632815161dfb3c8af013909a0ec0232a8ef5b3b4bbc4b3",
+      "base": "818149ce719af34de40c0c05ef4fed5e8ccabe35",
+      "case_id": "hkuds-vibe-trading-ordinary-dce4eecd1d0ddc4f2f010f7acb0e03392cea6479",
+      "head": "dce4eecd1d0ddc4f2f010f7acb0e03392cea6479",
+      "kind": "ordinary",
+      "repo": "hkuds/vibe-trading",
+      "rows": [
+        {
+          "build_language": "python",
+          "function": "build_run_preview",
+          "joern": {
+            "annotation_digest": "731a53468e778f64526174b980cb1a21be55400bfcbbfeab55e2250f5779ed92",
+            "bytes_read": 0,
+            "cache": "not_stored",
+            "cache_key": "19156b634f7e889145b3fe0d5a9d8656f75938e42ac30e114c0e4be9b6b669ec",
+            "dominance": 0,
+            "exit_status": 1,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 0.0,
+            "reason": "engine_out_of_memory: java.lang.OutOfMemoryError: Java heap space",
+            "startup_seconds": 834.869,
+            "state": "failed",
+            "statement": "engine out of memory",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 113,
+          "path": "agent/src/api/run_artifacts.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 4449,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 45.837065051775426,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "_run_response_payload",
+          "joern": {
+            "annotation_digest": "731a53468e778f64526174b980cb1a21be55400bfcbbfeab55e2250f5779ed92",
+            "bytes_read": 0,
+            "cache": "not_stored",
+            "cache_key": "06ecc70f4f6f57eb4cdd9e30ed18694becc2f78c291a29ead9d1da4bbf04d6a1",
+            "dominance": 0,
+            "exit_status": 1,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 0.0,
+            "reason": "engine_out_of_memory: java.lang.OutOfMemoryError: Java heap space",
+            "startup_seconds": 834.869,
+            "state": "failed",
+            "statement": "engine out of memory",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 630,
+          "path": "agent/src/api/runs_routes.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 43197,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 8.476292714476585e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "test_infinite_annual_return_is_served_as_null",
+          "joern": {
+            "annotation_digest": "731a53468e778f64526174b980cb1a21be55400bfcbbfeab55e2250f5779ed92",
+            "bytes_read": 0,
+            "cache": "not_stored",
+            "cache_key": "10decf174ac7023518ac46883d4113f4c745c32027fab63095e2870f7790d2f2",
+            "dominance": 0,
+            "exit_status": 1,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 0.0,
+            "reason": "engine_out_of_memory: java.lang.OutOfMemoryError: Java heap space",
+            "startup_seconds": 834.869,
+            "state": "failed",
+            "statement": "engine out of memory",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 207,
+          "path": "agent/tests/api/test_run_preview.py",
+          "trace": {
+            "annotation_digest": "77680abb8ec94a5649a71d9184e2a1d970b3e9b4064f4a41649456cc6a2a4ae7",
+            "bytes_read": 7758,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 4.6625733375549316e-05,
+            "state": "failed",
+            "statement": "call unresolved",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 0,
+          "build_language": "python",
+          "causes": {
+            "engine_out_of_memory": 3
+          },
+          "exit_statuses": [
+            1
+          ],
+          "query_seconds": 0.0,
+          "rows": 3,
+          "source_bytes": 0,
+          "started": true,
+          "startup_seconds": 834.869
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.8,
+        "compute_seconds": 927.994,
+        "joern_query_seconds": 0.0,
+        "joern_startup_seconds": 834.869,
+        "trace_seconds": 45.837,
+        "wall_seconds": 928.857
+      }
+    },
+    {
+      "annotation_digest": "71cbd5ba0e09bd61e79333eb6576267d7e0d34db9b252d11bf8ee336e93442ce",
+      "base": "c84568c4f51e38393e92e30faaf15299febe9f2d",
+      "case_id": "hkuds-vibe-trading-ordinary-9e4be3bf3df633808e41802ac1f0506ff99b9168",
+      "head": "9e4be3bf3df633808e41802ac1f0506ff99b9168",
+      "kind": "ordinary",
+      "repo": "hkuds/vibe-trading",
+      "rows": [
+        {
+          "build_language": "python",
+          "function": "combine_factors",
+          "joern": {
+            "annotation_digest": "731a53468e778f64526174b980cb1a21be55400bfcbbfeab55e2250f5779ed92",
+            "bytes_read": 0,
+            "cache": "not_stored",
+            "cache_key": "72159584873dab51b4e89a5202ce870f7e4512f1fabd9cfc2c5c53b0903c13a6",
+            "dominance": 0,
+            "exit_status": 1,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 0.0,
+            "reason": "engine_out_of_memory: java.lang.OutOfMemoryError: Java heap space",
+            "startup_seconds": 808.051,
+            "state": "failed",
+            "statement": "engine out of memory",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 323,
+          "path": "agent/src/quantlib/combination.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 21481,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 45.63020377699286,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "test_weights_source_names_the_kind_of_weights_supplied",
+          "joern": {
+            "annotation_digest": "731a53468e778f64526174b980cb1a21be55400bfcbbfeab55e2250f5779ed92",
+            "bytes_read": 0,
+            "cache": "not_stored",
+            "cache_key": "c16c0cdf9b3871c467b49f880d415e2622378c4af18dbd1636255515d0222995",
+            "dominance": 0,
+            "exit_status": 1,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 0.0,
+            "reason": "engine_out_of_memory: java.lang.OutOfMemoryError: Java heap space",
+            "startup_seconds": 808.051,
+            "state": "failed",
+            "statement": "engine out of memory",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 123,
+          "path": "agent/tests/quantlib/test_combination.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 9929,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 0.0001352359540760517,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 0,
+          "build_language": "python",
+          "causes": {
+            "engine_out_of_memory": 2
+          },
+          "exit_statuses": [
+            1
+          ],
+          "query_seconds": 0.0,
+          "rows": 2,
+          "source_bytes": 0,
+          "started": true,
+          "startup_seconds": 808.051
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.844,
+        "compute_seconds": 900.718,
+        "joern_query_seconds": 0.0,
+        "joern_startup_seconds": 808.051,
+        "trace_seconds": 45.63,
+        "wall_seconds": 901.667
+      }
+    },
+    {
+      "annotation_digest": "8cf19cce4fc36aa2e1c4ac3bee06a926fda36047da9f0cb2ef7d2e4728ba7c12",
+      "base": "9d38b4517364831889b5b0d7b3465fd060403fd4",
+      "case_id": "changedetectionio-static-content-9d38b45",
+      "covering_operations": {
+        "joern": [
+          "sink send_from_directory(os.path.join(datastore_o.datastore_path, filename), screenshot_filename) file changedetectionio/flask_app.py line 729 method static_content",
+          "sink send_from_directory(watch.data_dir, favicon_filename) file changedetectionio/flask_app.py line 754 method static_content",
+          "sink send_from_directory(watch_directory, \"elements.deflate\") file changedetectionio/flask_app.py line 771 method static_content",
+          "sink send_from_directory(static_path, filename) file changedetectionio/flask_app.py line 803 method static_content",
+          "sink send_from_directory(f\"static/{group}\", path = filename) file changedetectionio/flask_app.py line 815 method static_content"
+        ],
+        "trace": []
+      },
+      "family": "path",
+      "fix_check": {
+        "annotation_digest": "baeed0e96212e5105f42ce1e987e1763d1a8971f5a1cf1d6e290a55931ff58aa",
+        "fix_still_flows": "yes",
+        "function_lines": [
+          712,
+          822
+        ],
+        "how": "the same change measured at the book's fixing revision (its base; the push runs from the vulnerable head, its parent) with the same producers and cache, asked about the labelled function there: the function of the same name in the same place among its namesakes. yes: a flow reaches it, with the flow's sink line; no: every labelled row is present without a flow or empty; not measured: a labelled row failed or the check could not be made",
+        "parent": "3558e9ee10cfe19cfe9209e469e43e9327c26735",
+        "revision": "9d38b4517364831889b5b0d7b3465fd060403fd4",
+        "rows": [
+          {
+            "build_language": "python",
+            "function": "changedetection_app",
+            "joern": {
+              "annotation_digest": "3cabaf9f0e457968b90c5c28c40b64fb7cd1e4e13edd9a9bbe02864bce704eb7",
+              "bytes_read": 53012,
+              "cache": "hit",
+              "cache_key": "df723431abdefa24d80062a6160d049a72e63f5c773f537bb4106048967745bb",
+              "dominance": 0,
+              "exit_status": null,
+              "flows": 11,
+              "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+              "joern_version": "4.0.625",
+              "ok": true,
+              "query_seconds": 0.0,
+              "reason": null,
+              "startup_seconds": 0.0,
+              "state": "present",
+              "statement": null,
+              "version": "5"
+            },
+            "label": null,
+            "line": 430,
+            "path": "changedetectionio/flask_app.py",
+            "trace": {
+              "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+              "bytes_read": 73856,
+              "ok": true,
+              "reason": null,
+              "runtime_seconds": 4.802455828990787,
+              "state": "failed",
+              "statement": "to be read",
+              "traces": 0,
+              "version": "2"
+            }
+          },
+          {
+            "build_language": "python",
+            "function": "static_content",
+            "joern": {
+              "annotation_digest": "4219caa3f411e128df688bf3466d34d85789c6ea46cd314d5e8640c4c5ff8c5f",
+              "bytes_read": 53012,
+              "cache": "hit",
+              "cache_key": "ec4b1a69ca7d64127bc922c2b51d9d41f062afac3f27be6c433cd142bf4be714",
+              "dominance": 0,
+              "exit_status": null,
+              "flows": 10,
+              "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+              "joern_version": "4.0.625",
+              "ok": true,
+              "query_seconds": 0.0,
+              "reason": null,
+              "startup_seconds": 0.0,
+              "state": "present",
+              "statement": null,
+              "version": "5"
+            },
+            "label": 1,
+            "line": 712,
+            "path": "changedetectionio/flask_app.py",
+            "trace": {
+              "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+              "bytes_read": 53012,
+              "ok": true,
+              "reason": null,
+              "runtime_seconds": 5.123624578118324e-05,
+              "state": "failed",
+              "statement": "to be read",
+              "traces": 0,
+              "version": "2"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "answered_from_store": 2,
+            "build_language": "python",
+            "causes": {},
+            "exit_statuses": [],
+            "query_seconds": 0,
+            "rows": 2,
+            "source_bytes": 0,
+            "started": false,
+            "startup_seconds": 0.0
+          }
+        ],
+        "sinks": [
+          "sink send_from_directory(os.path.join(datastore_o.datastore_path, filename), screenshot_filename) file changedetectionio/flask_app.py line 734 method static_content",
+          "sink send_from_directory(watch.data_dir, favicon_filename) file changedetectionio/flask_app.py line 759 method static_content",
+          "sink send_from_directory(watch_directory, \"elements.deflate\") file changedetectionio/flask_app.py line 776 method static_content",
+          "sink send_from_directory(static_path, filename) file changedetectionio/flask_app.py line 808 method static_content",
+          "sink send_from_directory(f\"static/{group}\", path = filename) file changedetectionio/flask_app.py line 820 method static_content"
+        ],
+        "times": {
+          "checkout_seconds": 0.143,
+          "compute_seconds": 10.554,
+          "joern_query_seconds": 0,
+          "joern_startup_seconds": 0.0,
+          "trace_seconds": 4.803,
+          "wall_seconds": 10.882
+        }
+      },
+      "head": "3558e9ee10cfe19cfe9209e469e43e9327c26735",
+      "kind": "vulnerability",
+      "labelled": {
+        "joern": {
+          "covered": true,
+          "reason": null,
+          "state": "present",
+          "statement": null
+        },
+        "trace": {
+          "covered": false,
+          "reason": null,
+          "state": "failed",
+          "statement": "to be read"
+        }
+      },
+      "language": "python",
+      "repo": "dgtlmoon/changedetection.io",
+      "rows": [
+        {
+          "build_language": "python",
+          "function": "changedetection_app",
+          "joern": {
+            "annotation_digest": "8929de0a08a7e714d94e46cdebf90b601a00274ff49cee5c679a3fec7be80208",
+            "bytes_read": 52767,
+            "cache": "hit",
+            "cache_key": "2863c671d65476201ce8db22a395831a4a2af4f9d4b410926987614d6eb80c69",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 11,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "present",
+            "statement": null,
+            "version": "5"
+          },
+          "label": null,
+          "line": 430,
+          "path": "changedetectionio/flask_app.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 70572,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 4.798928773030639,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "static_content",
+          "joern": {
+            "annotation_digest": "116f0e3b7dd253ba0ddd3c66acc9004788d229482f6fbc8d3e97caebefe7da90",
+            "bytes_read": 52767,
+            "cache": "hit",
+            "cache_key": "177541900b329adbe59c63b49d3bfb61a35e9871efc7ef4179b741813a4340e2",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 10,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "present",
+            "statement": null,
+            "version": "5"
+          },
+          "label": 1,
+          "line": 712,
+          "path": "changedetectionio/flask_app.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 52767,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 5.130097270011902e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 2,
+          "build_language": "python",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 2,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.185,
+        "compute_seconds": 10.471,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 4.799,
+        "wall_seconds": 10.673
+      }
+    },
+    {
+      "annotation_digest": "2b0879c4e2c085f1073feb72e426caf3858b377a4fc6f62116a25e0686506bbd",
+      "base": "4f938a59c0aebd751811b57ba0f9413632cb5dd8",
+      "case_id": "changedetectionio-ordinary-e6a023a56c8712d42e7125f956147421ee3a1000",
+      "head": "e6a023a56c8712d42e7125f956147421ee3a1000",
+      "kind": "ordinary",
+      "repo": "dgtlmoon/changedetection.io",
+      "rows": [
+        {
+          "build_language": "python",
+          "function": "construct_blueprint",
+          "joern": {
+            "annotation_digest": "a998d8445c6ce7ed7ff302133dd6559eced16eea1b1ce7a2d6a16b439c728831",
+            "bytes_read": 15389,
+            "cache": "hit",
+            "cache_key": "9558583cd25d4462266091396d6ff7ac7938b77620b1a479443129aa56b59021",
+            "dominance": 2,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "present",
+            "statement": null,
+            "version": "5"
+          },
+          "label": 0,
+          "line": 14,
+          "path": "changedetectionio/blueprint/tags/__init__.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 15389,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 9.184051724150777,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "tags_overview_page",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 15389,
+            "cache": "hit",
+            "cache_key": "b6200e609cf8f756e0ac681d54114f1eec65938248c15c8a233de607801650c8",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 24,
+          "path": "changedetectionio/blueprint/tags/__init__.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 15389,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 4.081381484866142e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "construct_blueprint",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 11067,
+            "cache": "hit",
+            "cache_key": "07bb34d8ad0c3e8515ea2879929ef8e29c5b996dab929f40a314b5e3fa878243",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 20,
+          "path": "changedetectionio/blueprint/watchlist/__init__.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 11067,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 4.873424768447876e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "index",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 11067,
+            "cache": "hit",
+            "cache_key": "3c47252b48905151ffbb1bb013011e619cb2181cca2074485e16dcfe65240cf8",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 46,
+          "path": "changedetectionio/blueprint/watchlist/__init__.py",
+          "trace": {
+            "annotation_digest": "5bd8aeba07f84025dabd8b858fefe870ca1df96a1d871041c4a94e22667858e2",
+            "bytes_read": 11067,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 0.00015158392488956451,
+            "state": "present",
+            "statement": null,
+            "traces": 3,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "test_groups_are_listed_by_name_ignoring_case",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 916,
+            "cache": "hit",
+            "cache_key": "2626fb345b6bb8e9a83da6cd46f7e12b90d7e5a9ba8eb7713279d1eaeeed391c",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 8,
+          "path": "changedetectionio/tests/test_group_sort_order.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 916,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 3.765290603041649e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 5,
+          "build_language": "python",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 5,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.248,
+        "compute_seconds": 19.061,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 9.184,
+        "wall_seconds": 19.331
+      }
+    },
+    {
+      "annotation_digest": "2aeca631b21e027aac4667458f45771c5a4fe76722a9b4b4b47641bec6e4ae90",
+      "base": "d0ead2b98af6f76b0b3407535160f975b4702263",
+      "case_id": "changedetectionio-ordinary-387ebbaf2516df69740c7e3e9eedbca7c62a20bb",
+      "head": "387ebbaf2516df69740c7e3e9eedbca7c62a20bb",
+      "kind": "ordinary",
+      "repo": "dgtlmoon/changedetection.io",
+      "rows": [
+        {
+          "build_language": "python",
+          "function": "parse_currency",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 7264,
+            "cache": "hit",
+            "cache_key": "af3d6699724f010653acf29b48b5b09395149a791935e3d71d13285f82717a94",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 24,
+          "path": "changedetectionio/processors/restock_diff/__init__.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 7264,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 9.572496906854212,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "test_price_decimal_comma",
+          "joern": {
+            "annotation_digest": "df5cd8539dd40125757a85840f0397d51ba757525c2940077c3b2aa8850812b3",
+            "bytes_read": 5166,
+            "cache": "hit",
+            "cache_key": "0e3bca9a0e35b915bddb36ef820d08bb3d102b3b6aea6982bd61ff613baf4505",
+            "dominance": 2,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "present",
+            "statement": null,
+            "version": "5"
+          },
+          "label": 0,
+          "line": 47,
+          "path": "changedetectionio/tests/unit/test_restock_logic.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 5166,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 3.0875205993652344e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 2,
+          "build_language": "python",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 2,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.257,
+        "compute_seconds": 19.013,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 9.573,
+        "wall_seconds": 19.29
+      }
+    },
+    {
+      "annotation_digest": "672f0afc2ebbe85ed0d1d4d559ead33acdb309f63697c6fbaee7d37f549a75cf",
+      "base": "7fd42873603012acb8c55a4fc3eaac9ab18e6559",
+      "case_id": "tiny-scientist-review-paper-7fd4287",
+      "covering_operations": {
+        "joern": [],
+        "trace": []
+      },
+      "family": "path",
+      "head": "d0d4d6ed91c378d5201ac60dcd8e7c3303412d66",
+      "kind": "vulnerability",
+      "labelled": {
+        "joern": {
+          "covered": false,
+          "reason": null,
+          "state": "empty",
+          "statement": "no source-to-sink path; dominance: none"
+        },
+        "trace": {
+          "covered": false,
+          "reason": null,
+          "state": "failed",
+          "statement": "to be read"
+        }
+      },
+      "language": "python",
+      "repo": "ulab-uiuc/tiny-scientist",
+      "rows": [
+        {
+          "build_language": "python",
+          "function": "review_paper",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 26557,
+            "cache": "hit",
+            "cache_key": "acae43f603a550fd3df2f8640d91a0ea5ec7fbdd9803e9535108a7a740bed3b0",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 1,
+          "line": 721,
+          "path": "backend/app.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 26557,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 1.5567028080113232,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 1,
+          "build_language": "python",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 1,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.054,
+        "compute_seconds": 3.019,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 1.557,
+        "wall_seconds": 3.077
+      }
+    },
+    {
+      "annotation_digest": "be5efeff852b1048b6c5e2862417b4bde9c7793f0ff335c1e8c29095113127d6",
+      "base": "6fe70808469c1b05ae687c8f544c6fc077ef677f",
+      "case_id": "tiny-scientist-ordinary-ce3e036c3caafa657b0c014e06fe1215ed44b145",
+      "head": "ce3e036c3caafa657b0c014e06fe1215ed44b145",
+      "kind": "ordinary",
+      "repo": "ulab-uiuc/tiny-scientist",
+      "rows": [
+        {
+          "build_language": "python",
+          "function": "_clean_invalid_citations",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 36887,
+            "cache": "hit",
+            "cache_key": "8d20531e807335ac9b86948fa01a85ade462e9e6cbb37d6a8a8ede404efbd18a",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 434,
+          "path": "tiny_scientist/utils/output_formatter.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 36887,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 1.6824374962598085,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "citation_replacer",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 36887,
+            "cache": "hit",
+            "cache_key": "f79f4123d53a1dc899c7e306b8e406c976b49aa6ae5fd1ef7f51785d7afc3a80",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 453,
+          "path": "tiny_scientist/utils/output_formatter.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 36887,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 3.78880649805069e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "run",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 36887,
+            "cache": "hit",
+            "cache_key": "7889c3bc5c66ce3848a2f2ee630b02851b63c77a89d2a9bd1dee2e66f04c2ad5",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 813,
+          "path": "tiny_scientist/utils/output_formatter.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 36887,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 4.953378811478615e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 3,
+          "build_language": "python",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 3,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.052,
+        "compute_seconds": 3.686,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 1.683,
+        "wall_seconds": 3.742
+      }
+    },
+    {
+      "annotation_digest": "b3ccec698306f93d7517a9089d59d45a1bd8b1ecc9ca08a88fe183c34275a99a",
+      "base": "55d384ce9fd4b7f1b6de2c7c46f2ef0d7bf8bf1d",
+      "case_id": "tiny-scientist-ordinary-2ec90d3b19c448a060c79efa0e2e8a06317e2bf8",
+      "head": "2ec90d3b19c448a060c79efa0e2e8a06317e2bf8",
+      "kind": "ordinary",
+      "repo": "ulab-uiuc/tiny-scientist",
+      "rows": [
+        {
+          "build_language": "python",
+          "function": "test_claude_sdk_smoke_wires_generated_mcp",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 13651,
+            "cache": "hit",
+            "cache_key": "993e1cf23124c086f0cc51df9a78448f00b6b62af4245aac02a64c91f95030f0",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 219,
+          "path": "tests/test_sdk_smoke.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 13651,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 2.976373704150319,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "_setup_claude_sdk",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 51533,
+            "cache": "hit",
+            "cache_key": "7e7173f67ab66c921736050c8f8aa618cded8cea5b2514689b19d83240c0b3aa",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 140,
+          "path": "tiny_scientist/coder.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 51533,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 4.0343962609767914e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "_setup_openai_sdk",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 51533,
+            "cache": "hit",
+            "cache_key": "b3d853bcb54c1c1b34f571db4ba56bc8a7fc5eb3a02f31a54b76ea87043ad117",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 196,
+          "path": "tiny_scientist/coder.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 51533,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 3.6953017115592957e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "_code_step",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 51533,
+            "cache": "hit",
+            "cache_key": "63ebc64536eafaeec5c94aa208e30090ab1523ea78680ccd6ef67a15f962032b",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 457,
+          "path": "tiny_scientist/coder.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 51533,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 3.55839729309082e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "_truncate_prompt_text",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 51533,
+            "cache": "hit",
+            "cache_key": "6279219be1f4fd27e4e2332d1b09e211ac0d7372e21f687ee0b4d217e6eb5e60",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 1174,
+          "path": "tiny_scientist/coder.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 51533,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 3.8051046431064606e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "run",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 65729,
+            "cache": "hit",
+            "cache_key": "4869b4a247cdcd09953997933ed078443cbba5798419c704af6224c16804339a",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 1125,
+          "path": "tiny_scientist/thinker.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 65729,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 4.423502832651138e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "python",
+          "function": "run",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 70382,
+            "cache": "hit",
+            "cache_key": "91138cf54aecde25ba473c55d0ed92281f90adbb85c1167eecde007f7682bf14",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 1046,
+          "path": "tiny_scientist/writer.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 70382,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 4.504108801484108e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 7,
+          "build_language": "python",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 7,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.059,
+        "compute_seconds": 7.572,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 2.977,
+        "wall_seconds": 7.637
+      }
+    },
+    {
+      "annotation_digest": "f3a9fc7fa770bd95cb0244ab268035d2d7c0d99b6b154bbf0a760844ba72c923",
+      "base": "c8190fbefa3a50e7b0c16c001d2e05b0e920cfb4",
+      "case_id": "openhop-filepath-c8190fb",
+      "covering_operations": {
+        "joern": [],
+        "trace": []
+      },
+      "family": "path",
+      "head": "6bde78bf88aafa09a39dfaf45978c73d1c5fedc3",
+      "kind": "vulnerability",
+      "labelled": {
+        "joern": {
+          "covered": false,
+          "reason": null,
+          "state": "empty",
+          "statement": "no source-to-sink path; dominance: none"
+        },
+        "trace": {
+          "covered": false,
+          "reason": null,
+          "state": "failed",
+          "statement": "to be read"
+        }
+      },
+      "language": "typescript",
+      "repo": "naorsabag/openhop",
+      "rows": [
+        {
+          "build_language": "javascript",
+          "function": "<module>",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 3809,
+            "cache": "hit",
+            "cache_key": "149a2ff7b486a44e9d99a42fbabbe055c52ddd28ebb2506a9d959f17e34d01a6",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 1,
+          "line": 52,
+          "path": "packages/server/src/store.ts",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 15275,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 1.2755614686757326,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 1,
+          "build_language": "javascript",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 1,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.095,
+        "compute_seconds": 2.378,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 1.276,
+        "wall_seconds": 2.478
+      }
+    },
+    {
+      "annotation_digest": "9038047a482e77f93cef0e6fdc4208fe04ce163f7bf511a3af976dacb6405500",
+      "base": "e3f923687a2407c50a76d5fb2c0e3be975f1659a",
+      "case_id": "openhop-ordinary-c502a9ec698eeb2c4b57b66ee2c8c6b007f6cebe",
+      "head": "c502a9ec698eeb2c4b57b66ee2c8c6b007f6cebe",
+      "kind": "ordinary",
+      "repo": "naorsabag/openhop",
+      "rows": [
+        {
+          "build_language": "javascript",
+          "function": "resolveDependencies",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 3258,
+            "cache": "hit",
+            "cache_key": "94ca905f3e28fd5456b9127a8441c23888e451603c25ecbd8d248f613daa8f98",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 42,
+          "path": "packages/web/vite.config.ts",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 3258,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 1.1808515433222055,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 1,
+          "build_language": "javascript",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 1,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.063,
+        "compute_seconds": 2.283,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 1.181,
+        "wall_seconds": 2.352
+      }
+    },
+    {
+      "annotation_digest": "e4a571473f8696aa3087a9185a68daeb53780ae29dcc9029eac4f68bcb265ca5",
+      "base": "f12e7d94e8dd416836540885739333e5d84bea6b",
+      "case_id": "openhop-ordinary-e01f7e73731521bbeb3f3302bbb73f8fe351d2ad",
+      "head": "e01f7e73731521bbeb3f3302bbb73f8fe351d2ad",
+      "kind": "ordinary",
+      "repo": "naorsabag/openhop",
+      "rows": [
+        {
+          "build_language": "javascript",
+          "function": "FlowNodeComponentInner",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 10975,
+            "cache": "hit",
+            "cache_key": "511bb9b7b68635580e082a7f13830c3fa37baf211c0f10bff445ee18c81888a5",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 48,
+          "path": "packages/web/src/components/nodes/FlowNode.tsx",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 10975,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 1.1701995390467346,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        },
+        {
+          "build_language": "javascript",
+          "function": "SpriteBuilding",
+          "joern": {
+            "annotation_digest": "212bf2252070c11f509458cf6f13747943a5fcae4ba43b49c8fb3d08b05fe29c",
+            "bytes_read": 1778,
+            "cache": "hit",
+            "cache_key": "bc7c4166b0229ffad56eea7ab9da80c36b8def4ab84499a9e2e4ea42552371a1",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "image_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb",
+            "joern_version": "4.0.625",
+            "ok": true,
+            "query_seconds": 0.0,
+            "reason": null,
+            "startup_seconds": 0.0,
+            "state": "empty",
+            "statement": "no source-to-sink path; dominance: none",
+            "version": "5"
+          },
+          "label": 0,
+          "line": 5,
+          "path": "packages/web/src/components/nodes/NodeBuilding.tsx",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 1778,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 2.0914245396852493e-05,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 2,
+          "build_language": "javascript",
+          "causes": {},
+          "exit_statuses": [],
+          "query_seconds": 0,
+          "rows": 2,
+          "source_bytes": 0,
+          "started": false,
+          "startup_seconds": 0.0
+        }
+      ],
+      "times": {
+        "checkout_seconds": 0.068,
+        "compute_seconds": 2.302,
+        "joern_query_seconds": 0,
+        "joern_startup_seconds": 0.0,
+        "trace_seconds": 1.17,
+        "wall_seconds": 2.376
+      }
+    }
+  ],
+  "engine_processes": {
+    "all": 437,
+    "all_by_program": {
+      "git": 402,
+      "joern": 23,
+      "joern-parse": 4,
+      "jssrc2cpg": 5,
+      "pysrc2cpg": 3
+    },
+    "by_program": {
+      "joern": 23,
+      "joern-parse": 4,
+      "jssrc2cpg": 5,
+      "pysrc2cpg": 3
+    },
+    "total": 35
+  },
+  "exit_status": 0,
+  "experiment": "E0",
+  "guard": {
+    "reserved_identities_read": 12,
+    "sources": {
+      "benchmarks/measurements/*/NOTES.md": 21,
+      "benchmarks/measurements/*/accepted_repos.json": 1,
+      "benchmarks/valid/pilot/pool-valid.toml": 1
+    }
+  },
+  "image": {
+    "build": {
+      "TASK_BASE_DIGEST": "sha256:ac342c3d663d50165bc9ecdbfec0a70526f05cd9d546d45596ca6c97270e552e",
+      "TASK_BASE_TAG": "base-8efad0d"
+    },
+    "bytes": 2588371609,
+    "code": {
+      "bytes": 4772863,
+      "content": "bab5f5dc5fffcf7d96d22bdc1023a6d4efcffc7e3dd83a097213573a6d65b996",
+      "files": 381,
+      "package": "openultrasast",
+      "paths": [
+        "/app/benchmarks/driver",
+        "/venv/bin/ousast",
+        "/venv/lib/python3.12/site-packages/openultrasast",
+        "/venv/lib/python3.12/site-packages/openultrasast-2.2.0a1.dist-info"
+      ]
+    },
+    "code_digest": "5ffa75579ab74b55ad7c8675d3af3f1ffc82b2d135a96b846cb42d089cbcfc47",
+    "content": "e4013a0cd229eab00db13b1bdcdb5f6f463b932294b8286039f1376b6068ac8d",
+    "engine": {
+      "JAVA_HOME": "/opt/java/openjdk",
+      "java": "/opt/java/openjdk/bin/java",
+      "joern": "/opt/joern-cli/joern",
+      "joern-parse": "/opt/joern-cli/joern-parse",
+      "jssrc2cpg": "/opt/joern-cli/jssrc2cpg.sh",
+      "pysrc2cpg": "/opt/joern-cli/pysrc2cpg"
+    },
+    "files": 4619,
+    "roots": [
+      "/opt/joern-cli",
+      "/opt/java/openjdk",
+      "/venv"
+    ],
+    "stamp_digest": "f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb"
+  },
+  "spec": "dspy-driver, tasks.md 4.1",
+  "store": "/store",
+  "summary": {
+    "annotation_digest": "b471b388b9210f1a1a8a05bcebfbc010c1f59f2d0d16e2a0d7db670f62dc3ebd",
+    "by_family_language": {
+      "access_control": {
+        "python": {
+          "covered": 1,
+          "examples": 3,
+          "joern": {
+            "empty": 1,
+            "failed": 1,
+            "masked": 0,
+            "present": 1
+          },
+          "trace": {
+            "empty": 0,
+            "failed": 2,
+            "masked": 0,
+            "present": 1
+          }
+        },
+        "typescript": {
+          "covered": 1,
+          "examples": 2,
+          "joern": {
+            "empty": 1,
+            "failed": 1,
+            "masked": 0,
+            "present": 0
+          },
+          "trace": {
+            "empty": 0,
+            "failed": 1,
+            "masked": 0,
+            "present": 1
+          }
+        }
+      },
+      "path": {
+        "python": {
+          "covered": 1,
+          "examples": 4,
+          "joern": {
+            "empty": 3,
+            "failed": 0,
+            "masked": 0,
+            "present": 1
+          },
+          "trace": {
+            "empty": 0,
+            "failed": 4,
+            "masked": 0,
+            "present": 0
+          }
+        },
+        "typescript": {
+          "covered": 0,
+          "examples": 1,
+          "joern": {
+            "empty": 1,
+            "failed": 0,
+            "masked": 0,
+            "present": 0
+          },
+          "trace": {
+            "empty": 0,
+            "failed": 1,
+            "masked": 0,
+            "present": 0
+          }
+        }
+      }
+    },
+    "cache": {
+      "hit": 43,
+      "not_stored": 14,
+      "off_no_key": 5
+    },
+    "causes": {
+      "joern": [
+        {
+          "cases": [
+            "andrea9293-mcp-documentation-server-0913a4303cf82c9a",
+            "hkuds-vibe-trading-16a24d8276343ff1",
+            "lfnovo-open-notebook-create-source-1a35240e",
+            "openhop-filepath-c8190fb",
+            "openniw-jobs-0fc947",
+            "tiny-scientist-review-paper-7fd4287"
+          ],
+          "count": 6,
+          "reason": null,
+          "state": "empty",
+          "statement": "no source-to-sink path; dominance: none"
+        },
+        {
+          "cases": [
+            "langflow-get-flow-by-id-or-endpoint-name-2c9f498"
+          ],
+          "count": 1,
+          "reason": "engine_timeout",
+          "state": "failed",
+          "statement": "engine timed out"
+        },
+        {
+          "cases": [
+            "triggerdotdev-trigger.dev-30dec4b7031de737"
+          ],
+          "count": 1,
+          "reason": "graph_incomplete",
+          "state": "failed",
+          "statement": "engine work degraded"
+        }
+      ],
+      "trace": [
+        {
+          "cases": [
+            "andrea9293-mcp-documentation-server-0913a4303cf82c9a",
+            "changedetectionio-static-content-9d38b45",
+            "hkuds-vibe-trading-16a24d8276343ff1",
+            "langflow-get-flow-by-id-or-endpoint-name-2c9f498",
+            "lfnovo-open-notebook-create-source-1a35240e",
+            "openhop-filepath-c8190fb",
+            "openniw-jobs-0fc947",
+            "tiny-scientist-review-paper-7fd4287"
+          ],
+          "count": 8,
+          "reason": null,
+          "state": "failed",
+          "statement": "to be read"
+        }
+      ]
+    },
+    "engine_sessions": {
+      "by_cause": {
+        "engine_out_of_memory": 3,
+        "engine_timeout": 3,
+        "graph_incomplete": 2,
+        "source_parse_failed": 1
+      },
+      "sessions": [
+        {
+          "build_language": "javascript",
+          "case_id": "triggerdotdev-trigger.dev-30dec4b7031de737",
+          "cause": "graph_incomplete"
+        },
+        {
+          "build_language": "javascript",
+          "case_id": "triggerdotdev-trigger.dev-ordinary-7b2cff92f10e560c999ee34d6c00d6880c2a5f9f",
+          "cause": "engine_timeout"
+        },
+        {
+          "build_language": "javascript",
+          "case_id": "triggerdotdev-trigger.dev-ordinary-a4a08c449926ad24407f3f03e76fc2e08db9dfb7",
+          "cause": "engine_timeout"
+        },
+        {
+          "build_language": "javascript",
+          "case_id": "openniw-ordinary-35c0e29ef88f676c96de22b9d82ab4f8106f0f12",
+          "cause": "source_parse_failed"
+        },
+        {
+          "build_language": "python",
+          "case_id": "langflow-get-flow-by-id-or-endpoint-name-2c9f498",
+          "cause": "engine_timeout"
+        },
+        {
+          "build_language": "python",
+          "case_id": "langflow-ordinary-42fe47d1a45d607d1bcc334837d8231723170f08",
+          "cause": "engine_out_of_memory"
+        },
+        {
+          "build_language": "javascript",
+          "case_id": "lfnovo-open-notebook-ordinary-c439586afbb3b0fe6813b68f055607f313654b4d",
+          "cause": "graph_incomplete"
+        },
+        {
+          "build_language": "python",
+          "case_id": "hkuds-vibe-trading-ordinary-dce4eecd1d0ddc4f2f010f7acb0e03392cea6479",
+          "cause": "engine_out_of_memory"
+        },
+        {
+          "build_language": "python",
+          "case_id": "hkuds-vibe-trading-ordinary-9e4be3bf3df633808e41802ac1f0506ff99b9168",
+          "cause": "engine_out_of_memory"
+        }
+      ],
+      "started": 9
+    },
+    "fix_check_cache": {
+      "hit": 2
+    },
+    "ordinary": {
+      "examples": 20,
+      "joern": {
+        "rows": {
+          "empty": 32,
+          "failed": 17,
+          "masked": 0,
+          "present": 2
+        },
+        "with_present": 2
+      },
+      "trace": {
+        "rows": {
+          "empty": 0,
+          "failed": 50,
+          "masked": 0,
+          "present": 1
+        },
+        "with_present": 1
+      },
+      "with_flow": 0,
+      "with_flow_cases": []
+    },
+    "readiness": {
+      "access_control": {
+        "by_producer": {
+          "joern": 1,
+          "trace": 2
+        },
+        "covered": 2,
+        "examples": 5,
+        "not_covered": [
+          {
+            "case_id": "andrea9293-mcp-documentation-server-0913a4303cf82c9a",
+            "joern": {
+              "covered": false,
+              "reason": null,
+              "state": "empty",
+              "statement": "no source-to-sink path; dominance: none"
+            },
+            "language": "typescript",
+            "trace": {
+              "covered": false,
+              "reason": null,
+              "state": "failed",
+              "statement": "to be read"
+            }
+          },
+          {
+            "case_id": "openniw-jobs-0fc947",
+            "joern": {
+              "covered": false,
+              "reason": null,
+              "state": "empty",
+              "statement": "no source-to-sink path; dominance: none"
+            },
+            "language": "python",
+            "trace": {
+              "covered": false,
+              "reason": null,
+              "state": "failed",
+              "statement": "to be read"
+            }
+          },
+          {
+            "case_id": "langflow-get-flow-by-id-or-endpoint-name-2c9f498",
+            "joern": {
+              "covered": false,
+              "reason": "engine_timeout",
+              "state": "failed",
+              "statement": "engine timed out"
+            },
+            "language": "python",
+            "trace": {
+              "covered": false,
+              "reason": null,
+              "state": "failed",
+              "statement": "to be read"
+            }
+          }
+        ],
+        "not_measured": 0,
+        "ready": false
+      },
+      "path": {
+        "by_producer": {
+          "joern": 1
+        },
+        "covered": 1,
+        "dominance_only": 0,
+        "examples": 5,
+        "fix_still_flows": {
+          "cases": {
+            "changedetectionio-static-content-9d38b45": "yes"
+          },
+          "covered": 1,
+          "no": 0,
+          "not_measured": 0,
+          "yes": 1
+        },
+        "not_covered": [
+          {
+            "case_id": "lfnovo-open-notebook-create-source-1a35240e",
+            "joern": {
+              "covered": false,
+              "reason": null,
+              "state": "empty",
+              "statement": "no source-to-sink path; dominance: none"
+            },
+            "language": "python"
+          },
+          {
+            "case_id": "hkuds-vibe-trading-16a24d8276343ff1",
+            "joern": {
+              "covered": false,
+              "reason": null,
+              "state": "empty",
+              "statement": "no source-to-sink path; dominance: none"
+            },
+            "language": "python"
+          },
+          {
+            "case_id": "tiny-scientist-review-paper-7fd4287",
+            "joern": {
+              "covered": false,
+              "reason": null,
+              "state": "empty",
+              "statement": "no source-to-sink path; dominance: none"
+            },
+            "language": "python"
+          },
+          {
+            "case_id": "openhop-filepath-c8190fb",
+            "joern": {
+              "covered": false,
+              "reason": null,
+              "state": "empty",
+              "statement": "no source-to-sink path; dominance: none"
+            },
+            "language": "typescript"
+          }
+        ],
+        "not_measured": 0,
+        "ready": false
+      }
+    },
+    "rows_not_stored": 14,
+    "sessions_under_a_second": [],
+    "unmeasured_changes": []
+  },
+  "wall_seconds": 8173.059
+}

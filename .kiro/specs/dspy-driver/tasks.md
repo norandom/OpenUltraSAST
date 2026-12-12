@@ -99,7 +99,7 @@ by a green test.
   - Done when both commands work against a fixture run with the scripted model
   - _Requirements: 3.5, 3.6_
 
-- [ ] 4. E0, the delivery check
+- [x] 4. E0, the delivery check
 - [x] 4.1 The E0 command
   - Both producers over the frozen book, no model call, both API keys unset; the report per family and language of vulnerable examples whose annotation covers the labelled function, the causes for the rest, the count for ordinary examples, and the producer times
   - The cause table groups by the recorded reason, not only by the statement; each access-control example states whether the labelled function's guard is a decorator (design.md Amendment 11)
@@ -107,7 +107,7 @@ by a green test.
   - The image carries a stamp written at build time; the run refuses when `OUSAST_ENGINE_IMAGE_DIGEST` does not match it (design.md Amendment 8)
   - Done when the command runs on a fixture book and its report shows every field
   - _Requirements: 5.1, 5.2, 5.3, 5.5, 5.6, 8.5_
-- [ ] 4.2 Run E0 and read it
+- [x] 4.2 Run E0 and read it
   - The run on the frozen book in the shipped image; then the same run again
   - A family with fewer than four of five covered is reported not ready, with its examples and causes handed to `engine-change-scoped-analysis`
   - Done when the E0 record is published with the book's digest, the readiness of each family is stated, every successful answer in run 2 came from the store with the same bytes, and rebuilt failed sessions and their causes are listed

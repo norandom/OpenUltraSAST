@@ -1,0 +1,9 @@
+2026-12-12T11:30:33+01:00
+head 8c3c1bd1b802891909b4fbb66be4cc8e835b8f08
+origin 8c3c1bd1b802891909b4fbb66be4cc8e835b8f08
+image 7a4fbd1d02faa564087579bf8a829268a578250a6328a0e5e79d5d0638c497e5
+expected engine f61ae9dd23fd13abc2a9bbca884cf557e52e59694df78c8a4d885f4b4874c2eb
+expected code 5ffa75579ab74b55ad7c8675d3af3f1ffc82b2d135a96b846cb42d089cbcfc47
+host nonempty api-key variables 0
+worktree status follows
+?? .kiro/handover-2026-12-08.md

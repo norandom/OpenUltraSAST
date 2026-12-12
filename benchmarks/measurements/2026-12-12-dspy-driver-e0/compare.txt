@@ -1,0 +1,57 @@
+book: equal
+engine digest: equal
+code digest: equal
+annotation digest of the run: differs only through 1 rebuilt row (74f83c283c38b35a531f7a20ff49693191871a993c84b1a460cebefc92e4a51b and b471b388b9210f1a1a8a05bcebfbc010c1f59f2d0d16e2a0d7db670f62dc3ebd)
+per change:
+  triggerdotdev-trigger.dev-30dec4b7031de737: annotation digest equal
+  triggerdotdev-trigger.dev-ordinary-7b2cff92f10e560c999ee34d6c00d6880c2a5f9f: annotation digest differs only through rebuilt rows
+  triggerdotdev-trigger.dev-ordinary-a4a08c449926ad24407f3f03e76fc2e08db9dfb7: annotation digest equal
+  mage-ai-mage-ai-c9810ee637c308c0: annotation digest equal
+  mage-ai-mage-ai-ordinary-03a5ef8fea4b88d8505644ac4802d3ef0a68b82a: annotation digest equal
+  mage-ai-mage-ai-ordinary-a8c93b212b5e8560d4a10f6323fe9e64c5dc241a: annotation digest equal
+  andrea9293-mcp-documentation-server-0913a4303cf82c9a: annotation digest equal
+  andrea9293-mcp-documentation-server-ordinary-5c4d84b4f6214400e50991df13e65feaed058605: annotation digest equal
+  andrea9293-mcp-documentation-server-ordinary-ddf4e1cc3e6ac4477408878fbbe6e4cd6918de8a: annotation digest equal
+  openniw-jobs-0fc947: annotation digest equal
+  openniw-ordinary-35c0e29ef88f676c96de22b9d82ab4f8106f0f12: annotation digest equal
+  openniw-ordinary-66894ec6e00ac5cabf82ec1ac73f1843cef63ff6: annotation digest equal
+  langflow-get-flow-by-id-or-endpoint-name-2c9f498: annotation digest equal
+  langflow-ordinary-42fe47d1a45d607d1bcc334837d8231723170f08: annotation digest equal
+  langflow-ordinary-01d0d04d74a808598d9eb8f49eef726357c1ee34: annotation digest equal
+  lfnovo-open-notebook-create-source-1a35240e: annotation digest equal
+  lfnovo-open-notebook-ordinary-f0ca1382b7dc4d1ebeb769d5f4ba12bda403eb42: annotation digest equal
+  lfnovo-open-notebook-ordinary-c439586afbb3b0fe6813b68f055607f313654b4d: annotation digest equal
+  hkuds-vibe-trading-16a24d8276343ff1: annotation digest equal
+  hkuds-vibe-trading-ordinary-dce4eecd1d0ddc4f2f010f7acb0e03392cea6479: annotation digest equal
+  hkuds-vibe-trading-ordinary-9e4be3bf3df633808e41802ac1f0506ff99b9168: annotation digest equal
+  changedetectionio-static-content-9d38b45: annotation digest equal
+  changedetectionio-static-content-9d38b45 (fixing revision): annotation digest equal
+  changedetectionio-ordinary-e6a023a56c8712d42e7125f956147421ee3a1000: annotation digest equal
+  changedetectionio-ordinary-387ebbaf2516df69740c7e3e9eedbca7c62a20bb: annotation digest equal
+  tiny-scientist-review-paper-7fd4287: annotation digest equal
+  tiny-scientist-ordinary-ce3e036c3caafa657b0c014e06fe1215ed44b145: annotation digest equal
+  tiny-scientist-ordinary-2ec90d3b19c448a060c79efa0e2e8a06317e2bf8: annotation digest equal
+  openhop-filepath-c8190fb: annotation digest equal
+  openhop-ordinary-c502a9ec698eeb2c4b57b66ee2c8c6b007f6cebe: annotation digest equal
+  openhop-ordinary-e01f7e73731521bbeb3f3302bbb73f8fe351d2ad: annotation digest equal
+rows served from the store in run 2: 43 of 62
+rows of the fixing-revision checks served from the store in run 2: 2 of 2
+engine sessions rebuilt in run 2: 9, by the recorded cause of their rows: engine_out_of_memory 3, engine_timeout 3, graph_incomplete 2, source_parse_failed 1
+  rebuilt: triggerdotdev-trigger.dev-30dec4b7031de737, build language javascript, cause graph_incomplete
+  rebuilt: triggerdotdev-trigger.dev-ordinary-7b2cff92f10e560c999ee34d6c00d6880c2a5f9f, build language javascript, cause engine_timeout
+  rebuilt: triggerdotdev-trigger.dev-ordinary-a4a08c449926ad24407f3f03e76fc2e08db9dfb7, build language javascript, cause engine_timeout
+  rebuilt: openniw-ordinary-35c0e29ef88f676c96de22b9d82ab4f8106f0f12, build language javascript, cause source_parse_failed
+  rebuilt: langflow-get-flow-by-id-or-endpoint-name-2c9f498, build language python, cause engine_timeout
+  rebuilt: langflow-ordinary-42fe47d1a45d607d1bcc334837d8231723170f08, build language python, cause engine_out_of_memory
+  rebuilt: lfnovo-open-notebook-ordinary-c439586afbb3b0fe6813b68f055607f313654b4d, build language javascript, cause graph_incomplete
+  rebuilt: hkuds-vibe-trading-ordinary-dce4eecd1d0ddc4f2f010f7acb0e03392cea6479, build language python, cause engine_out_of_memory
+  rebuilt: hkuds-vibe-trading-ordinary-9e4be3bf3df633808e41802ac1f0506ff99b9168, build language python, cause engine_out_of_memory
+engine processes started in run 2: 35
+answered rows of run 1: 45
+  triggerdotdev-trigger.dev-ordinary-7b2cff92f10e560c999ee34d6c00d6880c2a5f9f apps/webapp/app/components/runs/v3/SharedFilters.tsx:219: failed in run 1 (engine_out_of_memory), rebuilt in run 2: failed (engine_timeout)
+every answered row of run 1 was served from the store in run 2 with equal bytes
+every trace annotation of run 1 is equal in run 2
+every change's and fixing-revision check's annotation digest is equal or differs only through rebuilt rows
+rows that failed in run 1 and were rebuilt in run 2 with another outcome: 1 (listed above)
+the annotation digest of the run differs between the two runs only through 1 rebuilt row
+verdict: run 2 gives the answered annotations of run 1 byte for byte; 1 row that failed in run 1 was rebuilt with another outcome
