@@ -186,6 +186,15 @@ by a green test.
   - _Design: Amendment 18_
   - _Boundary: benchmarks/driver/e0_compare.py, tests/test_driver_e0_reading.py_
   - _Depends: 4.9_
+- [x] 4.11 Split E0 session counts between head and fixing revision
+  - Every shared E0 session summary states the total sessions started and separates those for the head
+    revision from those for fixing-revision checks; the recorded-cause breakdown remains beside them
+  - Done when a fixture containing both sides first renders only the combined count, then the CLI,
+    Markdown and comparator formatter all render the same explicit head/fix split
+  - _Requirements: 5.6, 5.7_
+  - _Design: Amendment 19_
+  - _Boundary: benchmarks/driver/e0_report.py, tests/test_driver_e0_reading.py_
+  - _Depends: 4.10_
 
 - [ ] 5. E1, the baseline
 - [ ] 5.1 The E1 manifest and its refusals

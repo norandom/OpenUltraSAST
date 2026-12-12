@@ -44,6 +44,8 @@ NO_FLOW = "no source-to-sink flow reaches the function"
 READY_AT = 4
 NOT_MEASURED_EXIT = 3
 FIX_UNIT = "(fixing revision)"
+HEAD_REVISION = "head"
+FIXING_REVISION = "fixing_revision"
 
 Entry = Mapping[str, Any]
 
@@ -211,30 +213,75 @@ def session_cause(session: Mapping[str, Any]) -> str:
     return ", ".join(sorted(session.get("causes") or {})) or "unrecorded"
 
 
+def _session_units_with_revision(entry: Entry) -> list[tuple[str, Mapping[str, Any], str]]:
+    """A change's head and fixing-revision sessions, with a machine-readable revision side."""
+    units = [(str(entry["case_id"]), session, HEAD_REVISION) for session in entry["sessions"]]
+    fix = entry.get("fix_check") or {}
+    return units + [(f"{entry['case_id']} {FIX_UNIT}", session, FIXING_REVISION) for session in fix.get("sessions", [])]
+
+
 def session_units(entry: Entry) -> list[tuple[str, Mapping[str, Any]]]:
     """A change's engine sessions, each with the name it is listed by: the case at its head, and "<case> (fixing
     revision)" for the sessions of its fixing-revision check (Amendment 19)."""
-    units = [(str(entry["case_id"]), session) for session in entry["sessions"]]
-    fix = entry.get("fix_check") or {}
-    return units + [(f"{entry['case_id']} {FIX_UNIT}", session) for session in fix.get("sessions", [])]
+    return [(name, session) for name, session, _revision in _session_units_with_revision(entry)]
 
 
 def engine_sessions(entries: Sequence[Entry]) -> dict[str, Any]:
-    """The engine sessions the run started, each with the cause of its rows, and how many per cause."""
+    """The started sessions, split between head and fixing revision, with the cause of their rows."""
     started = [
-        {"case_id": name, "build_language": session["build_language"], "cause": session_cause(session)}
+        {
+            "case_id": name,
+            "build_language": session["build_language"],
+            "cause": session_cause(session),
+            "revision": revision,
+        }
         for entry in entries
-        for name, session in session_units(entry)
+        for name, session, revision in _session_units_with_revision(entry)
         if session["started"]
     ]
     by_cause = Counter(session["cause"] for session in started)
-    return {"started": len(started), "by_cause": dict(sorted(by_cause.items())), "sessions": started}
+    by_revision = Counter(session["revision"] for session in started)
+    return {
+        "started": len(started),
+        "by_revision": {HEAD_REVISION: by_revision[HEAD_REVISION], FIXING_REVISION: by_revision[FIXING_REVISION]},
+        "by_cause": dict(sorted(by_cause.items())),
+        "sessions": started,
+    }
+
+
+def _revision_counts(found: Mapping[str, Any]) -> tuple[int, int]:
+    """Read a coherent split, or normalize explicit fixing-revision evidence to the started total."""
+    total = int(found["started"])
+    recorded = found.get("by_revision")
+    recorded_fixing = 0
+    if isinstance(recorded, Mapping):
+        head, fixing = recorded.get(HEAD_REVISION), recorded.get(FIXING_REVISION)
+        if type(head) is int and type(fixing) is int and head >= 0 and fixing >= 0 and head + fixing == total:
+            return head, fixing
+        if type(fixing) is int and fixing >= 0:
+            recorded_fixing = fixing
+
+    sessions = found.get("sessions")
+    if not isinstance(sessions, Sequence) or isinstance(sessions, (str, bytes)):
+        sessions = ()
+    session_fixing = 0
+    for session in sessions:
+        if isinstance(session, Mapping):
+            revision = session.get("revision")
+            if revision not in (HEAD_REVISION, FIXING_REVISION):
+                case_id = session.get("case_id")
+                revision = FIXING_REVISION if isinstance(case_id, str) and case_id.endswith(f" {FIX_UNIT}") else HEAD_REVISION
+            session_fixing += revision == FIXING_REVISION
+    fixing = min(total, max(recorded_fixing, session_fixing))
+    return total - fixing, fixing
 
 
 def by_cause_text(found: Mapping[str, Any]) -> str:
-    """The started sessions in words: "N" alone, or "N, by the recorded cause of their rows: cause k, ..."."""
+    """The total, head/fixing-revision split and, when present, recorded causes of started sessions."""
+    head, fixing = _revision_counts(found)
+    counts = f"{found['started']} total (head {head}, fixing revision {fixing})"
     causes = ", ".join(f"{cause} {count}" for cause, count in found["by_cause"].items())
-    return f"{found['started']}, by the recorded cause of their rows: {causes}" if causes else str(found["started"])
+    return f"{counts}, by the recorded cause of their rows: {causes}" if causes else counts
 
 
 def summarise(entries: Sequence[Entry]) -> dict[str, Any]:

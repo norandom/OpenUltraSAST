@@ -108,17 +108,25 @@ def resolving(fixture, monkeypatch, exit_on=()):
     monkeypatch.setattr(engine_edge, "_engine_call", BookEngine(fixture["stubs"], unresolved=(), exit_on=exit_on))
 
 
-def test_the_record_lists_the_sessions_the_run_started_with_the_cause_of_their_rows(fixture_book, monkeypatch):  # noqa: F811
+def test_the_record_lists_the_sessions_the_run_started_with_the_cause_of_their_rows(fixture_book, monkeypatch, capsys):  # noqa: F811
     resolving(fixture_book, monkeypatch, exit_on=("src/ac_two.ts",))
     record, report, _ = run_e0(fixture_book)
     sessions = record["summary"]["engine_sessions"]
     # Twelve at the heads, three at the fixing revisions of the covered path examples (Amendment 19).
     assert sessions["started"] == 15
+    assert sessions["by_revision"] == {"head": 12, "fixing_revision": 3}
     assert sessions["by_cause"] == {"answered": 14, "engine_exit_1": 1}
     (failed,) = by_case(record)["ac-ts-two"]["sessions"]
     assert failed["started"] and failed["causes"] == {"engine_exit_1": 1}
-    assert "- engine sessions started: 15, by the recorded cause of their rows: answered 14, engine_exit_1 1" in report
-    assert {"case_id": "path-py (fixing revision)", "build_language": "python", "cause": "answered"} in sessions["sessions"]
+    session_text = "15 total (head 12, fixing revision 3), by the recorded cause of their rows: answered 14, engine_exit_1 1"
+    assert f"- engine sessions started: {session_text}" in report
+    assert f"engine sessions started: {session_text}" in capsys.readouterr().out
+    assert {
+        "case_id": "path-py (fixing revision)",
+        "build_language": "python",
+        "cause": "answered",
+        "revision": "fixing_revision",
+    } in sessions["sessions"]
 
 
 def test_a_second_run_reads_the_sessions_it_rebuilt_and_why(fixture_book, monkeypatch):  # noqa: F811
@@ -127,8 +135,11 @@ def test_a_second_run_reads_the_sessions_it_rebuilt_and_why(fixture_book, monkey
     second, report, _ = run_e0(fixture_book, "second")
     # The failed row was not stored, so its session is rebuilt, and the record says why; every other row is served.
     assert second["summary"]["engine_sessions"]["started"] == 1
+    assert second["summary"]["engine_sessions"]["by_revision"] == {"head": 1, "fixing_revision": 0}
     assert second["summary"]["engine_sessions"]["by_cause"] == {"engine_exit_1": 1}
-    assert "- engine sessions started: 1, by the recorded cause of their rows: engine_exit_1 1" in report
+    assert (
+        "- engine sessions started: 1 total (head 1, fixing revision 0), by the recorded cause of their rows: engine_exit_1 1"
+    ) in report
 
 
 def _entry(rows, sessions):
@@ -148,9 +159,73 @@ def test_the_causes_and_the_sessions_group_by_whatever_reason_codes_come():
     assert (group["statement"], group["reason"], group["cases"]) == ("engine out of memory", "engine out of memory", ["c"])
     assert e0_report.engine_sessions([entry]) == {
         "started": 1,
+        "by_revision": {"head": 1, "fixing_revision": 0},
         "by_cause": {"engine out of memory": 1},
-        "sessions": [{"case_id": "c", "build_language": "python", "cause": "engine out of memory"}],
+        "sessions": [{"case_id": "c", "build_language": "python", "cause": "engine out of memory", "revision": "head"}],
     }
+
+
+def test_session_text_prefers_structured_revision_and_reads_legacy_names():
+    structured = {
+        "started": 2,
+        "by_cause": {"answered": 2},
+        "sessions": [
+            {"case_id": "misleading (fixing revision)", "build_language": "python", "cause": "answered", "revision": "head"},
+            {"case_id": "plain", "build_language": "python", "cause": "answered", "revision": "head"},
+        ],
+    }
+    assert e0_report.by_cause_text(structured) == ("2 total (head 2, fixing revision 0), by the recorded cause of their rows: answered 2")
+
+    legacy = {
+        "started": 2,
+        "by_cause": {"answered": 2},
+        "sessions": [
+            {"case_id": "plain", "build_language": "python", "cause": "answered"},
+            {"case_id": "plain (fixing revision)", "build_language": "python", "cause": "answered"},
+        ],
+    }
+    assert e0_report.by_cause_text(legacy) == ("2 total (head 1, fixing revision 1), by the recorded cause of their rows: answered 2")
+
+
+@pytest.mark.parametrize(
+    ("started", "by_revision", "sessions", "split"),
+    [
+        (
+            1,
+            None,
+            [
+                {"case_id": "head", "revision": "head"},
+                {"case_id": "fix (fixing revision)"},
+            ],
+            "1 total (head 0, fixing revision 1)",
+        ),
+        (1, None, [{"case_id": "head-1"}, {"case_id": "head-2"}], "1 total (head 1, fixing revision 0)"),
+        (3, None, [{"case_id": "fix", "revision": "fixing_revision"}], "3 total (head 2, fixing revision 1)"),
+        (2, {"head": 2, "fixing_revision": 0}, [{"case_id": "fix", "revision": "fixing_revision"}], "2 total (head 2, fixing revision 0)"),
+        (1, {"head": 1, "fixing_revision": 1}, [], "1 total (head 0, fixing revision 1)"),
+        (2, {"fixing_revision": 1}, [], "2 total (head 1, fixing revision 1)"),
+        (3, {"head": 4, "fixing_revision": 1}, [{"case_id": "head"}], "3 total (head 2, fixing revision 1)"),
+        (1, {"head": 2, "fixing_revision": -1}, [], "1 total (head 1, fixing revision 0)"),
+    ],
+    ids=(
+        "overfull-head-and-fix-detail",
+        "overfull-head-detail",
+        "underfull-fix-detail",
+        "coherent-aggregate-wins",
+        "aggregate-sum-mismatch",
+        "partial-fix-aggregate",
+        "mismatch-keeps-fix-evidence",
+        "negative-fix-is-not-evidence",
+    ),
+)
+def test_session_text_normalizes_partial_or_incoherent_revision_detail(started, by_revision, sessions, split):
+    summary = {"started": started, "by_cause": {}, "sessions": sessions}
+    if by_revision is not None:
+        summary["by_revision"] = by_revision
+    text = e0_report.by_cause_text(summary)
+    assert text == split
+    head, fixing = (int(value) for value in text.removeprefix(f"{started} total (head ").removesuffix(")").split(", fixing revision "))
+    assert head >= 0 and fixing >= 0 and head + fixing == started
 
 
 # ---- the comparison of two runs (requirement 5.7 for answered rows; Amendment 18) ----
@@ -170,7 +245,7 @@ def test_two_runs_on_one_store_compare_equal(fixture_book, monkeypatch, capsys):
     assert "ac-py-decorator: annotation digest equal" in out
     rows = sum(len(entry["rows"]) for entry in json.loads(second.read_text())["changes"])
     assert f"rows served from the store in run 2: {rows} of {rows}" in out
-    assert "engine sessions rebuilt in run 2: 0" in out and "  rebuilt:" not in out
+    assert "engine sessions rebuilt in run 2: 0 total (head 0, fixing revision 0)" in out and "  rebuilt:" not in out
     assert "every answered row of run 1 was served from the store in run 2 with equal bytes" in out
     assert "every trace annotation of run 1 is equal in run 2" in out
     assert "run 2 gives the annotations of run 1 byte for byte" in out
@@ -184,7 +259,9 @@ def test_a_run_on_another_store_is_not_served_and_the_comparison_says_which_rows
     assert e0_compare.main([str(first), str(other.parent)]) == 1  # a record or the run's out directory
     out = capsys.readouterr().out
     assert "rows served from the store in run 2: 0 of" in out
-    assert "engine sessions rebuilt in run 2: 15, by the recorded cause of their rows: answered 15" in out
+    assert (
+        "engine sessions rebuilt in run 2: 15 total (head 12, fixing revision 3), by the recorded cause of their rows: answered 15"
+    ) in out
     assert "  rebuilt: path-py (fixing revision), build language python, cause answered" in out
     assert "path-py (fixing revision) path_one.py:4: answered in run 1, not served from the store in run 2 (cache stored)" in out
     assert "ac-py-decorator ac_decorator.py:7: answered in run 1, not served from the store in run 2 (cache stored)" in out
@@ -336,11 +413,14 @@ def test_a_second_run_rebuilds_only_the_failed_session_and_compares_equal(fixtur
     run1, run2 = (json.loads(path.read_text()) for path in (first, second))
     (failed,) = by_case(run1)["ac-ts-two"]["rows"]
     assert failed["joern"]["ok"] is False and e0_report.reason_code(failed["joern"]["reason"]) == cause
-    assert run2["summary"]["engine_sessions"]["sessions"] == [{"case_id": "ac-ts-two", "build_language": "javascript", "cause": cause}]
+    assert run2["summary"]["engine_sessions"]["sessions"] == [
+        {"case_id": "ac-ts-two", "build_language": "javascript", "cause": cause, "revision": "head"}
+    ]
+    assert run2["summary"]["engine_sessions"]["by_revision"] == {"head": 1, "fixing_revision": 0}
     capsys.readouterr()
     assert e0_compare.main([str(first), str(second)]) == 0
     out = capsys.readouterr().out
-    assert f"engine sessions rebuilt in run 2: 1, by the recorded cause of their rows: {cause} 1" in out
+    assert (f"engine sessions rebuilt in run 2: 1 total (head 1, fixing revision 0), by the recorded cause of their rows: {cause} 1") in out
     assert f"  rebuilt: ac-ts-two, build language javascript, cause {cause}" in out
     rows = sum(len(entry["rows"]) for entry in run2["changes"])
     assert f"rows served from the store in run 2: {rows - 1} of {rows}" in out
@@ -389,15 +469,18 @@ def test_an_unclean_engine_row_is_a_rebuilt_failure_not_an_answered_row(fixture_
         assert row["joern"]["bytes_read"] > 0
         assert row["joern"]["exit_status"] == 0
     assert run2["summary"]["engine_sessions"]["started"] == 1
+    assert run2["summary"]["engine_sessions"]["by_revision"] == {"head": 1, "fixing_revision": 0}
     assert run2["summary"]["engine_sessions"]["by_cause"] == {"graph_incomplete": 1}
     assert run2["summary"]["engine_sessions"]["sessions"] == [
-        {"case_id": "ac-ts-two", "build_language": "javascript", "cause": "graph_incomplete"}
+        {"case_id": "ac-ts-two", "build_language": "javascript", "cause": "graph_incomplete", "revision": "head"}
     ]
     capsys.readouterr()
     assert e0_compare.main([str(first), str(second)]) == 0
     out = capsys.readouterr().out
     assert "answered rows of run 1:" in out
-    assert "engine sessions rebuilt in run 2: 1, by the recorded cause of their rows: graph_incomplete 1" in out
+    assert (
+        "engine sessions rebuilt in run 2: 1 total (head 1, fixing revision 0), by the recorded cause of their rows: graph_incomplete 1"
+    ) in out
     assert "  rebuilt: ac-ts-two, build language javascript, cause graph_incomplete" in out
     assert "ac-ts-two src/ac_two.ts:3: answered in run 1" not in out
     assert "every answered row of run 1 was served from the store in run 2 with equal bytes" in out
