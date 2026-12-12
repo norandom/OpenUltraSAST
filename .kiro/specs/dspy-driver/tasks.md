@@ -175,6 +175,17 @@ by a green test.
   - _Design: Amendment 23_
   - _Boundary: cpg/backend.py, hunt/annotations/engine_session.py, tests/test_cpg_backend.py, tests/test_hunt_annotations_failures.py_
   - _Depends: 4.8_
+- [x] 4.10 Refuse a structurally malformed E0 record
+  - The E0 comparator validates the nested record shapes it consumes; valid JSON with a malformed
+    summary, row, session or cache structure is an input refusal with exit 2 and a bounded
+    `E0 compare:` message, never an exit-1 traceback
+  - Done when a test first reaches comparison with a malformed nested value and raises an uncaught
+    exception, then proves bounded exit 2 while the existing valid pair and invalid-JSON cases retain
+    their behavior
+  - _Requirements: 1.7, 5.7_
+  - _Design: Amendment 18_
+  - _Boundary: benchmarks/driver/e0_compare.py, tests/test_driver_e0_reading.py_
+  - _Depends: 4.9_
 
 - [ ] 5. E1, the baseline
 - [ ] 5.1 The E1 manifest and its refusals
@@ -468,4 +479,7 @@ by a green test.
   stay unchanged and render on a canonical attempt marked `status=failed` and
   `failure=non_fresh_samples`. Validate persisted text before canonical UTF-8 encoding, and prove a
   resolved checkout path is contained before reading it.
+- 4.10 (2026-12-12): validate every E0 comparator field before use, including mapping keys that later
+  become output. Rejected persisted text is bounded, nonempty printable single-line data and is never
+  echoed; nullable producer fields remain nullable where the comparator already supports that shape.
 

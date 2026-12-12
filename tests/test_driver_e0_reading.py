@@ -6,8 +6,10 @@ The fixture book, its scripted engine and prover are `test_driver_e0`'s; no key 
 
 from __future__ import annotations
 
+import copy
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -454,6 +456,358 @@ def test_an_unreadable_record_is_refused(tmp_path, capsys):
     (tmp_path / "e0-record.json").write_text("not json")
     assert e0_compare.main([str(tmp_path), str(tmp_path / "absent")]) == e0_compare.CANNOT_COMPARE
     assert "cannot read" in capsys.readouterr().err
+
+
+def _minimal_comparable_record():
+    names = ("book", "engine", "code", "run", "change", "trace", "joern", "key")
+    digests = {name: character * 64 for name, character in zip(names, "12345678", strict=True)}
+    row = {
+        "path": "app.py",
+        "line": 3,
+        "trace": {"annotation_digest": digests["trace"]},
+        "joern": {"annotation_digest": digests["joern"], "ok": True, "cache": "hit", "cache_key": digests["key"]},
+    }
+    return {
+        "book": {"digest": digests["book"]},
+        "image": {"stamp_digest": digests["engine"], "code_digest": digests["code"]},
+        "changes": [{"case_id": "case", "annotation_digest": digests["change"], "rows": [row], "sessions": []}],
+        "summary": {
+            "annotation_digest": digests["run"],
+            "engine_sessions": {"started": 0, "by_cause": {}, "sessions": []},
+        },
+        "engine_processes": {"total": 0},
+    }
+
+
+def _write_record(path, record):
+    path.write_text(json.dumps(record))
+    return path
+
+
+def _summary_session(**updates):
+    return {"case_id": "case", "build_language": "python", "cause": "answered", **updates}
+
+
+def test_the_command_refuses_a_structurally_malformed_summary_without_a_traceback(tmp_path):
+    first = _minimal_comparable_record()
+    first["summary"] = []
+    one = _write_record(tmp_path / "one.json", first)
+    two = _write_record(tmp_path / "two.json", _minimal_comparable_record())
+
+    completed = subprocess.run(
+        [sys.executable, "-m", "benchmarks.driver.e0_compare", str(one), str(two)],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+    assert completed.returncode == e0_compare.CANNOT_COMPARE
+    assert completed.stdout == ""
+    assert completed.stderr == f"E0 compare: cannot read an E0 record at {one}: summary must be an object\n"
+    assert "Traceback" not in completed.stderr
+
+
+@pytest.mark.parametrize(
+    ("part", "prepare", "said"),
+    [
+        (
+            "nonfinite-line",
+            lambda record: json.dumps(record).replace('"line": 3', '"line": 1e309'),
+            "changes[0].rows[0].line must be an integer",
+        ),
+        (
+            "cache-object",
+            lambda record: json.dumps(record).replace('"cache": "hit"', '"cache": {"payload": "DO_NOT_ECHO"}'),
+            "changes[0].rows[0].joern.cache must be a string",
+        ),
+    ],
+)
+def test_the_command_refuses_malformed_consumed_leaves_with_a_bounded_message(tmp_path, part, prepare, said):
+    one = tmp_path / f"{part}.json"
+    one.write_text(prepare(_minimal_comparable_record()))
+    two = _write_record(tmp_path / "valid.json", _minimal_comparable_record())
+
+    completed = subprocess.run(
+        [sys.executable, "-m", "benchmarks.driver.e0_compare", str(one), str(two)],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+    assert completed.returncode == e0_compare.CANNOT_COMPARE
+    assert completed.stdout == ""
+    assert completed.stderr == f"E0 compare: cannot read an E0 record at {one}: {said}\n"
+    assert len(completed.stderr) < 512
+    assert "DO_NOT_ECHO" not in completed.stderr
+    assert "Traceback" not in completed.stderr
+
+
+@pytest.mark.parametrize("part", ["book", "engine", "cache"])
+def test_the_command_refuses_oversized_consumed_strings_without_disclosing_them(tmp_path, part):
+    first, second = (_minimal_comparable_record() for _ in range(2))
+    marker = "DO_NOT_DISCLOSE_" * 8000
+    if part == "book":
+        first["book"]["digest"] = marker
+    elif part == "engine":
+        first["image"]["stamp_digest"] = marker
+    else:
+        second["changes"][0]["rows"][0]["joern"]["cache"] = marker
+    one = _write_record(tmp_path / "one.json", first)
+    two = _write_record(tmp_path / "two.json", second)
+
+    completed = subprocess.run(
+        [sys.executable, "-m", "benchmarks.driver.e0_compare", str(one), str(two)],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+    assert completed.returncode == e0_compare.CANNOT_COMPARE
+    assert completed.stdout == ""
+    assert len(completed.stderr) < 512
+    assert completed.stderr.startswith("E0 compare: cannot read an E0 record at ")
+    assert marker[:40] not in completed.stderr
+    assert "Traceback" not in completed.stderr
+
+
+@pytest.mark.parametrize("cause_map", ["summary", "fallback"])
+@pytest.mark.parametrize("malformation", ["oversized", "multiline", "empty"])
+def test_the_command_refuses_unsafe_cause_count_keys_without_disclosing_them(tmp_path, cause_map, malformation):
+    first = _minimal_comparable_record()
+    marker = "DO_NOT_DISCLOSE_" * 8000
+    injected_line = "INJECTED_E0_LINE"
+    bad_key = {
+        "oversized": marker,
+        "multiline": f"answered\n{injected_line}\x00",
+        "empty": "",
+    }[malformation]
+    if cause_map == "summary":
+        first["summary"]["engine_sessions"]["by_cause"] = {bad_key: 1}
+        location = "summary.engine_sessions.by_cause"
+    else:
+        first["summary"].pop("engine_sessions")
+        first["changes"][0]["sessions"] = [{"build_language": "python", "started": True, "causes": {bad_key: 1}}]
+        location = "changes[0].sessions[0].causes"
+    one = _write_record(tmp_path / f"{cause_map}-{malformation}.json", first)
+    two = _write_record(tmp_path / "valid.json", _minimal_comparable_record())
+
+    completed = subprocess.run(
+        [sys.executable, "-m", "benchmarks.driver.e0_compare", str(one), str(two)],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+    assert completed.returncode == e0_compare.CANNOT_COMPARE
+    assert completed.stdout == ""
+    assert completed.stderr == (
+        f"E0 compare: cannot read an E0 record at {one}: {location} keys must be a non-empty single-line string of at most 300 characters\n"
+    )
+    assert len(completed.stderr) < 512
+    assert marker[:40] not in completed.stderr
+    assert injected_line not in completed.stderr
+    assert "Traceback" not in completed.stderr
+
+
+@pytest.mark.parametrize(
+    ("part", "edit", "said"),
+    [
+        ("summary", lambda record: record.update(summary=[]), "summary must be an object"),
+        ("row", lambda record: record["changes"][0]["rows"].__setitem__(0, []), "changes[0].rows[0] must be an object"),
+        (
+            "session",
+            lambda record: record["summary"]["engine_sessions"].update(sessions=[[]]),
+            "summary.engine_sessions.sessions[0] must be an object",
+        ),
+        ("cache", lambda record: record["changes"][0]["rows"][0].update(joern=[]), "changes[0].rows[0].joern must be an object"),
+        ("line-bool", lambda record: record["changes"][0]["rows"][0].update(line=True), "changes[0].rows[0].line must be an integer"),
+        (
+            "line-fraction",
+            lambda record: record["changes"][0]["rows"][0].update(line=3.5),
+            "changes[0].rows[0].line must be an integer",
+        ),
+        (
+            "ok-int",
+            lambda record: record["changes"][0]["rows"][0]["joern"].update(ok=1),
+            "changes[0].rows[0].joern.ok must be a boolean",
+        ),
+        (
+            "cache-key-object",
+            lambda record: record["changes"][0]["rows"][0]["joern"].update(cache_key={"payload": "DO_NOT_ECHO"}),
+            "changes[0].rows[0].joern.cache_key must be a string or null",
+        ),
+        (
+            "summary-digest-object",
+            lambda record: record["summary"].update(annotation_digest={"payload": "DO_NOT_ECHO"}),
+            "summary.annotation_digest must be a string",
+        ),
+        (
+            "book-digest-object",
+            lambda record: record["book"].update(digest={"payload": "DO_NOT_ECHO"}),
+            "book.digest must be a string",
+        ),
+        (
+            "engine-digest-object",
+            lambda record: record["image"].update(stamp_digest={"payload": "DO_NOT_ECHO"}),
+            "image.stamp_digest must be a string",
+        ),
+        (
+            "code-digest-object",
+            lambda record: record["image"].update(code_digest={"payload": "DO_NOT_ECHO"}),
+            "image.code_digest must be a string",
+        ),
+        (
+            "change-digest-object",
+            lambda record: record["changes"][0].update(annotation_digest={"payload": "DO_NOT_ECHO"}),
+            "changes[0].annotation_digest must be a string",
+        ),
+        (
+            "row-digest-object",
+            lambda record: record["changes"][0]["rows"][0]["trace"].update(annotation_digest={"payload": "DO_NOT_ECHO"}),
+            "changes[0].rows[0].trace.annotation_digest must be a string",
+        ),
+        (
+            "joern-digest-object",
+            lambda record: record["changes"][0]["rows"][0]["joern"].update(annotation_digest={"payload": "DO_NOT_ECHO"}),
+            "changes[0].rows[0].joern.annotation_digest must be a string",
+        ),
+        (
+            "reason-object",
+            lambda record: record["changes"][0]["rows"][0]["joern"].update(reason={"payload": "DO_NOT_ECHO"}),
+            "changes[0].rows[0].joern.reason must be a string or null",
+        ),
+        (
+            "statement-object",
+            lambda record: record["changes"][0]["rows"][0]["joern"].update(statement={"payload": "DO_NOT_ECHO"}),
+            "changes[0].rows[0].joern.statement must be a string or null",
+        ),
+        (
+            "process-total-object",
+            lambda record: record["engine_processes"].update(total={"payload": "DO_NOT_ECHO"}),
+            "engine_processes.total must be an integer",
+        ),
+        (
+            "session-started-bool",
+            lambda record: record["summary"]["engine_sessions"].update(started=True),
+            "summary.engine_sessions.started must be an integer",
+        ),
+        (
+            "session-cause-object",
+            lambda record: record["summary"]["engine_sessions"].update(sessions=[_summary_session(cause={"payload": "DO_NOT_ECHO"})]),
+            "summary.engine_sessions.sessions[0].cause must be a string",
+        ),
+        (
+            "session-language-object",
+            lambda record: record["summary"]["engine_sessions"].update(
+                sessions=[_summary_session(build_language={"payload": "DO_NOT_ECHO"})]
+            ),
+            "summary.engine_sessions.sessions[0].build_language must be a string",
+        ),
+        (
+            "session-case-object",
+            lambda record: record["summary"]["engine_sessions"].update(sessions=[_summary_session(case_id={"payload": "DO_NOT_ECHO"})]),
+            "summary.engine_sessions.sessions[0].case_id must be a string",
+        ),
+        (
+            "cause-count-bool",
+            lambda record: record["summary"]["engine_sessions"].update(by_cause={"answered": True}),
+            "summary.engine_sessions.by_cause values must be non-negative integers",
+        ),
+        (
+            "fallback-cause-count-bool",
+            lambda record: (
+                record["summary"].pop("engine_sessions"),
+                record["changes"][0].update(sessions=[{"build_language": "python", "started": True, "causes": {"answered": True}}]),
+            ),
+            "changes[0].sessions[0].causes values must be non-negative integers",
+        ),
+        (
+            "path-object",
+            lambda record: record["changes"][0]["rows"][0].update(path={"payload": "DO_NOT_ECHO"}),
+            "changes[0].rows[0].path must be a string",
+        ),
+        (
+            "case-object",
+            lambda record: record["changes"][0].update(case_id={"payload": "DO_NOT_ECHO"}),
+            "changes[0].case_id must be a string",
+        ),
+        (
+            "missing-producer",
+            lambda record: record["changes"][0]["rows"][0].pop("trace"),
+            "changes[0].rows[0] holds no trace",
+        ),
+    ],
+)
+def test_nested_record_shapes_consumed_by_the_comparator_are_refused(tmp_path, capsys, part, edit, said):
+    first = copy.deepcopy(_minimal_comparable_record())
+    edit(first)
+    one = _write_record(tmp_path / f"{part}.json", first)
+    two = _write_record(tmp_path / "valid.json", _minimal_comparable_record())
+
+    assert e0_compare.main([str(one), str(two)]) == e0_compare.CANNOT_COMPARE
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"E0 compare: cannot read an E0 record at {one}: {said}\n"
+    assert "DO_NOT_ECHO" not in captured.err
+
+
+def test_a_null_optional_fix_check_retains_the_absent_check_compatibility(tmp_path, capsys):
+    first, second = (_minimal_comparable_record() for _ in range(2))
+    first["changes"][0]["fix_check"] = None
+    second["changes"][0]["fix_check"] = None
+    one = _write_record(tmp_path / "one.json", first)
+    two = _write_record(tmp_path / "two.json", second)
+
+    assert e0_compare.main([str(one), str(two)]) == e0_compare.HOLDS
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert "verdict: run 2 gives the annotations of run 1 byte for byte" in captured.out
+
+
+def test_an_unmeasurable_fix_check_retains_its_null_digest_and_no_rows(tmp_path, capsys):
+    first, second = (_minimal_comparable_record() for _ in range(2))
+    unavailable = {"annotation_digest": None, "rows": [], "sessions": []}
+    first["changes"][0]["fix_check"] = copy.deepcopy(unavailable)
+    second["changes"][0]["fix_check"] = copy.deepcopy(unavailable)
+    one = _write_record(tmp_path / "one.json", first)
+    two = _write_record(tmp_path / "two.json", second)
+
+    assert e0_compare.main([str(one), str(two)]) == e0_compare.HOLDS
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert "case (fixing revision): annotation digest equal" in captured.out
+
+
+@pytest.mark.parametrize(
+    ("part", "edit", "expected"),
+    [
+        ("identical", lambda record: None, e0_compare.HOLDS),
+        ("different", lambda record: record["summary"].update(annotation_digest="9" * 64), e0_compare.DOES_NOT_HOLD),
+        ("missing-key", lambda record: record.pop("engine_processes"), e0_compare.CANNOT_COMPARE),
+    ],
+)
+def test_minimal_records_retain_the_comparators_exit_semantics(tmp_path, capsys, part, edit, expected):
+    first, second = (_minimal_comparable_record() for _ in range(2))
+    edit(second)
+    one = _write_record(tmp_path / "one.json", first)
+    two = _write_record(tmp_path / f"{part}.json", second)
+
+    assert e0_compare.main([str(one), str(two)]) == expected
+    captured = capsys.readouterr()
+    assert ("E0 compare:" in captured.err) is (expected == e0_compare.CANNOT_COMPARE)
+
+
+def test_an_unexpected_runtime_fault_is_not_rewritten_as_an_input_refusal(tmp_path, monkeypatch, capsys):
+    one = _write_record(tmp_path / "one.json", _minimal_comparable_record())
+    two = _write_record(tmp_path / "two.json", _minimal_comparable_record())
+
+    def crash(first, second):
+        raise RuntimeError("unexpected comparator fault")
+
+    monkeypatch.setattr(e0_compare, "compare", crash)
+    with pytest.raises(RuntimeError, match="unexpected comparator fault"):
+        e0_compare.main([str(one), str(two)])
+    assert "E0 compare:" not in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("argv", [["--help"]])
