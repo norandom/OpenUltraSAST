@@ -96,8 +96,11 @@ by a green test.
   - _Depends: 3.1, 3.2_
 - [ ] 3.3 Show a page and rerun one example
   - `ousast-hunt page` shows the page of an example and run; `ousast-hunt rerun` runs one example and arm again and states the cost before it starts
+  - The run is Amendment 24's versioned, content-addressed `ExampleRun` bundle. `page` verifies and prints its immutable Markdown. `rerun` verifies the exact checkout, reuses the stored annotations, asks exactly three fresh samples, prints model/call count/caller ceiling before the first call, records actual spend, and writes a separate immutable attempt; it starts no producer or engine
   - Done when both commands work against a fixture run with the scripted model
   - _Requirements: 3.5, 3.6_
+  - _Design: Amendment 24_
+  - _Boundary: pyproject.toml, hunt/cli.py, hunt/run_bundle.py, tests/test_hunt_cli.py_
 
 - [x] 4. E0, the delivery check
 - [x] 4.1 The E0 command

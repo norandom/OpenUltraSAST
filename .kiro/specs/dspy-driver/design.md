@@ -123,6 +123,8 @@ src/openultrasast/hunt/
     commit_export.py        keyed source export
   sampling.py         ask a program k times, vote, keep every answer
   pages.py            render one page per example from run records; set the miss cause
+  run_bundle.py       versioned persisted ExampleRun bundles and content validation
+  cli.py              run, page and rerun command dispatch
   book.py             load, check and freeze the example book; refuse reserved repositories
 benchmarks/driver/
   book/               book.toml (the thirty changes), repos.json is local and git-ignored
@@ -139,11 +141,11 @@ benchmarks/driver/
 tests/
   test_hunt_annotations_*.py, test_route_parameter_sources.py
   test_driver_e0*.py, test_driver_image_stamp.py
-  test_hunt_sampling.py, test_hunt_pages.py, test_hunt_book.py
+  test_hunt_sampling.py, test_hunt_pages.py, test_hunt_cli.py, test_hunt_book.py
 ```
 
-This layout incorporates Amendments 6 and 17 to 22. It records the task 4.4 implementation without
-claiming the task 4.5 E0 records or task 5.1 E1 command have been produced.
+This layout incorporates Amendments 6 and 17 to 24. The final E0 records are published; the task 5.1 E1
+command has not been produced.
 
 ### Modified Files
 
@@ -523,4 +525,55 @@ contradiction between the strict store rule and the comparator:
     strict clean-work rule and the comparator's rule remain unchanged: every successful answer must be
     served from the store in run 2 with equal bytes; failed rows may be rebuilt and are listed with their
     causes. Task 4.6 implements this test-first before task 4.5 is rerun.
+
+Decided by the maintainer on 2026-12-12 after task 3.3 exposed a missing command and persistence contract:
+
+24. **A persisted example bundle makes page and rerun independent of E1.**
+    - Task 3.3 registers `ousast-hunt` as `openultrasast.hunt.cli:main`. It owns a versioned bundle under a
+      run directory. `run.json` records schema version 1, the book digest, model name and version, temperature,
+      maximum output tokens, adapter kind, sample count, and an arm table. Each arm entry records its mask and a
+      reconstructible program description: `HuntProgram`, repository-tools on or off, `max_iters`, the JSON value
+      returned by `dump_state`, and the `program_id` computed from that state and mask. An entries list maps one
+      `(example id, arm)` pair to a content identifier and page digest. The index is the only way a user-supplied
+      example or arm reaches a path; duplicate pairs or content identifiers are refused.
+    - `examples/<content-id>.json` serializes the complete `ExampleRun`, the exact rendered inputs, annotation
+      states and source digests. Its canonical bytes are UTF-8 JSON with sorted keys, compact separators,
+      non-ASCII characters unescaped and one final newline. The content identifier is SHA-256 of those exact
+      bytes; the payload contains no self identifier. `pages/<content-id>.md` is the immutable result of
+      `render_page`, and its digest is SHA-256 of the exact UTF-8 Markdown bytes. Schema version, content digest,
+      page digest, example and arm must agree before either command uses the bundle. Unknown versions and mixed
+      or edited records are refused.
+    - `ousast-hunt page RUN --example ID --arm ARM` resolves the unique index entry, verifies the bundle and
+      writes the stored Markdown to stdout byte for byte. It starts no model, producer or engine.
+    - `ousast-hunt rerun RUN --example ID --arm ARM --checkout PATH --ceiling-usd USD` verifies that the checkout
+      is at the stored head, that `git status --porcelain --untracked-files=all` is empty, and that every stored
+      source digest still matches. It reconstructs the recorded `HuntProgram`, loads the recorded DSPy state and
+      refuses unless its computed `program_id` equals the record. It reuses the stored annotation rows, rendered
+      inputs and annotation states, starts no producer or engine, and obtains exactly three new samples through
+      `sampling.ask`.
+    - A rerun creates an attempt-local empty DSPy response cache and passes no answer store. Before the first call
+      it flushes a line naming the model, `samples=3`, the recorded provider-call ceiling for that program, and the
+      required caller-supplied authorization ceiling; it does not call that ceiling a token-derived quotation.
+      Every returned sample must have `source=model`, `dspy_cache_hits=0` and at least one provider call; otherwise
+      the attempt is failed rather than called fresh. The fixture program has tools off, so its provider-call
+      ceiling and observed call count are both three. Measured spend is recorded afterward.
+    - A rerun never overwrites the original. It writes one content-addressed
+      `reruns/<content-id>/<attempt-id>.json` and its rendered `.md` page, using create-only publication. The
+      attempt records the original content ID, model/version/settings, ceiling, measured spend, answers and vote.
+      The attempt identifier is SHA-256 of the finalized canonical attempt payload, excluding any self identifier;
+      the JSON uses the same canonical bytes as an example. An existing identical file is an idempotent success;
+      an existing different file is refused. No partial attempt is reported as complete.
+    - The dependency direction is `pages`, `sampling` and `program` into `run_bundle`, then `run_bundle` into
+      `cli`; neither the renderer nor sampling imports the persistence or CLI layer. E1 may later write the same
+      bundle, but task 3.3 does not create an E1 manifest, run an E1 arm, start an engine or spend money in tests.
+    - Task 3.3 may change `pyproject.toml`, `hunt/cli.py`, a new `hunt/run_bundle.py`, and focused CLI/bundle
+      tests. A fixture bundle and DSPy scripted model must prove exact page display, selection of only the named
+      example and arm, the cost line preceding any call, exactly three fresh samples, checkout/content refusal,
+      and immutable separate attempt output.
+    - Command exit 0 means the requested page was printed or the complete rerun attempt was published. Argparse
+      usage errors, a non-finite or negative ceiling, an absent or ambiguous index entry, unsupported schema or
+      program kind, digest mismatch, dirty/wrong checkout, program-ID mismatch and create-only conflict return 2
+      with a bounded message on stderr, before model execution where applicable and without a traceback. An
+      unexpected persistence/runtime failure returns 1 with its exception type only. Model or parse failures are
+      retained as failed sample records and rendered by the existing page rules; they do not become clean answers.
 
