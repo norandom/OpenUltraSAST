@@ -143,6 +143,17 @@ by a green test.
   - _Requirements: 2.3, 2.5, 5.7_
   - _Design: Amendment 23_
   - _Depends: 4.4_
+- [x] 4.7 Keep exit evidence local to a row with no query
+  - When a row reuses a healthy engine session but starts no question of its own, it reports the
+    successful startup/census exit rather than a prior row's query exit; a row over a failed shared
+    build continues to report that build's decisive status
+  - Done when a test first reproduces a nonzero query exit on one row followed by an absent-from-graph
+    row with no new engine call, then proves the second row reports exit 0 without changing its reason,
+    shared input bytes or row-local query time
+  - _Requirements: 2.4, 2.5, 5.6_
+  - _Design: Amendments 18 and 20_
+  - _Boundary: hunt/annotations/engine_row.py, hunt/annotations/shared.py, tests/test_hunt_annotations_joern.py_
+  - _Depends: 4.6_
 
 - [ ] 5. E1, the baseline
 - [ ] 5.1 The E1 manifest and its refusals

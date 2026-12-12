@@ -81,7 +81,9 @@ if TYPE_CHECKING:
 # rejects reads "source could not be read". No failure is stored, so only the record of a row says the difference.
 # Version 5 (task 4.6): an apparent answer over an incomplete graph or recovered engine work is a failed annotation,
 # stated "engine work degraded". Such a row was never stored, but the version also records the changed semantics.
-JOERN_VERSION = "5"
+# Version 6 (task 4.7): a row that asks no question reports its shared start-up/census status, not the status left by
+# an earlier row's query. A failed shared build still reports that build's decisive status.
+JOERN_VERSION = "6"
 JOERN_COLUMNS = ("flows", "dominance")
 JOERN_CAUSES = (
     "no source-to-sink path",

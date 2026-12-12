@@ -41,7 +41,7 @@ from ..producers import Change, Context, _Absent
 from . import asked_subject, shared
 from .engine_answers import _dominance, _flows
 from .engine_edge import _EngineMeter, _failure_reason
-from .engine_session import _asked_build, _engine_session, _file_in_graph, _row_session
+from .engine_session import _asked_build, _engine_session, _EngineSession, _file_in_graph, _row_session
 
 
 def _question_failure(meter: _EngineMeter, since: int, answered: bool) -> str | None:
@@ -123,6 +123,7 @@ def _engine_row(root: Path, change: Change, path: str, line: int, ctx: Context) 
     result: dict[str, object] = dict.fromkeys(f"feature.joern.{name}" for name in shared.JOERN_COLUMNS)
     reason: str | None = None
     before = _query_seconds(ctx, path)
+    before_calls = _outcome_count(ctx, path)
     try:
         values = _joern(root, change, path, line, ctx)
         if set(values) != set(shared.JOERN_COLUMNS):
@@ -154,7 +155,7 @@ def _engine_row(root: Path, change: Change, path: str, line: int, ctx: Context) 
             "provenance.joern.bytes_read": bytes_read,
             "provenance.joern.image_digest": (os.environ.get(shared.JOERN_IMAGE_ENV) or "").strip() or None,
             "provenance.joern.joern_version": shared._version_text(),
-            "provenance.joern.exit_status": meter.exit_status if meter is not None else None,
+            "provenance.joern.exit_status": _exit_status(session, before_calls),
             "provenance.joern.startup_seconds": round(meter.startup_seconds, 3) if meter is not None else 0.0,
             "provenance.joern.query_seconds": round((meter.query_seconds - before) if meter is not None else 0.0, 3),
         }
@@ -178,3 +179,21 @@ def _query_seconds(ctx: Context, path: str) -> float:
     """The row's own session's query seconds at the start of this row, so the row records only its own questions."""
     session = _row_session(ctx, path)
     return session.meter.query_seconds if session is not None else 0.0
+
+
+def _outcome_count(ctx: Context, path: str) -> int:
+    """Where this row's own engine calls start in its shared session."""
+    session = _row_session(ctx, path)
+    return len(session.meter.outcomes) if session is not None else 0
+
+
+def _exit_status(session: _EngineSession | None, before_calls: int) -> int | None:
+    """The status of this row's own work, or of the shared build when the row asked no question."""
+    if session is None:
+        return None
+    meter = session.meter
+    if len(meter.outcomes) > before_calls or session.result is None:
+        return meter.exit_status
+    if session.startup_outcomes:
+        return meter.statuses[session.startup_outcomes - 1]
+    return meter.exit_status

@@ -211,7 +211,8 @@ def test_the_record_holds_the_instrument_fields(tmp_path, monkeypatch):
     # Version 3 (task 2.8): a repeated method name resolves by Joern's numbered name on the subject's own lines.
     # Version 4 (task 4.4 part b): engine failures read their real cause; a source the parser rejects is unreadable.
     # Version 5 (task 4.6): an apparent answer over unclean engine work is a failed annotation.
-    assert row["provenance.joern.version"] == "5"
+    # Version 6 (task 4.7): a row without a question reports its shared start-up/census status.
+    assert row["provenance.joern.version"] == "6"
     assert row["provenance.joern.bytes_read"] == len(PY_APP.encode("utf-8"))
     assert row["provenance.joern.image_digest"] == digest
     assert row["provenance.joern.exit_status"] == 0
@@ -267,6 +268,33 @@ def test_the_reason_names_this_rows_failure_not_an_earlier_one(tmp_path, monkeyp
     assert second["provenance.joern.exit_status"] == 1
     assert second["provenance.joern.reason"] == "engine_exit_1"
     assert second["feature.joern.flows"] == "engine did not start"
+
+
+def test_a_row_without_a_question_does_not_inherit_an_earlier_rows_exit_status(tmp_path, monkeypatch):
+    root, change = repository(
+        tmp_path,
+        PY_APP,
+        extra={"other.py": "def other():\n    return 1\n"},
+        lines=[[4, 4]],
+        name="app.py",
+    )
+    engine = _SequencedEngine(taint_answers=[7])
+    monkeypatch.setattr(engine_edge, "_engine_call", engine)
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    ctx = Context(root, change)
+
+    first = JOERN.compute(root, change, "app.py", 4, ctx)
+    calls_after_first = (engine.builds, tuple(engine.queries))
+    second = JOERN.compute(root, change, "other.py", 1, ctx)
+
+    assert first["provenance.joern.exit_status"] == 7
+    assert calls_after_first == (1, ("dominance", "taint"))
+    assert (engine.builds, tuple(engine.queries)) == calls_after_first
+    assert second["provenance.joern.reason"] == "source_file_absent_from_graph"
+    assert second["provenance.joern.bytes_read"] == first["provenance.joern.bytes_read"] > 0
+    assert second["provenance.joern.startup_seconds"] == first["provenance.joern.startup_seconds"]
+    assert second["provenance.joern.query_seconds"] == 0.0
+    assert second["provenance.joern.exit_status"] == 0
 
 
 def test_an_unreadable_source_tree_says_the_source_could_not_be_read(tmp_path, monkeypatch):
