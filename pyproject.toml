@@ -46,6 +46,7 @@ semantic = [
 
 [project.scripts]
 ousast = "openultrasast.cli:main"
+ousast-hunt = "openultrasast.hunt.cli:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

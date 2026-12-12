@@ -6,6 +6,9 @@
 
 The model key comes from the environment only. Records and the DSPy cache go under DIR; the pilot manifest is
 refused unless --pilot-report is given (the held-out set is a report surface, not a tuning surface).
+
+    ousast-hunt page RUN --example ID --arm ARM
+    ousast-hunt rerun RUN --example ID --arm ARM --checkout PATH --ceiling-usd USD
 """
 
 from __future__ import annotations
@@ -17,13 +20,11 @@ from pathlib import Path
 
 import dspy
 
-from benchmarks.unseen.replay import load_slice
-
 from . import program as hp
-from . import runner
+from . import run_bundle, runner
 
 
-def main(argv: list[str] | None = None) -> int:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run")
@@ -38,7 +39,19 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--no-tools", action="store_true", help="one prediction per change instead of the tool loop")
     run.add_argument("--max-iters", type=int, default=8)
     run.add_argument("--pilot-report", action="store_true")
-    args = parser.parse_args(argv)
+    for name in ("page", "rerun"):
+        command = commands.add_parser(name)
+        command.add_argument("run", type=Path)
+        command.add_argument("--example", required=True)
+        command.add_argument("--arm", required=True)
+        if name == "rerun":
+            command.add_argument("--checkout", type=Path, required=True)
+            command.add_argument("--ceiling-usd", type=float, required=True)
+    return parser
+
+
+def _run(args: argparse.Namespace) -> int:
+    from benchmarks.unseen.replay import load_slice
 
     mask = tuple(part.strip() for part in args.mask.split(",") if part.strip())
     args.out.mkdir(parents=True, exist_ok=True)
@@ -74,6 +87,48 @@ def main(argv: list[str] | None = None) -> int:
         )
     )
     return 0 if artifact is not None else 3
+
+
+def _page(args: argparse.Namespace) -> int:
+    try:
+        sys.stdout.buffer.write(run_bundle.load(args.run, args.example, args.arm).page)
+        sys.stdout.flush()
+        return 0
+    except run_bundle.BundleError as error:
+        print(f"page: {error}", file=sys.stderr)
+        return 2
+    except Exception as error:  # noqa: BLE001
+        print(f"page: {type(error).__name__}", file=sys.stderr)
+        return 1
+
+
+def _rerun(args: argparse.Namespace) -> int:
+    try:
+        attempt = run_bundle.rerun(
+            args.run,
+            args.example,
+            args.arm,
+            args.checkout,
+            args.ceiling_usd,
+            announce=lambda message: print(message, flush=True),
+        )
+        print(json.dumps({"attempt_id": attempt.attempt_id, "status": attempt.status}, sort_keys=True))
+        return 0
+    except run_bundle.BundleError as error:
+        print(f"rerun: {error}", file=sys.stderr)
+        return 2
+    except Exception as error:  # noqa: BLE001
+        print(f"rerun: {type(error).__name__}", file=sys.stderr)
+        return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    if args.command == "run":
+        return _run(args)
+    if args.command == "page":
+        return _page(args)
+    return _rerun(args)
 
 
 if __name__ == "__main__":

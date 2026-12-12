@@ -72,7 +72,7 @@ by a green test.
   - _Design: Amendment 14_
   - _Depends: 2.7_
 
-- [ ] 3. Reading a run
+- [x] 3. Reading a run
 - [x] 3.1 Three answers and a vote (P)
   - Ask a program three times with distinct sample indices; a location counts on two of three within ten lines; every answer and the agreement share are kept
   - First check in this task: three calls at the fixed temperature return three samples and not one cached answer; if not, use DSPy's rollout id
@@ -94,7 +94,7 @@ by a green test.
   - _Requirements: 3.1, 3.2, 3.4, 4.7, 6.3_
   - _Design: Amendment 15_
   - _Depends: 3.1, 3.2_
-- [ ] 3.3 Show a page and rerun one example
+- [x] 3.3 Show a page and rerun one example
   - `ousast-hunt page` shows the page of an example and run; `ousast-hunt rerun` runs one example and arm again and states the cost before it starts
   - The run is Amendment 24's versioned, content-addressed `ExampleRun` bundle. `page` verifies and prints its immutable Markdown. `rerun` verifies the exact checkout, reuses the stored annotations, asks exactly three fresh samples, prints model/call count/caller ceiling before the first call, records actual spend, and writes a separate immutable attempt; it starts no producer or engine
   - Done when both commands work against a fixture run with the scripted model
@@ -431,4 +431,9 @@ by a green test.
   stay visible and the row remains `not_stored`. A real two-run E0 fixture proves the rebuilt session is
   listed and excluded from the comparator's answered set. The parent completion gate passed 187 tests,
   Ruff format/check, C901 at 10 and mypy over 317 source files; it read nonempty production and test inputs.
+- 3.3 (2026-12-12): freshness and publication are separate. A returned sample is fresh only with
+  `source=model`, zero DSPy cache hits and at least one observed provider call; zero-call model failures
+  stay unchanged and render on a canonical attempt marked `status=failed` and
+  `failure=non_fresh_samples`. Validate persisted text before canonical UTF-8 encoding, and prove a
+  resolved checkout path is contained before reading it.
 
