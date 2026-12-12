@@ -119,8 +119,8 @@ class Context:
         for path in self.product_files:
             try:
                 text = self.read(path)
-            except _Absent:
-                # Same guard as entry_points: an empty product file is not this index's problem.
+            except (_Absent, OSError):
+                # Same guard as entry_points: an unavailable product file is not this index's problem.
                 continue
             language = source.canonical_language(detect_language(self.root / path))
             files.append((path, text, language))

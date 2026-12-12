@@ -1,6 +1,7 @@
 """Prover integration on instrumented local Git fixtures."""
 
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -641,6 +642,47 @@ def test_unread_file_whose_text_is_unknown_could_declare_any_name(tmp_path):
         tmp_path, "def get(job_id, status):\n    return job_id\n", {"services/secret.py": "def describe(job_id):\n    return job_id\n"}
     )
     _assert_located(root, change, None, _UnreadableContext(root, change))
+
+
+def test_os_refused_file_is_excluded_from_symbol_resolution(tmp_path, monkeypatch):
+    readable_source = 'from fastapi import*\napp=FastAPI()\n@app.get("/")\ndef show():\n return helper()\ndef helper(): return 1   \n'
+    refused_source = 'def refused_symbol():\n return db.execute("select secret from items")  \n'
+    assert len(readable_source.encode()) == 104
+    assert len(refused_source.encode()) == 71
+    root, change = repository(
+        tmp_path,
+        readable_source,
+        {"z_refused.py": refused_source},
+        [[4, 5]],
+        name="app.py",
+    )
+    readable_path = root / "app.py"
+    refused_path = root / "z_refused.py"
+    original_read_bytes = Path.read_bytes
+    read_sizes = {}
+    refused_reads = 0
+
+    def refuse_one_file(path):
+        nonlocal refused_reads
+        if path == refused_path:
+            assert read_sizes[readable_path] == 104
+            refused_reads += 1
+            raise PermissionError("fixture refusal")
+        data = original_read_bytes(path)
+        if path == readable_path:
+            read_sizes[path] = len(data)
+        return data
+
+    ctx = Context(root, change)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", refuse_one_file)
+        result = prove_change(root, change, ctx)
+
+    assert result.degradations == ({"path": "z_refused.py", "reason": "PermissionError"},)
+    assert refused_reads == 2
+    assert ctx.symbol_index.by_name["helper"][0].module == "app.py"
+    assert "refused_symbol" not in ctx.symbol_index.by_name
+    assert result.coverage.resolution_counts["complete_calls"] == 1
 
 
 @pytest.mark.parametrize(

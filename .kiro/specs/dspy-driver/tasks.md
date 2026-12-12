@@ -195,6 +195,16 @@ by a green test.
   - _Design: Amendment 19_
   - _Boundary: benchmarks/driver/e0_report.py, tests/test_driver_e0_reading.py_
   - _Depends: 4.10_
+- [x] 4.12 Keep a refused file out of prover symbol resolution
+  - When the OS refuses one product file, `prove_change` retains the file's `source could not be read`
+    degradation and builds its symbol index from the remaining readable files; the later resolution pass
+    never rereads the refused file as an uncaught `PermissionError`
+  - Done when a root-safe test first makes one exact real file read raise `PermissionError` after another
+    source was read, then proves the change returns its degradation without a traceback
+  - _Requirements: 2.3, 2.5_
+  - _Design: Trace producer failure contract_
+  - _Boundary: hunt/producers.py, tests/test_hunt_prover.py_
+  - _Depends: 4.11_
 
 - [ ] 5. E1, the baseline
 - [ ] 5.1 The E1 manifest and its refusals
