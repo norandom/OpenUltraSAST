@@ -45,6 +45,7 @@ def test_joern_closed_cause_list_matches_the_design():
         "function not found in graph",
         "source could not be read",
         "engine out of memory",
+        "engine work degraded",
     )
 
 
@@ -80,6 +81,8 @@ def test_joern_closed_cause_list_matches_the_design():
         ("engine_out_of_memory: java.lang.OutOfMemoryError: Java heap space", "engine out of memory"),
         ("engine_out_of_memory: Killed", "engine out of memory"),
         ("engine_out_of_memory", "engine out of memory"),
+        ("graph_incomplete: frontend dropped 2 source files", "engine work degraded"),
+        ("engine_recovered: startup invocation exit_1 was recovered", "engine work degraded"),
         # A reason that only resembles one of the new ones keeps the general statement.
         ("dominance_function_unresolved: and more", "engine did not start"),
         ("source_unreadable_elsewhere", "engine did not start"),
@@ -207,7 +210,8 @@ def test_the_record_holds_the_instrument_fields(tmp_path, monkeypatch):
     # Version 2 (task 2.5): the statements of a failure and the subject of a decorator line changed.
     # Version 3 (task 2.8): a repeated method name resolves by Joern's numbered name on the subject's own lines.
     # Version 4 (task 4.4 part b): engine failures read their real cause; a source the parser rejects is unreadable.
-    assert row["provenance.joern.version"] == "4"
+    # Version 5 (task 4.6): an apparent answer over unclean engine work is a failed annotation.
+    assert row["provenance.joern.version"] == "5"
     assert row["provenance.joern.bytes_read"] == len(PY_APP.encode("utf-8"))
     assert row["provenance.joern.image_digest"] == digest
     assert row["provenance.joern.exit_status"] == 0

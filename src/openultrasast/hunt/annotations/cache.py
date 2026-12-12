@@ -226,6 +226,36 @@ def _clean_work(ctx: Context, path: str, since: int) -> bool:
     return all(outcome == "ok" for outcome in (*outcomes[: session.startup_outcomes], *outcomes[since:]))
 
 
+def _work_degradation(ctx: Context, path: str, since: int) -> str | None:
+    """The incomplete graph or recovered invocation an apparent answer stands on, if either exists."""
+    session = _row_session(ctx, path)
+    if session is None or session.result is None:
+        return None
+    if session.result.unparsed:
+        count = len(session.result.unparsed)
+        return f"{shared._GRAPH_INCOMPLETE}: frontend dropped {count} source file{'s' if count != 1 else ''}"
+    outcomes = session.meter.outcomes
+    scoped = (("startup", outcomes[: session.startup_outcomes]), ("question", outcomes[since:]))
+    for scope, calls in scoped:
+        failed = next((outcome for outcome in calls if outcome != "ok"), None)
+        if failed is not None:
+            return f"{shared._ENGINE_RECOVERED}: {scope} invocation {failed} was recovered"
+    return None
+
+
+def _fail_degraded(row: dict[str, object], reason: str) -> None:
+    """Replace an apparent result over degraded work with the closed failure statement, preserving its instrument."""
+    statement = shared._cause_statement(reason)
+    row.update(
+        {
+            "feature.joern.flows": statement,
+            "feature.joern.dominance": statement,
+            "provenance.joern.ok": False,
+            "provenance.joern.reason": reason,
+        }
+    )
+
+
 def _keep(slot: _CacheSlot, row: Mapping[str, object], clean: bool) -> None:
     """Store an engine-made row under its key: a result or a listed failure, made by clean engine work (`clean`).
 
@@ -288,7 +318,11 @@ def joern_producer(store: MemoryStore | None = None) -> Producer:
         if row is None:
             since = _outcome_count(ctx, path)
             row = _engine_row(root, change, path, line, ctx)
-            _keep(slot, row, _clean_work(ctx, path, since))
+            clean = _clean_work(ctx, path, since)
+            degradation = None if clean else _work_degradation(ctx, path, since)
+            if row.get("provenance.joern.ok") is True and degradation is not None:
+                _fail_degraded(row, degradation)
+            _keep(slot, row, clean)
         row["provenance.joern.cache"] = slot.state
         row["provenance.joern.cache_key"] = slot.key.name if slot.key is not None else None
         return row

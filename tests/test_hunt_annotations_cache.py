@@ -321,16 +321,14 @@ class _DropsAFile(_Counting):
         return subprocess.CompletedProcess(args=done.args, returncode=done.returncode, stdout=warning, stderr="")
 
 
-@pytest.mark.parametrize("outcome", ["failure", "result"])
 @pytest.mark.parametrize("unclean", ["retried-build", "dropped-file"])
-def test_a_row_over_engine_work_that_was_not_clean_is_never_stored(tmp_path, monkeypatch, caplog, unclean, outcome):
+def test_an_answer_over_engine_work_that_was_not_clean_is_failed_and_never_stored(tmp_path, monkeypatch, caplog, unclean):
     monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
     _stub_frontends(tmp_path, monkeypatch)  # the frontend a failed joern-parse build is retried with
     root, change = _cached_tree(tmp_path, text=TWO_HANDLERS, extra={"other.py": "x = 1\n"})
     store = FileStore(tmp_path / "store")
-    methods = ("other",) if outcome == "failure" else ("download", "remove")
     for _ in range(2):
-        engine = {"retried-build": _FirstBuildFails, "dropped-file": _DropsAFile}[unclean](taint=[_FLOW], methods=methods)
+        engine = {"retried-build": _FirstBuildFails, "dropped-file": _DropsAFile}[unclean](taint=[_FLOW], methods=("download", "remove"))
         caplog.clear()
         with caplog.at_level(logging.INFO, logger=cpg_backend.__name__):
             # Two subjects of one change: the second row's own questions are clean, and it stands on the same build.
@@ -341,10 +339,15 @@ def test_a_row_over_engine_work_that_was_not_clean_is_never_stored(tmp_path, mon
         else:
             assert engine.builds == 1 and "could not parse 1 file(s)" in caplog.text, caplog.text
         assert engine.queries.count("dominance") == 2
+        reason = {"retried-build": "engine_recovered", "dropped-file": "graph_incomplete"}[unclean]
         for row in rows:
-            assert row["provenance.joern.ok"] is (outcome == "result"), row
-            if outcome == "failure":
-                assert row["provenance.joern.reason"] == "dominance_function_unresolved"
+            assert row["provenance.joern.ok"] is False, row
+            assert row["provenance.joern.reason"].startswith(f"{reason}: "), row
+            assert row["feature.joern.flows"] == row["feature.joern.dominance"] == "engine work degraded"
+            assert row["provenance.joern.bytes_read"] > 0
+            assert row["provenance.joern.exit_status"] == 0
+            assert isinstance(row["provenance.joern.startup_seconds"], float)
+            assert isinstance(row["provenance.joern.query_seconds"], float)
             assert row["provenance.joern.cache"] == "not_stored"
             assert row["provenance.joern.cache_key"]
     assert store.blob_names(module.JOERN_CACHE_PREFIX) == []

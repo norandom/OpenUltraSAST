@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 from test_driver_e0 import (  # noqa: F401  (fixture_book is a fixture)
@@ -302,6 +303,25 @@ class FailingEngine(BookEngine):
         return super().__call__(command, **kwargs)
 
 
+class DroppedFileEngine(BookEngine):
+    """The fixture engine with one real E0 session built over an incomplete graph."""
+
+    def __init__(self, stubs):
+        super().__init__(stubs, unresolved=())
+
+    def __call__(self, command, **kwargs):
+        done = super().__call__(command, **kwargs)
+        parts = [str(part) for part in command]
+        if any(part.endswith(".sc") for part in parts):
+            return done
+        roots = [Path(part) for part in parts[1:] if not part.startswith("-") and Path(part).is_dir()]
+        # This is the unique fixture revision for ac-ts-two: ac_two has landed, path_one has not.
+        if any((root / "src/ac_two.ts").is_file() and not (root / "src/path_one.ts").exists() for root in roots):
+            warning = "WARN  AstCreationPass   Failed to process '/case/other.ts'\n"
+            return subprocess.CompletedProcess(done.args, done.returncode, warning, done.stderr)
+        return done
+
+
 @pytest.mark.parametrize(
     ("failure", "cause"),
     [("exit-1", "engine_exit_1"), ("out-of-memory", "engine_out_of_memory"), ("timeout", "engine_timeout")],
@@ -347,6 +367,39 @@ def test_a_failed_session_that_answers_when_rebuilt_is_listed_and_does_not_fail_
     assert out.rstrip().endswith(
         "verdict: run 2 gives the answered annotations of run 1 byte for byte; 1 row that failed in run 1 was rebuilt with another outcome"
     )
+
+
+def test_an_unclean_engine_row_is_a_rebuilt_failure_not_an_answered_row(fixture_book, monkeypatch, capsys):  # noqa: F811
+    """Amendment 23: a real degraded producer session stays outside the comparator's answered set."""
+    monkeypatch.setattr(engine_edge, "_engine_call", DroppedFileEngine(fixture_book["stubs"]))
+    first, second = _records(fixture_book, "first", "second")
+    run1, run2 = (json.loads(path.read_text()) for path in (first, second))
+    for record in (run1, run2):
+        (row,) = by_case(record)["ac-ts-two"]["rows"]
+        assert row["joern"] == {
+            **row["joern"],
+            "ok": False,
+            "state": "failed",
+            "statement": "engine work degraded",
+            "reason": "graph_incomplete: frontend dropped 1 source file",
+            "cache": "not_stored",
+        }
+        assert row["joern"]["bytes_read"] > 0
+        assert row["joern"]["exit_status"] == 0
+    assert run2["summary"]["engine_sessions"]["started"] == 1
+    assert run2["summary"]["engine_sessions"]["by_cause"] == {"graph_incomplete": 1}
+    assert run2["summary"]["engine_sessions"]["sessions"] == [
+        {"case_id": "ac-ts-two", "build_language": "javascript", "cause": "graph_incomplete"}
+    ]
+    capsys.readouterr()
+    assert e0_compare.main([str(first), str(second)]) == 0
+    out = capsys.readouterr().out
+    assert "answered rows of run 1:" in out
+    assert "engine sessions rebuilt in run 2: 1, by the recorded cause of their rows: graph_incomplete 1" in out
+    assert "  rebuilt: ac-ts-two, build language javascript, cause graph_incomplete" in out
+    assert "ac-ts-two src/ac_two.ts:3: answered in run 1" not in out
+    assert "every answered row of run 1 was served from the store in run 2 with equal bytes" in out
+    assert "verdict: run 2 gives the annotations of run 1 byte for byte" in out
 
 
 def _answered_row_fails(record):

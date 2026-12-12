@@ -818,11 +818,25 @@ def _misread(plan, called, row, stored):
     """What a row says that its decisive call does not; "" when nothing."""
     if row["provenance.joern.ok"]:
         return "" if row["provenance.joern.exit_status"] == 0 else f"an answered row with exit status {row['provenance.joern.exit_status']}"
+    read = (row["provenance.joern.reason"], row["provenance.joern.exit_status"], row["feature.joern.flows"], row["feature.joern.dominance"])
+    if str(read[0]).startswith("engine_recovered: "):
+        failed = next(outcome for outcome in plan if outcome != "ok")
+        recorded = "out_of_memory" if failed == "out_of_memory_exit_0" else failed
+        expected = (f"engine_recovered: startup invocation {recorded} was recovered", 0, "engine work degraded", "engine work degraded")
+        problems = [] if read == expected else [f"read {read}; the recovered startup says {expected}"]
+        if stored or row["provenance.joern.cache"] != "not_stored":
+            problems.append(f"a failure stored ({row['provenance.joern.cache']}, {stored})")
+        return "; ".join(problems)
+    if str(read[0]).startswith("graph_incomplete: "):
+        expected = ("graph_incomplete: frontend dropped 1 source file", 0, "engine work degraded", "engine work degraded")
+        problems = [] if read == expected else [f"read {read}; the incomplete graph says {expected}"]
+        if stored or row["provenance.joern.cache"] != "not_stored":
+            problems.append(f"a failure stored ({row['provenance.joern.cache']}, {stored})")
+        return "; ".join(problems)
     decisive = len(called) - 1
     program, outcome = called[decisive], plan[decisive] if decisive < len(plan) else "ok"
     reason, exit_status = _decided_by(program, outcome)
     statement = shared._cause_statement(reason)
-    read = (row["provenance.joern.reason"], row["provenance.joern.exit_status"], row["feature.joern.flows"], row["feature.joern.dominance"])
     problems = []
     if read != (reason, exit_status, statement, statement):
         problems.append(f"read {read}; the decisive call {program}={outcome} says {(reason, exit_status, statement)}")
@@ -931,7 +945,11 @@ def test_every_sequence_of_a_builds_call_outcomes_is_read_from_one_call(tmp_path
     runs = _every_sequence(run, failing)
     misread = [f"{called} {plan}: {problem}" for plan, called, row, stored in runs if (problem := _misread(plan, called, row, stored))]
     assert not misread, f"{len(misread)} of {len(runs)} sequences:\n" + "\n".join(misread[:40])
-    assert any(row["provenance.joern.ok"] for _, _, row, _ in runs), "no sequence answered: the table read no healthy run"
+    if path == "php-shards":
+        assert all(not row["provenance.joern.ok"] for _, _, row, _ in runs)
+        assert any(str(row["provenance.joern.reason"]).startswith("graph_incomplete: ") for _, _, row, _ in runs)
+    else:
+        assert any(row["provenance.joern.ok"] for _, _, row, _ in runs), "no sequence answered: the table read no healthy run"
     assert len(runs) == sequences, f"{len(runs)} sequences on {path}"
 
 

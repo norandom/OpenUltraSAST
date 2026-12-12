@@ -1,24 +1,24 @@
 {
   "feature_name": "dspy-driver",
   "created_at": "2026-11-30T00:00:00+01:00",
-  "updated_at": "2026-11-30T00:00:00+01:00",
+  "updated_at": "2026-12-12T00:00:00+01:00",
   "language": "en",
   "phase": "tasks-approved",
   "approvals": {
     "requirements": {
       "generated": true,
       "approved": true,
-      "note": "maintainer 2026-11-30: 'approved.'; thresholds of Requirements 5 and 6 as proposed; memory amendment recorded in requirements.md"
+      "note": "maintainer 2026-11-30: 'approved.'; thresholds of Requirements 5 and 6 as proposed; memory amendment recorded in requirements.md; Amendment 2026-12-12 recorded on the maintainer's instruction to proceed after the final E0 conflict was reported"
     },
     "design": {
       "generated": true,
       "approved": true,
-      "note": "maintainer 2026-11-30, question tool: 'Approve, generate tasks'"
+      "note": "maintainer 2026-11-30, question tool: 'Approve, generate tasks'; Amendment 23 recorded on the maintainer's instruction to proceed on 2026-12-12"
     },
     "tasks": {
       "generated": true,
       "approved": true,
-      "note": "maintainer 2026-11-30: 'approved'"
+      "note": "maintainer 2026-11-30: 'approved'; remediation task 4.6 added on the maintainer's instruction to proceed on 2026-12-12"
     }
   },
   "ready_for_implementation": true,

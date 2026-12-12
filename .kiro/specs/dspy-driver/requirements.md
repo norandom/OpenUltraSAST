@@ -243,3 +243,15 @@ that a good result here can still be tested fairly.
   runs leaves both families below four covered examples. Requirement 5.4 is unchanged: E1 waits for a ready
   family, and the uncovered examples go to `engine-change-scoped-analysis`. Before any E1 work, including
   task 5.1, the maintainer is asked again with the numbers of the E0 pair.
+- **2026-12-12, unclean engine work is a failure.** The final E0 pair read two rows as successful empty
+  answers even though their frontend had dropped source files. The cache correctly refused those rows,
+  while the comparator correctly required every successful answer to be served from the store. On the
+  maintainer's instruction to proceed after this conflict was reported, Requirement 2.3's closed list
+  gains `engine work degraded`; its recorded reason distinguishes `graph_incomplete` from
+  `engine_recovered`. Requirement 2.5 is strengthened: when an annotation stands on an incomplete graph
+  or on an engine invocation that failed and was recovered, the annotation is failed with that reason,
+  even if its own query exited zero. It is never empty or present and is never stored. Requirement 5.7 is
+  narrowed accordingly: on the second E0 run every successful answer is served from the store with
+  identical annotation bytes; failed sessions may be rebuilt and the comparison lists them and their
+  causes. A rebuilt failure does not make the pair unequal unless it becomes a successful answer whose
+  bytes are not subsequently served from the store.

@@ -79,7 +79,9 @@ if TYPE_CHECKING:
 # Version 4 (task 4.4 part b): a failure that shows memory exhaustion reads "engine out of memory", every failed call's
 # reason carries the line that names its cause, a failed overlay step ends the session, and a source the parser
 # rejects reads "source could not be read". No failure is stored, so only the record of a row says the difference.
-JOERN_VERSION = "4"
+# Version 5 (task 4.6): an apparent answer over an incomplete graph or recovered engine work is a failed annotation,
+# stated "engine work degraded". Such a row was never stored, but the version also records the changed semantics.
+JOERN_VERSION = "5"
 JOERN_COLUMNS = ("flows", "dominance")
 JOERN_CAUSES = (
     "no source-to-sink path",
@@ -89,6 +91,7 @@ JOERN_CAUSES = (
     "function not found in graph",
     "source could not be read",
     "engine out of memory",
+    "engine work degraded",
 )
 JOERN_IMAGE_ENV = "OUSAST_ENGINE_IMAGE_DIGEST"
 # On the Context: the change's engine sessions by build language (`engine_session._engine_session`, task 2.9).
@@ -109,6 +112,9 @@ _SOURCE_UNREADABLE = "source_unreadable"
 _SOURCE_PARSE_FAILED = "source_parse_failed"
 # The reason stated as "engine out of memory", with the line of the engine's output that names it.
 _OUT_OF_MEMORY = "engine_out_of_memory"
+# The engine returned a row only after incomplete or failed work. Neither can be presented as a clean empty result.
+_GRAPH_INCOMPLETE = "graph_incomplete"
+_ENGINE_RECOVERED = "engine_recovered"
 
 
 def _cause_statement(reason: str) -> str:
@@ -126,6 +132,8 @@ def _cause_statement(reason: str) -> str:
         return JOERN_CAUSES[3]
     if reason == _OUT_OF_MEMORY or reason.startswith(f"{_OUT_OF_MEMORY}: "):
         return JOERN_CAUSES[6]
+    if reason.startswith((f"{_GRAPH_INCOMPLETE}: ", f"{_ENGINE_RECOVERED}: ")):
+        return JOERN_CAUSES[7]
     if reason in _NOT_IN_GRAPH:
         return JOERN_CAUSES[4]
     if reason.startswith((f"{_SOURCE_UNREADABLE}: ", f"{_SOURCE_PARSE_FAILED}: ")):

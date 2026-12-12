@@ -511,3 +511,16 @@ Decided by the maintainer on 2026-12-10 (question menu), before task 4.4 was com
     - The root-only CI failure of the committed unreadable-guard test is fixed in task 4.4 while preserving
       the refusal under root; it is not skipped.
 
+Decided on the maintainer's instruction to proceed on 2026-12-12, after the final E0 pair exposed a
+contradiction between the strict store rule and the comparator:
+
+23. **Unclean engine work cannot answer.** A row is successful only when every engine invocation it stands
+    on completed successfully over a whole graph. If the frontend dropped a file, or a failed build or
+    query was recovered before the row was produced, the producer returns a failed annotation with the
+    statement `engine work degraded` and a reason that distinguishes an incomplete graph from recovered
+    engine work. It preserves the nonzero bytes, timing and exit evidence of the session, and its cache
+    state is `not_stored`. It never renders `no source-to-sink path` or another empty result. The cache's
+    strict clean-work rule and the comparator's rule remain unchanged: every successful answer must be
+    served from the store in run 2 with equal bytes; failed rows may be rebuilt and are listed with their
+    causes. Task 4.6 implements this test-first before task 4.5 is rerun.
+

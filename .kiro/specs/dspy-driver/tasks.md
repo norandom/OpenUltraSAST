@@ -110,7 +110,7 @@ by a green test.
 - [ ] 4.2 Run E0 and read it
   - The run on the frozen book in the shipped image; then the same run again
   - A family with fewer than four of five covered is reported not ready, with its examples and causes handed to `engine-change-scoped-analysis`
-  - Done when the E0 record is published with the book's digest, the readiness of each family is stated, and the second run started no engine and gave the same bytes
+  - Done when the E0 record is published with the book's digest, the readiness of each family is stated, every successful answer in run 2 came from the store with the same bytes, and rebuilt failed sessions and their causes are listed
   - _Requirements: 5.2, 5.4, 5.5, 5.7_
 
 - [x] 4.3 Diagnose the first E0 run
@@ -132,6 +132,13 @@ by a green test.
   - _Depends: 4.3_
 - [ ] 4.5 The pair of E0 runs on the final image; task 4.2 closes on it
   - _Requirements: 5.2, 5.4, 5.7_
+  - _Depends: 4.6_
+- [x] 4.6 Fail answers that stand on unclean engine work
+  - A row over an incomplete graph or over an engine invocation that failed and was recovered is failed with the statement `engine work degraded`; its recorded reason distinguishes the incomplete graph from recovered engine work, and its bytes, timing and exit evidence remain visible
+  - The row is never empty or present, is never stored, and the comparator treats its second-run rebuild as a failed row while still requiring every successful answer to be a byte-identical cache hit
+  - Done when tests first fail on both a dropped-file graph and a recovered build, then pass with `ok=false`, `state=failed`, `cache=not_stored`, a closed reason and no clean-looking zero; the focused cache, failure and E0 comparison suites pass and an independent reviewer approves
+  - _Requirements: 2.3, 2.5, 5.7_
+  - _Design: Amendment 23_
   - _Depends: 4.4_
 
 - [ ] 5. E1, the baseline
@@ -409,4 +416,16 @@ by a green test.
   Docker deselections; Ruff, mypy, compileall, CLI boot, detection, map and pair gates passed. The local
   sandbox instrument required a temporary virtual environment that exposed the resolved uv Python,
   Chromium, Ruff, dependencies and repository source; all 53 sandbox tests passed in that instrument.
+- 4.5, final pair (2026-12-11, commit a6ebe058, image 8a30ca6d): both runs exited 0 and read nonzero
+  inputs; access control covered 2 of 5 and path covered 1 of 5, so neither family is ready. The official
+  comparator exited 1 because two successful empty rows stood on graphs whose frontend dropped files.
+  Their annotation digests were equal, but the strict clean-work rule correctly left them `not_stored`.
+  Task 4.6 and Amendment 23 repair the row semantics before the pair is rerun; the existing pair does not
+  close 4.2 or 4.5.
+- 4.6 (2026-12-12): approved on review round 2. Joern producer version 5 turns an apparent answer over an
+  incomplete graph or recovered engine call into the failed statement `engine work degraded`, with the
+  stable reasons `graph_incomplete` and `engine_recovered`; the nonzero bytes, timing and exit evidence
+  stay visible and the row remains `not_stored`. A real two-run E0 fixture proves the rebuilt session is
+  listed and excluded from the comparator's answered set. The parent completion gate passed 187 tests,
+  Ruff format/check, C901 at 10 and mypy over 317 source files; it read nonempty production and test inputs.
 
