@@ -146,6 +146,16 @@ def _graph_files(census: object) -> tuple[str, ...]:
     return tuple(str(name) for name in names)
 
 
+def _graph_shards(census: object) -> int:
+    """The number of separately queried graphs represented by a census; legacy censuses are one graph."""
+    if not isinstance(census, Mapping):
+        return 1
+    try:
+        return max(1, int(str(census.get("shards", "1"))))
+    except ValueError:
+        return 1
+
+
 def _same_file(graph_name: str, path: str, root: Path) -> bool:
     """Is the census name this very file? Exact equality after `./` normalisation, never a shared tail.
 
@@ -291,10 +301,15 @@ def _build_session(root: Path, ctx: Context, language: str) -> _EngineSession:
         _dispose(result)
         session.reason = "no_source_bytes"
         return session
-    session.result = result
     session.graph_files = files
     session.source_bytes = _source_bytes(root, files)
     session.startup_outcomes = len(meter.outcomes)
+    shards = _graph_shards(census)
+    if shards > 1:
+        _dispose(result)
+        session.reason = f"{shared._GRAPH_INCOMPLETE}: graph has {shards} shards"
+        return session
+    session.result = result
     if result.cleanup is not None:
         # The scratch outlives the queries of this revision and no one else reclaims it; it goes
         # when the shared Context does, which is after the last row of the change is computed.

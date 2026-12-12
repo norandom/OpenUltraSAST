@@ -1024,9 +1024,17 @@ class JoernBackend:
         return island if made else None
 
     def query_across(self, shards: Sequence[Path], query: str, params: Mapping[str, object]) -> object | None:
-        """One question over every shard, answers concatenated. ``None`` only when no shard could answer."""
+        """One question over every shard, answers concatenated; a census requires evidence from every shard."""
         if query == "census":
-            return self.query(shards[0], query, params) if len(shards) == 1 else None
+            if len(shards) == 1:
+                return self.query(shards[0], query, params)
+            censuses: list[Mapping[str, object]] = []
+            for shard in shards:
+                census = self.query(shard, query, params)
+                if not isinstance(census, Mapping):
+                    return None
+                censuses.append(census)
+            return _aggregate_censuses(censuses)
         merged: list[object] = []
         answered = 0
         for shard in shards:
@@ -1849,6 +1857,29 @@ def _configured_timeout() -> int:
     if raw.isdigit() and int(raw) > 0:
         return int(raw)
     return QUERY_TIMEOUT_SECONDS
+
+
+def _aggregate_censuses(censuses: Sequence[Mapping[str, object]]) -> dict[str, object] | None:
+    """Sum graph counts and retain only census evidence supplied consistently by every shard."""
+    total: dict[str, object] = {"shards": str(len(censuses))}
+    try:
+        for field_name in ("files", "methods", "calls"):
+            total[field_name] = str(sum(int(str(census.get(field_name, "0")) or 0) for census in censuses))
+    except ValueError:
+        return None
+    names: set[str] = set()
+    for census in censuses:
+        shard_names = census.get("file_names")
+        if not isinstance(shard_names, list) or not all(isinstance(name, str) for name in shard_names):
+            break
+        names.update(shard_names)
+    else:
+        total["file_names"] = sorted(names)
+    for field_name in ("overlays", "maxHeapMB"):
+        values = [str(census.get(field_name, "")) for census in censuses]
+        if values and values[0] and all(value == values[0] for value in values):
+            total[field_name] = values[0]
+    return total
 
 
 def _engine_failure(completed: subprocess.CompletedProcess[str] | None) -> str:

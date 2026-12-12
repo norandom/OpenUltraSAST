@@ -687,6 +687,45 @@ def test_rows_from_every_shard_reach_the_caller(tmp_path: Path, monkeypatch: pyt
     assert merged["__census__"] == [{"methods": "7", "files": "3", "shards": "2"}]
 
 
+def test_a_census_over_shards_retains_every_shards_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A sharded graph is incomplete, but its census is still evidence about every graph the engine read."""
+    from openultrasast.cpg.backend import JoernBackend
+
+    censuses = {
+        "remainder.bin": {
+            "files": "1",
+            "methods": "3",
+            "calls": "5",
+            "file_names": ["a.php"],
+            "overlays": "base,dataflowOss",
+            "maxHeapMB": "2048",
+        },
+        "island.bin": {
+            "files": "1",
+            "methods": "2",
+            "calls": "1",
+            "file_names": ["b.php"],
+            "overlays": "base,dataflowOss",
+            "maxHeapMB": "2048",
+        },
+    }
+    monkeypatch.setattr(JoernBackend, "query", lambda self, path, query, params: censuses[path.name])
+
+    backend = JoernBackend()
+    combined = backend.query_across([Path("remainder.bin"), Path("island.bin")], "census", {})
+
+    assert combined == {
+        "files": "2",
+        "methods": "5",
+        "calls": "6",
+        "file_names": ["a.php", "b.php"],
+        "overlays": "base,dataflowOss",
+        "maxHeapMB": "2048",
+        "shards": "2",
+    }
+    assert backend.query_across([Path("remainder.bin")], "census", {}) == censuses["remainder.bin"]
+
+
 def test_a_shard_that_cannot_answer_does_not_lose_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
     from openultrasast.cpg.backend import JoernBackend
 

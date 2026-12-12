@@ -164,6 +164,17 @@ by a green test.
   - _Design: Amendments 18 and 23_
   - _Boundary: cpg/backend.py, tests/test_cpg_backend.py, tests/test_hunt_annotations_failures.py_
   - _Depends: 4.7_
+- [x] 4.9 Name a clean multi-shard PHP graph as incomplete
+  - A PHP build whose shard frontends and overlays all exit successfully retains the census and source
+    bytes of every shard; because it is not one whole graph, the producer reports `graph_incomplete`
+    and `engine work degraded`, never generic `engine_failure`
+  - Done when a clean two-shard test first reports `engine_failure`, then reports nonzero combined source
+    bytes, exit 0, `cache=not_stored` and the Amendment 23 incomplete-graph cause without changing
+    single-shard census behavior
+  - _Requirements: 2.3, 2.4, 2.5_
+  - _Design: Amendment 23_
+  - _Boundary: cpg/backend.py, hunt/annotations/engine_session.py, tests/test_cpg_backend.py, tests/test_hunt_annotations_failures.py_
+  - _Depends: 4.8_
 
 - [ ] 5. E1, the baseline
 - [ ] 5.1 The E1 manifest and its refusals

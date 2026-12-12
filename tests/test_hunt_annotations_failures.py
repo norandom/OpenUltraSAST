@@ -828,7 +828,12 @@ def _misread(plan, called, row, stored):
             problems.append(f"a failure stored ({row['provenance.joern.cache']}, {stored})")
         return "; ".join(problems)
     if str(read[0]).startswith("graph_incomplete: "):
-        expected = ("graph_incomplete: frontend dropped 1 source file", 0, "engine work degraded", "engine work degraded")
+        incomplete = {
+            "graph_incomplete: frontend dropped 1 source file",
+            "graph_incomplete: graph has 2 shards",
+        }
+        reason = str(read[0]) if read[0] in incomplete else "graph_incomplete: unexpected cause"
+        expected = (reason, 0, "engine work degraded", "engine work degraded")
         problems = [] if read == expected else [f"read {read}; the incomplete graph says {expected}"]
         if stored or row["provenance.joern.cache"] != "not_stored":
             problems.append(f"a failure stored ({row['provenance.joern.cache']}, {stored})")
@@ -899,6 +904,50 @@ class _MissingRemainderGraph(_AnsweringShards):
             self.called.append("php2cpg")
             return subprocess.CompletedProcess(command, 0, "", "")
         return super().__call__(command, **kwargs)
+
+
+class _CleanAnsweringShards(_AnsweringShards):
+    """Two clean shards whose censuses name the remainder and island files separately."""
+
+    def __init__(self):
+        super().__init__({})
+        self.censuses = iter(
+            [
+                _PHP_CENSUS,
+                _PHP_CENSUS,
+                {**_PHP_CENSUS, "file_names": ["b.php"]},
+            ]
+        )
+
+    def __call__(self, command, **kwargs):
+        script = next((str(part) for part in command if str(part).endswith(".sc")), "").rsplit("/", 1)[-1]
+        if script == "census.sc":
+            self.called.append(script)
+            return self._fenced(command, next(self.censuses))
+        return super().__call__(command, **kwargs)
+
+
+def test_a_clean_multi_shard_php_graph_is_incomplete_with_combined_source_evidence(tmp_path, monkeypatch):
+    """Before task 4.9, ``run('census')`` returned None for two shards and this row read generic engine_failure."""
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
+    root, change = _cached_tree(tmp_path, text=_A_PHP, name="a.php", extra={"b.php": _B_PHP})
+    _frontends_on_path(tmp_path, monkeypatch, ("joern", "joern-parse", "php2cpg"))
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    store = FileStore(tmp_path / "store")
+    engine = _CleanAnsweringShards()
+    monkeypatch.setattr(engine_edge, "_engine_call", engine)
+
+    row = module.joern_producer(store).compute(root, change, "b.php", 2, Context(root, change))
+
+    assert engine.called == [*_ISLAND, "census.sc", "census.sc"], "the census reads every clean shard; no row query runs"
+    assert row["provenance.joern.ok"] is False, row
+    assert row["provenance.joern.reason"] == "graph_incomplete: graph has 2 shards"
+    assert row["feature.joern.flows"] == "engine work degraded"
+    assert row["feature.joern.dominance"] == "engine work degraded"
+    assert row["provenance.joern.bytes_read"] == len(_A_PHP.encode()) + len(_B_PHP.encode())
+    assert row["provenance.joern.exit_status"] == 0
+    assert row["provenance.joern.cache"] == "not_stored"
+    assert store.blob_names(module.JOERN_CACHE_PREFIX) == []
 
 
 def test_a_php_row_over_a_missing_remainder_graph_stays_failed_and_not_stored(tmp_path, monkeypatch):
