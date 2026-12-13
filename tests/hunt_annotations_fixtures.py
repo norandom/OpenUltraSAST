@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -189,6 +190,7 @@ class _ScriptedEngine:
                 return self._fenced(command, [*self.dominance, *context])
             if name == "overlay.sc":
                 _save_overlaid(parts, kwargs.get("cwd"))
+                return self._fenced(command, {"contract_version": "1", "calls": "1", **self.census})
             return self._fenced(command, {})
         self.builds += 1
         if self.timeout:
@@ -545,6 +547,15 @@ class _CountingAnswers(_Counting, _Answering):
 
 def _run(monkeypatch, store, root, change, asks, engine, probe="on"):
     """One producer run: a fresh Context over the tree, `engine` at the process edge; the rows of `asks`."""
+    missing = [name for name in ("joern", "pysrc2cpg") if shutil.which(name) is None]
+    if missing:
+        direct = root.parent / "python-frontend"
+        direct.mkdir(exist_ok=True)
+        for name in missing:
+            launcher = direct / name
+            launcher.write_text("#!/bin/sh\nexit 99\n")
+            launcher.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{direct}{os.pathsep}{os.environ.get('PATH', '')}")
     monkeypatch.setattr(engine_edge, "_engine_call", engine)
     monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", probe)
     producer = module.joern_producer(store)

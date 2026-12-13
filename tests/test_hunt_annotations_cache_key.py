@@ -79,9 +79,8 @@ def test_the_stored_entry_keeps_its_key_and_the_engine_run_that_made_it(tmp_path
         "annotations": hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest(),
         "backend": hashlib.sha256(Path(cpg_backend.__file__).read_bytes()).hexdigest(),
     }
-    # What the graph is built from besides the tree: the language handed to the build, the installed engine with
-    # the frontend input policy and the operator's JVM options -- the frontend that language names, since a Python
-    # build hands joern-parse `--language pythonsrc` (task 2.7) and runs pysrc2cpg alone -- and the heap setting.
+    # What the graph is built from besides the tree: the language handed to the build, the installed direct
+    # frontend with its input policy and the operator's JVM options, and the heap setting.
     assert key["build"] == {
         "language": "python",
         "engine": cpg_backend.engine_runtime_identity(include_tests=True, include_build_configs=True, language="python"),
@@ -369,7 +368,7 @@ def test_the_key_of_a_row_does_not_depend_on_the_other_files_of_its_change(tmp_p
     assert _git_in(root, "diff", "--name-only", narrow["base"], narrow["head"]).split() == ["app.py"]
     store = FileStore(tmp_path / "store")
     first, engine, languages = _language_run(monkeypatch, store, root, wide)
-    assert languages == ["python"] and engine.frontends == ["joern-parse"]
+    assert languages == ["python"] and engine.frontends == ["pysrc2cpg"]
     assert first["provenance.joern.ok"] is True, first
     assert isinstance(first["feature.joern.flows"], list) and first["feature.joern.flows"]
     assert first["provenance.joern.cache"] == "stored"
@@ -381,27 +380,27 @@ def test_the_key_of_a_row_does_not_depend_on_the_other_files_of_its_change(tmp_p
     assert _features(second) == _features(first)
 
 
-def _joern_parse_commands(engine):
-    return [command for command in engine.commands if command[0].rsplit("/", 1)[-1] == "joern-parse"]
+def _python_frontend_commands(engine):
+    return [command for command in engine.commands if command[0].rsplit("/", 1)[-1] == "pysrc2cpg"]
 
 
-def test_a_python_change_in_a_typescript_majority_tree_hands_joern_parse_its_language(tmp_path, monkeypatch):
-    # Task 2.7: two TypeScript files to one Python file, and a change to app.py alone. Without the flag, joern-parse
-    # graphs the tree as JavaScript (measured in the image) and the asked file is absent from the graph.
+def test_a_python_change_in_a_typescript_majority_tree_uses_the_python_frontend(tmp_path, monkeypatch):
+    # Two TypeScript files to one Python file, and a change to app.py alone. The declared row language must choose
+    # pysrc2cpg directly, so repository majority can never route the asked Python file through jssrc2cpg.
     monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
     _stub_frontends(tmp_path, monkeypatch)
     root, _, narrow = _mixed_history(tmp_path)
     store = FileStore(tmp_path / "store")
     _, engine, languages = _language_run(monkeypatch, store, root, narrow)
     assert languages == ["python"]
-    (parse,) = _joern_parse_commands(engine)
-    assert parse[parse.index("--language") + 1] == "pythonsrc", parse
+    (direct,) = _python_frontend_commands(engine)
+    assert Path(direct[2]).name.startswith("ousast-export-"), direct
+    assert not any(command[0].rsplit("/", 1)[-1] == "joern-parse" for command in engine.commands)
 
 
 def test_a_change_of_no_known_language_still_builds_and_keys_the_asked_files_language(tmp_path, monkeypatch):
-    # Before task 2.9 a change whose diff held no file of a known language handed the build no language: joern-parse
-    # picked the frontend by the tree's majority, and every frontend's installation was in the key. Since task 2.9 the
-    # asked file's language is the build's, so joern-parse is told it and only that frontend is keyed.
+    # Before task 2.9 a change whose diff held no file of a known language handed the build no language and the tree's
+    # majority chose the frontend. The asked file now names Python and therefore its direct frontend and cache identity.
     monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
     _joern_installation(tmp_path, monkeypatch)
     other = tmp_path / "joern-cli" / "frontends" / "jssrc2cpg" / "lib" / "io.joern.jssrc2cpg-4.0.625.jar"
@@ -418,8 +417,8 @@ def test_a_change_of_no_known_language_still_builds_and_keys_the_asked_files_lan
     engine = _answers()
     (first,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
     assert first["provenance.joern.ok"] is True and first["provenance.joern.cache"] == "stored", first
-    (parse,) = _joern_parse_commands(engine)
-    assert parse[parse.index("--language") + 1] == "pythonsrc", parse
+    assert len(_python_frontend_commands(engine)) == 1
+    assert not any(command[0].rsplit("/", 1)[-1] == "joern-parse" for command in engine.commands)
     assert _key_of(tmp_path, first)["build"]["language"] == "python"
     # A rebuilt jssrc2cpg answers no Python row: the stored entry is read back and nothing starts.
     other.write_bytes(b"jssrc2cpg 4.0.625, rebuilt")

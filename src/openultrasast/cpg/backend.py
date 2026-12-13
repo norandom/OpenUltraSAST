@@ -74,11 +74,10 @@ SESSION_ENV = "OUSAST_ENGINE_SESSION"
 HEAP_ENV = "OPENULTRASAST_CPG_HEAP_MB"
 _EVIDENCE_STREAM_BYTES = 1024 * 1024
 
-# `joern-parse` detects the language and then shells out to a frontend, and on a large tree it can fail where
-# the frontend alone succeeds -- measured on a 637-file WordPress plugin, where joern-parse threw after
-# applying overlays while `php2cpg` on the same tree produced a 4.3MB CPG with no errors. Joern's own message
-# recommends the direct route for large codebases, so this is the documented fallback rather than a
-# workaround. The names are Joern's frontend executables.
+# `joern-parse` detects the language and then shells out to a frontend. Python and the JavaScript family use
+# their named frontend directly so the route is explicit and its graph can pass through evidence preparation;
+# the parse route remains Python's fallback only when no direct launcher/graph and no named refusal exists.
+# The names are Joern's frontend executables.
 _FRONTENDS = {
     "php": "php2cpg",
     "python": "pysrc2cpg",
@@ -614,10 +613,10 @@ class JoernBackend:
     def _build_impl(self, root: Path, *, language: str = "", exclude: Sequence[str] = ()) -> CpgResult | None:
         """Build a CPG for ``root``. ``None`` on any failure — the caller degrades, never guesses.
 
-        ``language`` names the frontend: ``joern-parse`` is told it (``_PARSE_LANGUAGES``), and a failed
-        ``joern-parse`` retries through that frontend directly, which is what Joern itself advises for a large
-        codebase and what a 637-file WordPress plugin needed. With no ``language`` joern-parse picks the frontend
-        by the tree's majority language, as it always did.
+        ``language`` names the frontend. Python, JavaScript, and TypeScript use their direct frontend; Python
+        may use ``joern-parse --language pythonsrc`` only after an unnamed no-graph outcome. Other declared
+        parse routes retain their existing parse/direct fallback, while no language leaves selection to
+        ``joern-parse`` and the tree's majority.
         """
         self._frontend_output_missing = False
         parse = shutil.which("joern-parse")
@@ -705,11 +704,43 @@ class JoernBackend:
         self, parse: str, root: Path, cpg_path: Path, scratch: Path, language: str, exclude: Sequence[str]
     ) -> tuple[str, ...] | None:
         """Build one graph at ``cpg_path``: the files its frontend could not parse, or ``None`` when no graph was built."""
+        if language.lower() == "python":
+            return self._build_python_graph(parse, root, cpg_path, scratch, exclude)
         if language.lower() in {"javascript", "typescript"}:
             # Use the declared frontend rather than language autodetection. The versioned
             # retention adaptation consumes the explicit include_tests subprocess policy.
             return self._overlaid(self._build_with_frontend(root, cpg_path, scratch, language, exclude), cpg_path, scratch)
         return self._build_with_parse(parse, root, cpg_path, scratch, language)
+
+    def _build_python_graph(self, parse: str, root: Path, cpg_path: Path, scratch: Path, exclude: Sequence[str]) -> tuple[str, ...] | None:
+        """Build Python directly, using prepared ``joern-parse`` only for an unnamed no-graph outcome."""
+        self.last_failure = ""
+        direct = self._build_with_frontend(root, cpg_path, scratch, "python", exclude, record_failure=True)
+        if direct is not None:
+            return self._overlaid(direct, cpg_path, scratch)
+        if self.last_failure or self.last_evidence_failure is not None or self._frontend_output_missing:
+            return None
+
+        if not self._fresh_graph_target(cpg_path):
+            return None
+        command = [
+            parse,
+            self._heap_flag(),
+            str(root),
+            "--language",
+            _PARSE_LANGUAGES["python"],
+            "--output",
+            str(cpg_path),
+        ]
+        if exclude:
+            command.append("--frontend-args")
+            for name in exclude:
+                command += ["--exclude", name]
+        completed = self._run(command, timeout=self.build_timeout, cwd=scratch)
+        if completed is not None and completed.returncode == 0 and cpg_path.is_file():
+            return self._overlaid(_unparsed_files(completed), cpg_path, scratch)
+        logger.warning("cpg build failed for %s: %s", root, _engine_failure(completed))
+        return None
 
     def _overlaid(self, built: tuple[str, ...] | None, cpg_path: Path, scratch: Path) -> tuple[str, ...] | None:
         """A frontend's graph with Joern's overlays applied: ``built`` (the files it dropped), or ``None`` for no graph.
@@ -1361,7 +1392,14 @@ class JoernBackend:
         return best
 
     def _build_with_frontend(
-        self, root: Path, cpg_path: Path, scratch: Path, language: str, exclude: Sequence[str] = ()
+        self,
+        root: Path,
+        cpg_path: Path,
+        scratch: Path,
+        language: str,
+        exclude: Sequence[str] = (),
+        *,
+        record_failure: bool = False,
     ) -> tuple[str, ...] | None:
         """Retry the build through the language frontend alone.
 
@@ -1387,9 +1425,12 @@ class JoernBackend:
         if completed is None or completed.returncode != 0 or not cpg_path.is_file():
             if completed is not None and completed.returncode == 0 and not cpg_path.is_file():
                 self._frontend_output_missing = True
-            logger.warning("%s also failed for %s: %s", frontend, root, _engine_failure(completed))
+            failure = _engine_failure(completed)
+            if record_failure:
+                self.last_failure = failure
+            logger.warning("%s also failed for %s: %s", frontend, root, failure)
             return None
-        logger.info("built the cpg for %s with %s after joern-parse failed", root, frontend)
+        logger.info("built the cpg for %s with %s", root, frontend)
         return _unparsed_files(completed)
 
     def _fresh_graph_target(self, cpg_path: Path) -> bool:

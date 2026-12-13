@@ -345,14 +345,8 @@ def test_the_operator_can_raise_the_heap(tmp_path: Path, monkeypatch: pytest.Mon
     assert "-J-Xmx6144m" in commands[0]
 
 
-def test_a_failed_joern_parse_retries_through_the_language_frontend(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Measured on a 637-file WordPress plugin: `joern-parse` threw after applying overlays while `php2cpg`
-    on the same tree produced a 4.3MB CPG with no errors. Joern's own message recommends the direct route for
-    a large codebase, so this is the documented fallback rather than a workaround.
-
-    Uses a language OUTSIDE `_PREFER_FRONTEND`, because php no longer waits for joern-parse to fail first --
-    see the test below.
-    """
+def test_a_named_python_frontend_failure_does_not_fall_back_to_joern_parse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A process failure is decisive; a second launcher must not hide its named outcome."""
     from openultrasast.cpg.backend import JoernBackend
 
     tried: list[str] = []
@@ -366,11 +360,12 @@ def test_a_failed_joern_parse_retries_through_the_language_frontend(tmp_path: Pa
             stdout = ""
 
         tried.append(Path(command[0]).name)
-        if Path(command[0]).name == "joern-parse":
+        if Path(command[0]).name == "pysrc2cpg":
             _Result.returncode = 1
             return _Result()
         _Result.returncode = 0
-        Path(command[command.index("-o") + 1]).write_text("cpg")
+        flag = "--output" if "--output" in command else "-o"
+        Path(command[command.index(flag) + 1]).write_text("cpg")
         return _Result()
 
     monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
@@ -379,8 +374,8 @@ def test_a_failed_joern_parse_retries_through_the_language_frontend(tmp_path: Pa
 
     result = JoernBackend(runner=runner).build(tmp_path, language="python")
 
-    assert result is not None, "the frontend succeeded where joern-parse did not"
-    assert tried == ["joern-parse", "pysrc2cpg"]
+    assert result is None
+    assert tried == ["pysrc2cpg"]
 
 
 def test_an_unknown_language_has_nothing_to_retry_with(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -488,6 +483,148 @@ def test_javascript_and_typescript_still_build_through_their_own_frontend(tmp_pa
         assert result is not None
         assert [Path(command[0]).name for command in commands] == ["jssrc2cpg"], commands
         assert "--language" not in commands[0]
+
+
+def _evidence_overlay(command, cwd, source_names: tuple[str, ...]):  # type: ignore[no-untyped-def]
+    from openultrasast.cpg.backend import BEGIN, END
+
+    cpg = Path(next(part for part in command if str(part).startswith("cpgFile=")).split("=", 1)[1])
+    saved = Path(cwd) / "workspace" / cpg.name / "cpg.bin"
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_bytes(b"final-evidence-graph")
+    payload = {
+        "contract_version": "1",
+        "files": str(len(source_names)),
+        "methods": "2",
+        "calls": "3",
+        "file_names": list(source_names),
+        "overlays": "base,controlflow,dataflowOss",
+        "maxHeapMB": "2048",
+    }
+    return subprocess.CompletedProcess(command, 0, f"{BEGIN}\n{json.dumps(payload)}\n{END}\n", "")
+
+
+def _evidence_route_runner(programs: list[str], source_name: str):  # type: ignore[no-untyped-def]
+    """Build a real nonempty fake graph and make overlay evidence name the source the route read."""
+
+    def runner(command, **kwargs):  # type: ignore[no-untyped-def]
+        program = next(
+            (Path(str(part)).name for part in command if str(part).endswith(".sc")),
+            Path(str(command[0])).name,
+        )
+        programs.append(program)
+        if _is_overlay(command):
+            return _evidence_overlay(command, kwargs["cwd"], (source_name,))
+        output_flag = "--output" if "--output" in command else "-o"
+        Path(command[command.index(output_flag) + 1]).write_bytes(b"raw-graph")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    return runner
+
+
+def test_python_builds_directly_then_carries_byte_proven_evidence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openultrasast.cpg.backend import BUILD_TIMEOUT_SECONDS, QUERY_TIMEOUT_SECONDS, JoernBackend
+
+    source = tmp_path / "app.py"
+    source.write_bytes(b"print('read me')\n")
+    programs: list[str] = []
+    commands: list[list[str]] = []
+    route = _evidence_route_runner(programs, "app.py")
+
+    def runner(command, **kwargs):  # type: ignore[no-untyped-def]
+        commands.append([str(part) for part in command])
+        return route(command, **kwargs)
+
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+    backend = JoernBackend(runner=runner)
+
+    result = backend.build(tmp_path, language="python", exclude=("vendor/**",))
+
+    assert programs == ["pysrc2cpg", "overlay.sc"]
+    direct = commands[0]
+    assert direct[2] == str(tmp_path)
+    assert direct[direct.index("--exclude") + 1] == "vendor/**"
+    assert result is not None and result.build_evidence is not None
+    assert result.build_evidence.input.path == "app.py"
+    assert result.build_evidence.input.bytes_read == source.stat().st_size
+    assert result.build_evidence.graph_bytes == result.cpg_path.stat().st_size
+    assert backend.build_timeout == BUILD_TIMEOUT_SECONDS
+    assert backend.query_timeout == QUERY_TIMEOUT_SECONDS
+
+
+def test_python_falls_back_to_named_parse_only_after_direct_produces_no_graph(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "keep.py").write_bytes(b"print('whole repository')\n")
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "also.py").write_bytes(b"print('also included')\n")
+    (tmp_path / "vendor").mkdir()
+    (tmp_path / "vendor" / "drop.py").write_bytes(b"print('excluded')\n")
+    programs: list[str] = []
+    commands: list[list[str]] = []
+    graph_names = ["pkg/keep.py", "other/also.py", "vendor/drop.py"]
+
+    def runner(command, **kwargs):  # type: ignore[no-untyped-def]
+        parts = [str(part) for part in command]
+        commands.append(parts)
+        program = next((Path(part).name for part in parts if part.endswith(".sc")), Path(parts[0]).name)
+        programs.append(program)
+        if _is_overlay(parts):
+            return _evidence_overlay(parts, kwargs["cwd"], tuple(graph_names))
+        if "--frontend-args" in parts and parts[-2:] == ["--exclude", "vendor/drop.py"]:
+            graph_names.remove("vendor/drop.py")
+        Path(parts[parts.index("--output") + 1]).write_bytes(b"raw-graph")
+        return subprocess.CompletedProcess(parts, 0, "", "")
+
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    monkeypatch.setattr("shutil.which", lambda name: None if name == "pysrc2cpg" else f"/opt/joern/{name}")
+    result = JoernBackend(runner=runner).build(tmp_path, language="python", exclude=("vendor/drop.py",))
+
+    assert programs == ["joern-parse", "overlay.sc"]
+    parse = next(command for command in commands if Path(command[0]).name == "joern-parse")
+    assert parse[2] == str(tmp_path)
+    assert parse[parse.index("--language") + 1] == "pythonsrc"
+    assert result is not None and result.build_evidence is not None
+    assert result.build_evidence.census.file_names == ("pkg/keep.py", "other/also.py")
+    assert result.build_evidence.input.path == "other/also.py"
+    assert result.build_evidence.source_bytes == sum((tmp_path / name).stat().st_size for name in ("pkg/keep.py", "other/also.py"))
+
+
+def test_python_evidence_refusal_never_falls_back_to_parse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+
+    (tmp_path / "app.py").write_bytes(b"print('present')\n")
+    programs: list[str] = []
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+    backend = JoernBackend(runner=_evidence_route_runner(programs, "missing.py"))
+
+    assert backend.build(tmp_path, language="python") is None
+    assert programs == ["pysrc2cpg", "overlay.sc"]
+    assert backend.last_evidence_failure is not None
+    assert backend.last_evidence_failure.code == "source_unreadable"
+
+
+@pytest.mark.parametrize(("language", "suffix"), [("javascript", "js"), ("typescript", "ts")])
+def test_javascript_and_typescript_direct_success_carries_byte_proven_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, language: str, suffix: str
+) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+
+    source = tmp_path / f"app.{suffix}"
+    source.write_bytes(b"export const value = 1\n")
+    programs: list[str] = []
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+
+    result = JoernBackend(runner=_evidence_route_runner(programs, source.name)).build(tmp_path, language=language)
+
+    assert programs == ["jssrc2cpg", "overlay.sc"]
+    assert result is not None and result.build_evidence is not None
+    assert result.build_evidence.input.path == source.name
+    assert result.build_evidence.source_bytes == source.stat().st_size
 
 
 def test_a_batch_goes_through_a_file_not_the_command_line(tmp_path: Path) -> None:
@@ -1909,11 +2046,13 @@ def test_a_failed_build_logs_the_line_that_names_its_cause(tmp_path: Path, monke
 
     monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
     monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+    backend = JoernBackend(runner=runner)
     with caplog.at_level("WARNING", logger="openultrasast.cpg.backend"):
-        assert JoernBackend(runner=runner).build(tmp_path, language="python") is None
+        assert backend.build(tmp_path, language="python") is None
     failed = [record.getMessage() for record in caplog.records if "failed for" in record.getMessage()]
-    assert len(failed) == 2, failed  # joern-parse, then the frontend it retries through
+    assert len(failed) == 1, failed  # the named direct failure is decisive; joern-parse must not hide it
     assert all(_E0_HEAP_LINE in message for message in failed), failed
+    assert backend.last_failure == _E0_HEAP_LINE
 
 
 def _overlay_failing(built: list[str], overlay_status: int = 1):  # type: ignore[no-untyped-def]
@@ -1941,7 +2080,7 @@ def _overlay_failing(built: list[str], overlay_status: int = 1):  # type: ignore
 @pytest.mark.parametrize(
     ("language", "programs"),
     [
-        ("python", ["joern-parse", "pysrc2cpg", "overlay.sc"]),
+        ("python", ["pysrc2cpg", "overlay.sc"]),
         ("javascript", ["jssrc2cpg", "overlay.sc"]),
         ("php", ["php2cpg", "overlay.sc"]),
     ],

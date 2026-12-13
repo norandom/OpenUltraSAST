@@ -33,7 +33,7 @@
   - Bind positive input, aggregate source, and final installed-graph byte counts to the same evidence value.
   - Done when accepted evidence proves one deterministic nonempty source, all real named sources, and the nonempty final graph; every invalid path fails explicitly.
   - _Requirements: 1.3, 4.2, 4.3_
-- [ ] 2.3 Route Python and JavaScript/TypeScript builds through evidence preparation
+- [x] 2.3 Route Python and JavaScript/TypeScript builds through evidence preparation
   - Add route tests first for Python direct success, allowed parse fallback, JavaScript/TypeScript direct success, and overlay/evidence refusal.
   - Make Python use its direct frontend before the parse fallback and permit fallback only when no graph and no named refusal were produced.
   - Never fall back after an overlay or evidence failure, and keep the result bound to the graph that later questions use.
