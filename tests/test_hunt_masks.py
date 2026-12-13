@@ -16,7 +16,7 @@ import sys
 import textwrap
 
 import pytest
-from hunt_annotations_fixtures import _DOMINANCE_ROWS, _FLOW, _IMAGE_DIGEST, _cached_tree, _Counting
+from hunt_annotations_fixtures import _DOMINANCE_ROWS, _FLOW, _IMAGE_DIGEST, _cached_tree, _Counting, _stub_python_frontends
 
 from openultrasast.hunt import producers as producers_module
 from openultrasast.hunt.annotations import JOERN, JOERN_IMAGE_ENV, TRACE, engine_edge, joern_producer
@@ -56,7 +56,8 @@ def _tree(tmp_path):
     return root, change
 
 
-def _engine(monkeypatch, engine):
+def _engine(root, monkeypatch, engine):
+    _stub_python_frontends(root, monkeypatch)
     monkeypatch.setattr(engine_edge, "_engine_call", engine)
     monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
     return engine
@@ -74,7 +75,7 @@ def _computed(tmp_path, monkeypatch):
     """The rows of the fixture change, computed once by every registered producer, the joern producer with a store."""
     monkeypatch.setenv(JOERN_IMAGE_ENV, _IMAGE_DIGEST)
     root, change = _tree(tmp_path)
-    engine = _engine(monkeypatch, _Counting(taint=[_MARKED_FLOW], dominance=_DOMINANCE_ROWS))
+    engine = _engine(root, monkeypatch, _Counting(taint=[_MARKED_FLOW], dominance=_DOMINANCE_ROWS))
     rows = compute_rows(root, change, producers_module.with_joern_cache(FileStore(tmp_path / "store")))
     by_path = _by_path(rows)
     # The instrument first: the engine was started and answered, the prover read the Java file and traced it.
@@ -115,11 +116,11 @@ def test_every_column_a_producer_emits_is_a_table_column_and_no_other(tmp_path):
 def test_rows_as_emitted_round_trip_through_the_table(tmp_path, monkeypatch):
     root, change, rows = _computed(tmp_path, monkeypatch)
     # The same rows again: the joern rows are hits now, and a hit row starts no engine.
-    engine = _engine(monkeypatch, _Counting(taint=[_MARKED_FLOW], dominance=_DOMINANCE_ROWS))
+    engine = _engine(root, monkeypatch, _Counting(taint=[_MARKED_FLOW], dominance=_DOMINANCE_ROWS))
     again = compute_rows(root, change, producers_module.with_joern_cache(FileStore(tmp_path / "store")))
     assert engine.invocations == 0 and _by_path(again)["app.py"]["provenance.joern.cache"] == "hit"
     # A failed run: the engine exits nonzero, the annotation is failed with its cause statement.
-    _engine(monkeypatch, _Counting(taint=[_MARKED_FLOW], dominance=_DOMINANCE_ROWS, exit_code=3))
+    _engine(root, monkeypatch, _Counting(taint=[_MARKED_FLOW], dominance=_DOMINANCE_ROWS, exit_code=3))
     failed = compute_rows(root, change)
     assert _by_path(failed)["app.py"]["provenance.joern.ok"] is False
     assert _by_path(failed)["app.py"]["feature.joern.flows"] == "engine did not start"
@@ -192,7 +193,7 @@ def test_one_stored_table_gives_every_arm_the_same_bytes_and_hides_the_rest(tmp_
 @pytest.mark.parametrize("arm", sorted(ARMS))
 def test_a_run_with_each_mask_records_the_inputs_present_and_absent(arm, tmp_path, monkeypatch):
     root, change = _tree(tmp_path)
-    engine = _engine(monkeypatch, _Counting(taint=[_MARKED_FLOW], dominance=_DOMINANCE_ROWS))
+    engine = _engine(root, monkeypatch, _Counting(taint=[_MARKED_FLOW], dominance=_DOMINANCE_ROWS))
     rendered = []
 
     def render(change, rows, texts, *, mask):
@@ -311,7 +312,7 @@ def test_a_run_selects_the_cached_joern_producer_by_passing_a_store(tmp_path, mo
     assert [p.name for p in selected] == [p.name for p in producers_module.PRODUCERS]
     assert all(a is b for a, b in zip(selected[:-1], producers_module.PRODUCERS[:-1], strict=True))
     assert selected[-1] is not JOERN
-    engine = _engine(monkeypatch, _Counting(taint=[_MARKED_FLOW], dominance=_DOMINANCE_ROWS))
+    engine = _engine(root, monkeypatch, _Counting(taint=[_MARKED_FLOW], dominance=_DOMINANCE_ROWS))
     again = compute_rows(root, change, selected)
     assert engine.invocations == 0
     assert {row["provenance.joern.cache"] for row in again} == {"hit"}

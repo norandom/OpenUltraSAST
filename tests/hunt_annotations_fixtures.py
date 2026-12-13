@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from openultrasast.cpg.backend import BEGIN, END
+from openultrasast.cpg.census import CENSUS_CONTRACT_VERSION
 from openultrasast.hunt import annotations as module
 from openultrasast.hunt.annotations import JOERN, engine_edge
 from openultrasast.hunt.producers import Context
@@ -69,6 +70,11 @@ GO_APP = 'func download(request) {\n\tname := request.args["name"]\n\topen("/var
 
 
 _CENSUS = {"files": "1", "methods": "1", "file_names": ["app.py"], "overlays": "dataflowOss", "maxHeapMB": "2048"}
+
+
+def _overlay_census(census=None):
+    """The complete current overlay payload, derived from the reference census fixture."""
+    return {**(_CENSUS if census is None else census), "contract_version": CENSUS_CONTRACT_VERSION, "calls": "1"}
 
 
 _FLOW = {
@@ -190,7 +196,7 @@ class _ScriptedEngine:
                 return self._fenced(command, [*self.dominance, *context])
             if name == "overlay.sc":
                 _save_overlaid(parts, kwargs.get("cwd"))
-                return self._fenced(command, {"contract_version": "1", "calls": "1", **self.census})
+                return self._fenced(command, _overlay_census(self.census))
             return self._fenced(command, {})
         self.builds += 1
         if self.timeout:
@@ -527,6 +533,21 @@ def _stub_frontends(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ.get('PATH', '')}")
 
 
+def _stub_python_frontends(tmp_path, monkeypatch):
+    """Fill missing Python-route tools without overriding a test's explicit Joern installation."""
+    missing = [name for name in ("joern", "joern-parse", "pysrc2cpg") if shutil.which(name) is None]
+    if not missing:
+        return
+    stubs = tmp_path.parent / "python-frontend"
+    stubs.mkdir(exist_ok=True)
+    for name in missing:
+        launcher = stubs / name
+        launcher.write_text("#!/bin/sh\nexit 99\n")
+        launcher.chmod(0o755)
+    paths = [path for path in os.environ.get("PATH", "").split(os.pathsep) if path != str(stubs)]
+    monkeypatch.setenv("PATH", os.pathsep.join((str(stubs), *paths)))
+
+
 class _Counting(_ScriptedEngine):
     """A scripted engine that counts every invocation it receives, start-up and query alike, and keeps the commands."""
 
@@ -547,15 +568,7 @@ class _CountingAnswers(_Counting, _Answering):
 
 def _run(monkeypatch, store, root, change, asks, engine, probe="on"):
     """One producer run: a fresh Context over the tree, `engine` at the process edge; the rows of `asks`."""
-    missing = [name for name in ("joern", "pysrc2cpg") if shutil.which(name) is None]
-    if missing:
-        direct = root.parent / "python-frontend"
-        direct.mkdir(exist_ok=True)
-        for name in missing:
-            launcher = direct / name
-            launcher.write_text("#!/bin/sh\nexit 99\n")
-            launcher.chmod(0o755)
-        monkeypatch.setenv("PATH", f"{direct}{os.pathsep}{os.environ.get('PATH', '')}")
+    _stub_python_frontends(root, monkeypatch)
     monkeypatch.setattr(engine_edge, "_engine_call", engine)
     monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", probe)
     producer = module.joern_producer(store)

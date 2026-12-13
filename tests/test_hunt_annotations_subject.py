@@ -24,6 +24,7 @@ from hunt_annotations_fixtures import (
     _method,
     _run,
     _stub_frontends,
+    _stub_python_frontends,
     _taint_answer,
     repository,
 )
@@ -137,6 +138,7 @@ def test_a_decorator_line_is_asked_as_the_function_it_decorates(tmp_path, text, 
 
 def test_a_changed_decorator_line_receives_its_functions_flow_and_dominance_answer(tmp_path, monkeypatch):
     root, change = _decorator_change(tmp_path)
+    _stub_python_frontends(root, monkeypatch)
     operation = {**_DOMINANCE_ROWS[0], "operation": 'send_file(os.path.join("/var/files", name))', "opLine": "14", "opMethod": "download"}
     module_call = {**_DOMINANCE_ROWS[1], "operation": "login_required(download)", "opLine": "11", "opMethod": "<module>"}
     context = [{"kind": "context_summary"}, _method("app.py", "<module>", 1, 14), _method("app.py", "download", 12, 14)]

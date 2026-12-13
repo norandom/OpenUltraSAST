@@ -504,6 +504,7 @@ def test_trace_container_transitive_import_boundary():
         "openultrasast.cpg",
         "openultrasast.cpg.artifact",
         "openultrasast.cpg.backend",
+        "openultrasast.cpg.census",
         "openultrasast.cpg.session",
         "openultrasast.model",
         "openultrasast.model.contracts",
@@ -1620,11 +1621,13 @@ def test_ax_pending_fallback_resumes_in_docker_and_retains_attempt(tmp_path, mon
 def test_worker_resident_session_and_fallback(tmp_path, monkeypatch, failure):
     from types import SimpleNamespace
 
+    from hunt_annotations_fixtures import _overlay_census
+
     calls = []
     graph = tmp_path / "cpg.bin"
     graph.write_bytes(b"g" * 2048)
     payloads = {
-        "overlay": {"files": "1", "methods": "1"},
+        "overlay": _overlay_census(),
         "census": {"files": "1", "file_names": ["app.py"]},
         "taint": {"__census__": [{"files": 1, "file_names": ["app.py"]}], "a": []},
     }

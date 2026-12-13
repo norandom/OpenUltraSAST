@@ -43,6 +43,11 @@ state of the labelled function's annotation: failed
 - query_seconds: 0.0
 - cache: unreadable
 - cache_key: none
+- input_proof_path: not recorded
+- input_proof_bytes: not recorded
+- graph_bytes: not recorded
+- questions_started: not recorded
+- questions_answered: not recorded
 
 ```text
 # app.py::download

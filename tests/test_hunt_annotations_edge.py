@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
-from hunt_annotations_fixtures import _FLOW, _joern_row, _ScriptedEngine
+from hunt_annotations_fixtures import _FLOW, _joern_row, _ScriptedEngine, _stub_python_frontends
 
 from openultrasast.hunt.annotations import engine_edge, shared
 
@@ -86,6 +86,7 @@ class _RecordingEngine(_ScriptedEngine):
 
 def test_every_engine_invocation_carries_the_backend_heap(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENULTRASAST_CPG_HEAP_MB", "1536")
+    _stub_python_frontends(tmp_path, monkeypatch)
     engine = _RecordingEngine(taint=[_FLOW])
     row = _joern_row(tmp_path, monkeypatch, engine)
     assert row["provenance.joern.ok"] is True

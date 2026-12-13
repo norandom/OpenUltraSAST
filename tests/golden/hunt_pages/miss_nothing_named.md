@@ -43,6 +43,11 @@ state of the labelled function's annotation: empty
 - query_seconds: 1.25
 - cache: hit
 - cache_key: fixture-key
+- input_proof_path: not recorded
+- input_proof_bytes: not recorded
+- graph_bytes: not recorded
+- questions_started: not recorded
+- questions_answered: not recorded
 
 ```text
 # app.py::download

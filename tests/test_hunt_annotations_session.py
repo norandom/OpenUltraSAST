@@ -22,6 +22,7 @@ from hunt_annotations_fixtures import (
     _key_of,
     _run,
     _stored_then_hit,
+    _stub_python_frontends,
 )
 
 from openultrasast.cpg import backend as cpg_backend
@@ -135,6 +136,7 @@ def test_a_real_child_of_the_meter_receives_exactly_that_environment(tmp_path, m
     store = FileStore(tmp_path / "store")
     monkeypatch.setattr(engine_edge, "_engine_call", _answers())
     monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    _stub_python_frontends(root, monkeypatch)
     ctx = Context(root, change)
     row = module.joern_producer(store).compute(root, change, "app.py", 4, ctx)
     assert row["provenance.joern.cache"] == "stored", row
