@@ -33,7 +33,10 @@ jobs:
         run: uv run python -m openultrasast.map_gate
       - name: Pair-efficiency gate (local vuln vs fix; GitHub honesty dashboard)
         run: uv run python -m openultrasast.pair_gate
-      - run: uv run python -m compileall src tests
+      - name: Compile Python sources
+        env:
+          PYTHONPYCACHEPREFIX: ${{ runner.temp }}/openultrasast-compile-pycache
+        run: uv run python -m compileall src tests
 
   semantic:
     runs-on: ubuntu-latest
