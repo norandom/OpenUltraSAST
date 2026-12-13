@@ -89,15 +89,24 @@ def extract_image_record(stdout: str) -> dict[str, Any]:
 
 
 def _positive(value: object, reason: str) -> int:
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
         raise CensusImageValidationError(reason)
     try:
-        number = int(value)  # type: ignore[arg-type]
+        number = int(value)
     except (TypeError, ValueError) as error:
         raise CensusImageValidationError(reason) from error
     if number <= 0:
         raise CensusImageValidationError(reason)
     return number
+
+
+def _duration(value: object, reason: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise CensusImageValidationError(reason)
+    try:
+        return float(value)
+    except ValueError as error:
+        raise CensusImageValidationError(reason) from error
 
 
 def _required_census(value: object, side: str) -> Mapping[str, object]:
@@ -144,9 +153,9 @@ def validate_route(route: Mapping[str, object]) -> None:
     _positive(evidence.get("input_proof_bytes"), "zero_input_proof")
     _positive(evidence.get("source_bytes"), "zero_source_bytes")
     _positive(evidence.get("graph_bytes"), "zero_graph_bytes")
-    if float(route.get("build_seconds", 0)) < MINIMUM_JVM_SECONDS:
+    if _duration(route.get("build_seconds", 0), "invalid_build_runtime") < MINIMUM_JVM_SECONDS:
         raise CensusImageValidationError("implausible_build_runtime")
-    if float(route.get("reference_seconds", 0)) < MINIMUM_JVM_SECONDS:
+    if _duration(route.get("reference_seconds", 0), "invalid_reference_runtime") < MINIMUM_JVM_SECONDS:
         raise CensusImageValidationError("implausible_reference_runtime")
     carried = _required_census(route.get("carried"), "carried")
     reference = _required_census(route.get("reference"), "reference")
@@ -221,8 +230,11 @@ def _compare_route_result(
     if route == "php-sharded" and [path.name for path, _ in final_shards] != ["cpg.bin", "cpg-excluded.bin"]:
         raise CensusImageValidationError("unexpected_shard_sequence")
     started = time.monotonic()
+    reference_start = len(processes)
     raw_references = [backend.query(path, "census", {}) for path, _ in final_shards]
     reference_seconds = time.monotonic() - started
+    for index, process in enumerate(processes):
+        process["phase"] = "reference" if index >= reference_start else "build"
     if not all(isinstance(payload, Mapping) for payload in raw_references):
         raise CensusImageValidationError(f"{route}_reference_failed")
     reference = independent_shard_census(raw_references, expected_shards=evidence.census.shards)  # type: ignore[arg-type]
@@ -272,9 +284,9 @@ def _negative_cases(raw_shards: Sequence[Mapping[str, object]]) -> dict[str, str
         "build_seconds": MINIMUM_JVM_SECONDS,
         "reference_seconds": MINIMUM_JVM_SECONDS,
         "processes": [
-            {"kind": "pysrc2cpg", "executed_command": ["pysrc2cpg"], "returncode": 0},
-            {"kind": "overlay.sc", "executed_command": ["joern", "overlay.sc"], "returncode": 0},
-            {"kind": "census.sc", "executed_command": ["joern", "census.sc"], "returncode": 0},
+            {"kind": "pysrc2cpg", "phase": "build", "executed_command": ["pysrc2cpg"], "returncode": 0},
+            {"kind": "overlay.sc", "phase": "build", "executed_command": ["joern", "overlay.sc"], "returncode": 0},
+            {"kind": "census.sc", "phase": "reference", "executed_command": ["joern", "census.sc"], "returncode": 0},
         ],
     }
     mutations = {
@@ -318,11 +330,12 @@ def _missing_shard_failure(raw_shards: Sequence[Mapping[str, object]]) -> str:
     raise CensusImageValidationError("missing_shard_was_accepted")
 
 
-def _verified_image(docker_id: str) -> dict[str, object]:
+def _verified_image(docker_id: str, *, running_path: Path | None = None, extra_programs: Sequence[str] = ()) -> dict[str, object]:
     stamp = check_image(STAMP_PATH, os.environ)
-    running = {"census_image": str(Path(__file__).resolve()), "cpg_backend": str(Path(backend_module.__file__).resolve())}
+    harness_path = running_path or Path(__file__).resolve()
+    running = {harness_path.stem: str(harness_path), "cpg_backend": str(Path(backend_module.__file__).resolve())}
     verify_running(stamp, tuple(running.values()))
-    programs = ("joern", "joern-parse", "pysrc2cpg", "jssrc2cpg", "php2cpg")
+    programs = ("joern", "joern-parse", "pysrc2cpg", "jssrc2cpg", "php2cpg", *extra_programs)
     engine_paths = verify_engine(stamp, programs, os.environ)
     return {
         "docker_id": docker_id,

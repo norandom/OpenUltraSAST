@@ -45,9 +45,9 @@ def _route() -> dict[str, object]:
         "build_seconds": MINIMUM_JVM_SECONDS,
         "reference_seconds": MINIMUM_JVM_SECONDS,
         "processes": [
-            {"kind": "pysrc2cpg", "executed_command": ["/opt/joern-cli/pysrc2cpg"], "returncode": 0},
-            {"kind": "overlay.sc", "executed_command": ["/opt/joern-cli/joern", "overlay.sc"], "returncode": 0},
-            {"kind": "census.sc", "executed_command": ["/opt/joern-cli/joern", "census.sc"], "returncode": 0},
+            {"kind": "pysrc2cpg", "phase": "build", "executed_command": ["/opt/joern-cli/pysrc2cpg"], "returncode": 0},
+            {"kind": "overlay.sc", "phase": "build", "executed_command": ["/opt/joern-cli/joern", "overlay.sc"], "returncode": 0},
+            {"kind": "census.sc", "phase": "reference", "executed_command": ["/opt/joern-cli/joern", "census.sc"], "returncode": 0},
         ],
     }
 
@@ -85,9 +85,19 @@ def test_image_record_extraction_requires_one_complete_fence() -> None:
 
 @pytest.mark.parametrize(
     ("raw", "contract"),
-    [("N/A", "<unknown>"), ("<unknown>", "<unknown>"), ("n/a", "n/a"), ("N/A ", "N/A "), ("UNKNOWN", "UNKNOWN")],
+    [
+        ("N/A", "<unknown>"),
+        ("<includes>", "<unknown>"),
+        ("<unknown>", "<unknown>"),
+        ("<Includes>", "<Includes>"),
+        ("<includes> ", "<includes> "),
+        ("includes", "includes"),
+        ("n/a", "n/a"),
+        ("N/A ", "N/A "),
+        ("UNKNOWN", "UNKNOWN"),
+    ],
 )
-def test_only_joerns_exact_raw_synthetic_name_is_canonicalized(raw: str, contract: str) -> None:
+def test_only_joerns_exact_raw_synthetic_names_are_canonicalized(raw: str, contract: str) -> None:
     assert canonical_reference_name(raw) == contract
 
 
@@ -228,7 +238,8 @@ def _assert_route_records(record: dict[str, object]) -> None:
     assert sharded["carried"]["file_names"] == ["a.php", "<unknown>", "b.php"]
     assert len(sharded["raw_reference_shards"]) == 2
     assert [Path(path).name for path in sharded["final_shard_paths"]] == ["cpg.bin", "cpg-excluded.bin"]
-    for name, kinds in EXPECTED_ROUTE_KINDS.items():
+    for name in routes:
+        kinds = EXPECTED_ROUTE_KINDS[name]
         assert [process["kind"] for process in routes[name]["processes"]] == kinds
         assert all(process["returncode"] == 0 and process["executed_command"] for process in routes[name]["processes"])
     assert sharded["carried"]["overlays"] and sharded["carried"]["max_heap_mb"] > 0

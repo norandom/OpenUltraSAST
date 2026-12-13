@@ -86,8 +86,8 @@ _FRONTENDS = {
     "javascript": "jssrc2cpg",
     "typescript": "jssrc2cpg",
     "java": "javasrc2cpg",
-    "c": "c2cpg",
-    "c_cpp": "c2cpg",
+    "c": "c2cpg.sh",
+    "c_cpp": "c2cpg.sh",
 }
 
 # What `joern-parse --language` is told for each declared language this backend builds through it (task 2.7). Without

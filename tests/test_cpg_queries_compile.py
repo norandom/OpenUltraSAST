@@ -45,11 +45,14 @@ def test_overlay_declares_the_complete_versioned_census_contract_after_save() ->
     assert f'"contract_version" -> "{CENSUS_CONTRACT_VERSION}"' in source
 
 
-def test_overlay_canonicalizes_only_joerns_exact_raw_synthetic_file_name() -> None:
+def test_overlay_canonicalizes_only_joerns_exact_raw_synthetic_file_names() -> None:
     source = (QUERIES / "overlay.sc").read_text()
-    expression = 'name == "N/A" then "<unknown>" else name'
+    expression = 'name == "N/A" || name == "<includes>" then "<unknown>" else name'
 
     assert source.count(expression) == 1
+    assert f".map(name => if {expression}).distinct" in source
+    assert 'name == "<Includes>"' not in source
+    assert 'name == "<includes> "' not in source
     assert '"file_names"       -> ujson.Arr.from(fileNames)' in source
 
 

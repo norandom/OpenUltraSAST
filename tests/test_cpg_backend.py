@@ -627,8 +627,8 @@ def test_javascript_and_typescript_direct_success_carries_byte_proven_evidence(
 
 _NATIVE_PARSE_ROUTES = [
     ("java", "javasrc", "Main.java", "javasrc2cpg"),
-    ("c", "newc", "main.c", "c2cpg"),
-    ("c_cpp", "newc", "main.cpp", "c2cpg"),
+    ("c", "newc", "main.c", "c2cpg.sh"),
+    ("c_cpp", "newc", "main.cpp", "c2cpg.sh"),
 ]
 
 
@@ -707,6 +707,44 @@ def test_native_direct_fallback_carries_the_same_evidence(
     assert result.build_evidence.input.path == source_name
     assert result.build_evidence.input.bytes_read == source.stat().st_size
     assert result.build_evidence.graph_bytes == result.cpg_path.stat().st_size
+
+
+@pytest.mark.parametrize(("language", "source_name"), [("c", "main.c"), ("c_cpp", "main.cpp")])
+def test_native_c_fallback_uses_the_shipped_shell_launcher(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    source_name: str,
+) -> None:
+    """The pinned Joern archive ships c2cpg.sh, not a c2cpg executable."""
+    from openultrasast.cpg.backend import JoernBackend
+
+    source = tmp_path / source_name
+    source.write_bytes(b"int main(void) { return 0; }\n")
+    programs: list[str] = []
+
+    def available(name: str) -> str | None:
+        return f"/opt/joern-cli/{name}" if name in {"joern-parse", "joern", "c2cpg.sh"} else None
+
+    def runner(command, **kwargs):  # type: ignore[no-untyped-def]
+        program = next(
+            (Path(str(part)).name for part in command if str(part).endswith(".sc")),
+            Path(str(command[0])).name,
+        )
+        programs.append(program)
+        if _is_overlay(command):
+            return _evidence_overlay(command, kwargs["cwd"], (source_name,))
+        if program == "joern-parse":
+            return subprocess.CompletedProcess(command, 1, "", "parse failed")
+        Path(command[command.index("-o") + 1]).write_bytes(b"raw-fallback-graph")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    monkeypatch.setattr("shutil.which", available)
+    result = JoernBackend(runner=runner).build(tmp_path, language=language)
+
+    assert programs == ["joern-parse", "c2cpg.sh", "overlay.sc"]
+    assert result is not None and result.build_evidence is not None
 
 
 @pytest.mark.parametrize(("language", "_parse_language", "source_name", "frontend"), _NATIVE_PARSE_ROUTES)

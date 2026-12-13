@@ -21,7 +21,7 @@
 @main def exec(cpgFile: String) = {
   importCpg(cpgFile)
   save
-  val fileNames = cpg.file.name.l.map(name => if name == "N/A" then "<unknown>" else name)
+  val fileNames = cpg.file.name.l.map(name => if name == "N/A" || name == "<includes>" then "<unknown>" else name).distinct
   println("---OUSAST-CPG-BEGIN---")
   println(
     ujson.write(

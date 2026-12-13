@@ -137,7 +137,7 @@
   - Done when every direct and sharded route reports equivalent required fields and broken instruments fail visibly.
   - _Requirements: 1.1, 2.1, 2.2, 2.3, 2.4, 5.1_
   - _Depends: 6.1_
-- [ ] 6.3 Validate parse and fallback routes with unchanged semantics and ceilings
+- [x] 6.3 Validate parse and fallback routes with unchanged semantics and ceilings
   - Preflight-open a known nonempty included source before each trusted route measurement.
   - Compare carried and reference fields for Python fallback, Java, C, and C++ parse/direct-fallback fixtures.
   - Assert whole-repository membership, unchanged dominance/taint requests, unchanged default/configured 300-second query ceiling, and no standalone census process.

@@ -5,8 +5,9 @@ from __future__ import annotations
 import os
 import subprocess
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import Any, TypedDict
 
 from openultrasast.cpg.census import BuildCensus, parse_build_census
 
@@ -15,12 +16,21 @@ class CensusImageValidationError(RuntimeError):
     """The shipped-image census instrument did not establish its claimed result."""
 
 
+class _RawCensus(TypedDict):
+    files: int
+    methods: int
+    calls: int
+    file_names: list[str]
+    overlays: list[str]
+    max_heap_mb: int
+
+
 def canonical_reference_name(name: str) -> str:
     """Translate only Joern's exact raw synthetic file marker into the carried contract marker."""
-    return "<unknown>" if name == "N/A" else name
+    return "<unknown>" if name in {"N/A", "<includes>"} else name
 
 
-def _raw_reference(payload: Mapping[str, object]) -> dict[str, object]:
+def _raw_reference(payload: Mapping[str, object]) -> _RawCensus:
     required = ("files", "methods", "calls", "file_names", "overlays", "maxHeapMB")
     missing = next((field for field in required if field not in payload), None)
     if missing is not None:
@@ -46,11 +56,11 @@ def independent_shard_census(payloads: Sequence[Mapping[str, object]], *, expect
     if len(payloads) != expected_shards:
         raise CensusImageValidationError("missing_shard_evidence")
     shards = [_raw_reference(payload) for payload in payloads]
-    overlays = {tuple(shard["overlays"]) for shard in shards}  # type: ignore[arg-type]
+    overlays: set[tuple[str, ...]] = {tuple(shard["overlays"]) for shard in shards}
     heaps = {shard["max_heap_mb"] for shard in shards}
     if len(overlays) != 1 or len(heaps) != 1:
         raise CensusImageValidationError("partial_shard")
-    stable_names = list(dict.fromkeys(name for shard in shards for name in shard["file_names"]))  # type: ignore[union-attr]
+    stable_names = list(dict.fromkeys(name for shard in shards for name in shard["file_names"]))
     return {
         "files": sum(int(shard["files"]) for shard in shards),
         "methods": sum(int(shard["methods"]) for shard in shards),
@@ -93,7 +103,15 @@ EXPECTED_ROUTE_KINDS = {
         "census.sc",
         "census.sc",
     ],
+    "python-fallback": ["joern-parse", "overlay.sc", "census.sc"],
+    "java-parse": ["joern-parse", "overlay.sc", "census.sc"],
+    "java-direct-fallback": ["joern-parse", "javasrc2cpg", "overlay.sc", "census.sc"],
+    "c-parse": ["joern-parse", "overlay.sc", "census.sc"],
+    "c-direct-fallback": ["joern-parse", "c2cpg.sh", "overlay.sc", "census.sc"],
+    "cpp-parse": ["joern-parse", "overlay.sc", "census.sc"],
+    "cpp-direct-fallback": ["joern-parse", "c2cpg.sh", "overlay.sc", "census.sc"],
 }
+_DIRECT_FALLBACK_ROUTES = frozenset({"java-direct-fallback", "c-direct-fallback", "cpp-direct-fallback"})
 
 
 def validate_process_trace(route: Mapping[str, object]) -> None:
@@ -104,9 +122,14 @@ def validate_process_trace(route: Mapping[str, object]) -> None:
     kinds = [process.get("kind") for process in processes if isinstance(process, Mapping)]
     if kinds != expected or len(kinds) != len(processes):
         raise CensusImageValidationError("unexpected_route_trace")
-    for process in processes:
-        if process.get("returncode") != 0 or not process.get("executed_command"):
+    for index, process in enumerate(processes):
+        expected_code = 1 if route.get("route") in _DIRECT_FALLBACK_ROUTES and index == 0 else 0
+        if process.get("returncode") != expected_code or not process.get("executed_command"):
             raise CensusImageValidationError("failed_route_process")
+    if any(process.get("kind") == "census.sc" and process.get("phase") != "reference" for process in processes):
+        raise CensusImageValidationError("standalone_census_in_build")
+    if any(process.get("kind") != "census.sc" and process.get("phase") != "build" for process in processes):
+        raise CensusImageValidationError("unexpected_process_phase")
 
 
 def audited_runner(
@@ -114,18 +137,24 @@ def audited_runner(
     root: Path,
     processes: list[dict[str, object]],
     overlays: list[tuple[Path, BuildCensus]],
-):
+    *,
+    force_parse_failure: bool = False,
+    refuse_overlay_evidence: bool = False,
+) -> Callable[..., subprocess.CompletedProcess[str]]:
     """Invoke the image's real binaries and record the exact command and outcome."""
 
-    def run(command: Sequence[object], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def run(command: Sequence[object], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         backend_command = [str(part) for part in command]
         kind = command_kind(backend_command)
         is_whole_php = is_whole_php_command(route, root, backend_command)
-        executed = [*backend_command, "--exclude", str(root / "b.php")] if is_whole_php else backend_command
+        executed = [*backend_command, "--exclude", str(root / "b.php")] if is_whole_php else list(backend_command)
+        if force_parse_failure and kind == "joern-parse":
+            language = executed.index("--language") + 1
+            executed[language] = "__ousast_invalid__"
         environment = dict(os.environ)
         environment["JAVA_TOOL_OPTIONS"] = f"{environment.get('JAVA_TOOL_OPTIONS', '').strip()} -Xmx2048m".strip()
         started = time.monotonic()
-        done = subprocess.run(executed, env=environment, **kwargs)  # type: ignore[arg-type]
+        done = subprocess.run(executed, env=environment, **kwargs)
         seconds = time.monotonic() - started
         stdout, stderr = done.stdout or "", done.stderr or ""
         if is_whole_php and done.returncode == 0:
@@ -134,6 +163,8 @@ def audited_runner(
         processes.append(_process_record(kind, backend_command, executed, done.returncode, seconds))
         if kind == "overlay.sc" and done.returncode == 0:
             overlays.append((_graph_parameter(backend_command), parse_build_census(stdout)))
+            if refuse_overlay_evidence:
+                stdout = "overlay completed without a census payload"
         return subprocess.CompletedProcess(executed, done.returncode, stdout, stderr)
 
     return run
