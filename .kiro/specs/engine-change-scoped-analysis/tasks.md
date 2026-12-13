@@ -121,7 +121,7 @@
   - _Requirements: 5.2, 5.4_
 
 - [ ] 6. Integrate and validate carried census evidence
-- [ ] 6.1 Integrate producer, gate, cache, and measurement failure behavior
+- [x] 6.1 Integrate producer, gate, cache, and measurement failure behavior
   - Add cross-boundary tests first for successful flow, typed exit-zero rejection, decisive timeout/memory failure, missing evidence, unreadable source, absent asked file, multiple shards, disposal, and no-success-store behavior.
   - Verify the exact graph result carrying the evidence is the one queried and recorded.
   - Verify no native E0 route starts a standalone census or silently substitutes a compatibility graph.

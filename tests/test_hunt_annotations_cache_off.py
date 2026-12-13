@@ -20,8 +20,7 @@ from hunt_annotations_fixtures import (
 )
 
 from openultrasast.hunt import annotations as module
-from openultrasast.hunt.annotations import JOERN, cache_key, commit_export, engine_edge, shared
-from openultrasast.hunt.producers import Context
+from openultrasast.hunt.annotations import cache_key, commit_export, shared
 from openultrasast.memory import FileStore
 
 
@@ -175,10 +174,10 @@ def test_an_image_digest_is_keyed_by_its_content(tmp_path, monkeypatch):
 def test_without_a_store_nothing_is_cached(tmp_path, monkeypatch):
     monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
     root, change = _cached_tree(tmp_path)
-    monkeypatch.setattr(engine_edge, "_engine_call", _Counting(taint=[_FLOW]))
-    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
-    row = JOERN.compute(root, change, "app.py", 4, Context(root, change))
+    engine = _Counting(taint=[_FLOW])
+    (row,) = _run(monkeypatch, None, root, change, [("app.py", 4)], engine)
     assert row["provenance.joern.ok"] is True, row
+    assert engine.invocations > 0
     assert row["provenance.joern.cache"] == "off_no_store"
     assert row["provenance.joern.cache_key"] is None
 

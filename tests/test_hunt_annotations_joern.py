@@ -1,7 +1,6 @@
 """The joern producer: its closed cause list, its rendering, its failures and its instrument record."""
 
 import errno
-import os
 import tempfile
 
 import pytest
@@ -28,6 +27,7 @@ from openultrasast.cpg.census import CENSUS_CONTRACT_VERSION, BuildCensus, Build
 from openultrasast.hunt import annotations as module
 from openultrasast.hunt.annotations import JOERN, JOERN_CAUSES, engine_edge, engine_session, shared
 from openultrasast.hunt.producers import Context
+from openultrasast.memory import FileStore
 
 _SANITIZED_FLOW = {
     **_FLOW,
@@ -214,6 +214,129 @@ def test_current_carried_evidence_reaches_the_existing_questions_without_a_censu
     assert "census.sc" not in scripts
     assert engine.queries == ["dominance", "taint"]
     assert row["provenance.joern.ok"] is True, row
+
+
+def test_complete_evidence_queries_the_installed_graph_then_reuses_only_the_annotation(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, "sha256:" + "cd" * 32)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    engine = _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+
+    (fresh,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+
+    scripts = [part.rsplit("/", 1)[-1] for command in engine.commands for part in command if part.endswith(".sc")]
+    assert "census.sc" not in scripts
+    overlay = next(command for command in engine.commands if any(part.endswith("overlay.sc") for part in command))
+    installed = next(part.split("=", 1)[1] for part in overlay if part.startswith("cpgFile="))
+    questions = [command for command in engine.commands if any(part.endswith(("dominance.sc", "taint.sc")) for part in command)]
+    assert questions and all(f"cpgFile={installed}" in command for command in questions)
+    assert fresh["provenance.joern.cache"] == "stored"
+    assert fresh["provenance.joern.input_proof_path"] == "app.py"
+    assert fresh["provenance.joern.input_proof_bytes"] > 0 and fresh["provenance.joern.graph_bytes"] > 0
+    assert (fresh["provenance.joern.questions_started"], fresh["provenance.joern.questions_answered"]) == (2, 2)
+
+    idle = _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+    (hit,) = _run(monkeypatch, store, root, change, [("app.py", 4)], idle)
+    assert idle.invocations == 0 and hit["provenance.joern.cache"] == "hit"
+    assert hit["feature.joern.flows"] == fresh["feature.joern.flows"]
+    assert hit["provenance.joern.input_proof_path"] is None
+    assert (hit["provenance.joern.input_proof_bytes"], hit["provenance.joern.graph_bytes"]) == (0, 0)
+    assert (hit["provenance.joern.questions_started"], hit["provenance.joern.questions_answered"]) == (0, 0)
+
+
+def test_exit_zero_contract_rejection_starts_no_question_and_stores_no_success(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, "sha256:" + "cd" * 32)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    incomplete = {name: value for name, value in _CENSUS.items() if name != "methods"}
+    engine = _Counting(census=incomplete, taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+
+    (row,) = _run(monkeypatch, store, root, change, [("app.py", 4)], engine)
+
+    assert row["provenance.joern.reason"] == "engine_failure: census_contract_missing_field"
+    assert engine.queries == []
+    assert not any(part.endswith("census.sc") for command in engine.commands for part in command)
+    assert row["provenance.joern.cache"] == "not_stored"
+    assert store.blob_names(module.JOERN_CACHE_PREFIX) == []
+
+
+@pytest.mark.parametrize(
+    ("evidence", "reason"),
+    [
+        (None, "engine_failure"),
+        (_carried_evidence(source_bytes=0), "no_source_bytes"),
+        (_carried_evidence(shards=2), "graph_incomplete: graph has 2 shards"),
+    ],
+    ids=["missing", "zero-source", "multiple-shards"],
+)
+def test_rejected_carried_evidence_is_disposed_once_and_never_queried_or_stored(tmp_path, monkeypatch, evidence, reason):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, "sha256:" + "cd" * 32)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    queries = []
+    cleanups = []
+    result = CpgResult(
+        tmp_path / "cpg.bin",
+        lambda name, params: queries.append((name, params)) or None,
+        cleanup=lambda: cleanups.append("cleanup"),
+        build_evidence=evidence,
+    )
+
+    class _Backend:
+        last_failure = ""
+        last_evidence_failure = None
+
+        def available(self):
+            return True
+
+        def build(self, built_root, *, language):
+            assert built_root == root and language == "python"
+            return result
+
+    monkeypatch.setattr(engine_session, "_session_backend", lambda meter: _Backend())
+    monkeypatch.setattr(engine_session, "_session_environment", lambda backend, ctx: lambda: {})
+    monkeypatch.setattr(engine_session, "_build_root", lambda given, ctx: given)
+
+    (row,) = _run(monkeypatch, store, root, change, [("app.py", 4)], _Counting())
+
+    assert row["provenance.joern.reason"] == reason
+    assert row["provenance.joern.cache"] == "not_stored"
+    assert row["provenance.joern.questions_started"] == row["provenance.joern.questions_answered"] == 0
+    assert queries == [] and cleanups == ["cleanup"]
+    assert store.blob_names(module.JOERN_CACHE_PREFIX) == []
+
+
+def test_asked_file_absent_from_carried_evidence_starts_no_question_or_success_store(tmp_path, monkeypatch):
+    monkeypatch.setenv(module.JOERN_IMAGE_ENV, "sha256:" + "cd" * 32)
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    queries = []
+    result = CpgResult(
+        tmp_path / "cpg.bin",
+        lambda name, params: queries.append((name, params)) or None,
+        build_evidence=_carried_evidence(files=("other.py",)),
+    )
+
+    class _Backend:
+        last_failure = ""
+        last_evidence_failure = None
+
+        def available(self):
+            return True
+
+        def build(self, built_root, *, language):
+            return result
+
+    monkeypatch.setattr(engine_session, "_session_backend", lambda meter: _Backend())
+    monkeypatch.setattr(engine_session, "_session_environment", lambda backend, ctx: lambda: {})
+    monkeypatch.setattr(engine_session, "_build_root", lambda given, ctx: given)
+
+    (row,) = _run(monkeypatch, store, root, change, [("app.py", 4)], _Counting())
+
+    assert row["provenance.joern.reason"] == "source_file_absent_from_graph"
+    assert row["provenance.joern.cache"] == "not_stored"
+    assert row["provenance.joern.questions_started"] == row["provenance.joern.questions_answered"] == 0
+    assert queries == [] and store.blob_names(module.JOERN_CACHE_PREFIX) == []
 
 
 def test_current_carried_evidence_populates_the_session_without_a_query(tmp_path, monkeypatch):
@@ -554,16 +677,17 @@ def test_a_row_without_a_question_does_not_inherit_an_earlier_rows_exit_status(t
 
 def test_an_unreadable_source_tree_says_the_source_could_not_be_read(tmp_path, monkeypatch):
     root, change = repository(tmp_path, PY_APP, lines=[[4, 4]], name="app.py")
-    monkeypatch.setattr(engine_edge, "_engine_call", _ScriptedEngine(taint=[_FLOW]))
+    engine = _Counting(taint=[_FLOW])
+    monkeypatch.setattr(engine_edge, "_engine_call", engine)
     monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
-    if os.geteuid() == 0:
-        pytest.skip("root reads a directory whatever its mode, so this cannot make the tree unreadable")
-    # A tree git cannot read: the shape a mount the container user cannot open takes.
-    (root / ".git").chmod(0)
-    try:
-        row = JOERN.compute(root, change, "app.py", 4, Context(root, change))
-    finally:
-        (root / ".git").chmod(0o755)
+
+    def unreadable(given, ctx):
+        raise engine_session._ExportRefused("git cannot read the source tree")
+
+    monkeypatch.setattr(engine_session, "_build_root", unreadable)
+    row = JOERN.compute(root, change, "app.py", 4, Context(root, change))
+
+    assert engine.invocations == 0
     assert row["provenance.joern.ok"] is False
     assert row["provenance.joern.reason"].startswith("source_unreadable"), row["provenance.joern.reason"]
     assert row["feature.joern.flows"] == "source could not be read"

@@ -498,27 +498,27 @@ def test_a_frontend_killed_by_the_oom_killer_reads_engine_out_of_memory(tmp_path
 
 
 def test_a_failed_overlay_step_ends_the_session_with_its_cause(tmp_path, monkeypatch):
-    # vibe-trading 9e4b, replayed: joern-parse out of heap, the direct pysrc2cpg build fine, the overlay step out of
-    # heap. Before: the backend kept the raw graph and the census redid the overlays until the 300 s ceiling.
-    engine = _Staged({"joern-parse": (1, _JOERN_PARSE_STDOUT, _HEAP_STDERR), "overlay.sc": (1, _OVERLAY_STDOUT, _OVERLAY_OOM_STDERR)})
+    # The current Python route starts with pysrc2cpg. Its overlay step fails out of heap; no parse fallback, census, or
+    # question may hide that failure behind another graph.
+    engine = _Staged({"overlay.sc": (1, _OVERLAY_STDOUT, _OVERLAY_OOM_STDERR)})
     first, second = _two_rows(tmp_path, monkeypatch, engine)
-    assert engine.called == ["joern-parse", "pysrc2cpg", "overlay.sc"], "no census, no question after the failed overlay step"
+    assert engine.called == ["pysrc2cpg", "overlay.sc"], "no fallback, census, or question after the failed overlay step"
     for row in (first, second):
         _assert_failed(row, "engine_out_of_memory: java.lang.OutOfMemoryError: Java heap space", "engine out of memory", 1)
 
 
 def test_an_overlay_step_failed_for_another_cause_ends_the_session_and_keeps_its_line(tmp_path, monkeypatch):
-    engine = _Staged({"joern-parse": (1, "", ""), "overlay.sc": (1, _SCRIPT_RUNNER_EXIT_1 + "\n", _OVERLAY_ASSERTION_STDERR)})
+    engine = _Staged({"overlay.sc": (1, _SCRIPT_RUNNER_EXIT_1 + "\n", _OVERLAY_ASSERTION_STDERR)})
     first, second = _two_rows(tmp_path, monkeypatch, engine)
-    assert engine.called == ["joern-parse", "pysrc2cpg", "overlay.sc"]
+    assert engine.called == ["pysrc2cpg", "overlay.sc"]
     for row in (first, second):
         _assert_failed(row, f"{_REFUSED} ({_ASSERTION})", "engine did not start", 1)
 
 
 def test_an_overlay_step_that_timed_out_ends_the_session_with_no_exit_status(tmp_path, monkeypatch):
-    engine = _Staged({"joern-parse": (1, "", _KILLED_STDERR), "overlay.sc": "timeout"})
+    engine = _Staged({"overlay.sc": "timeout"})
     first, second = _two_rows(tmp_path, monkeypatch, engine)
-    assert engine.called == ["joern-parse", "pysrc2cpg", "overlay.sc"]
+    assert engine.called == ["pysrc2cpg", "overlay.sc"]
     for row in (first, second):
         # The overlay step was killed at its ceiling: not joern-parse's exit 1 beside the timeout.
         _assert_failed(row, "engine_timeout", "engine timed out", None)
@@ -531,22 +531,16 @@ _OVERLAY_SAVED_NOTHING = (0, f"{BEGIN}\n{{}}\n{END}\n", "")
 @pytest.mark.parametrize(
     ("staged", "programs", "reason", "exit_status"),
     [
-        # joern-parse timed out or ran out of heap, the direct pysrc2cpg build worked, and the overlay step exited 0 with
-        # no saved graph: the overlay step ended the build. Before: "engine timed out", or joern-parse's heap line, with
-        # the overlay step's exit status 0 beside it.
-        ({"joern-parse": "timeout", "overlay.sc": _OVERLAY_SAVED_NOTHING}, ["joern-parse", "pysrc2cpg", "overlay.sc"], _REFUSED, 0),
+        # A successful direct build whose overlay exits zero with an invalid payload is a typed contract failure. No
+        # parse fallback may substitute another graph after evidence preparation started.
         (
-            {"joern-parse": (1, _JOERN_PARSE_STDOUT, _HEAP_STDERR), "overlay.sc": _OVERLAY_SAVED_NOTHING},
-            ["joern-parse", "pysrc2cpg", "overlay.sc"],
-            _REFUSED,
+            {"overlay.sc": _OVERLAY_SAVED_NOTHING},
+            ["pysrc2cpg", "overlay.sc"],
+            "engine_failure: census_contract_missing_field",
             0,
         ),
-        # joern-parse timed out or ran out of heap, then pysrc2cpg exited 0 and wrote no graph: pysrc2cpg ended the build,
-        # and the backend named no refusal.
-        ({"joern-parse": "timeout", "pysrc2cpg": (0, "", "")}, ["joern-parse", "pysrc2cpg"], "engine_failure", 0),
-        ({"joern-parse": (1, "", _HEAP_STDERR), "pysrc2cpg": (0, "", "")}, ["joern-parse", "pysrc2cpg"], "engine_failure", 0),
     ],
-    ids=["timeout-then-no-saved-graph", "heap-then-no-saved-graph", "timeout-then-no-graph", "heap-then-no-graph"],
+    ids=["invalid-overlay-contract"],
 )
 def test_a_call_the_backend_recovered_from_never_names_the_row(tmp_path, monkeypatch, staged, programs, reason, exit_status):
     """The reviewer's probes of round 2: the reason came from the last FAILED call, the exit status from the last call."""
@@ -714,8 +708,8 @@ _OOM = "engine_out_of_memory: java.lang.OutOfMemoryError: Java heap space"
             1,
         ),
         ({3: (1, _OVERLAY_STDOUT, _OVERLAY_OOM_STDERR)}, _ISLAND, _OOM, "engine out of memory", 1),
-        ({2: _NO_SAVED_GRAPH}, _REMAINDER, _REFUSED, "engine did not start", 0),
-        ({3: _NO_SAVED_GRAPH}, _ISLAND, _REFUSED, "engine did not start", 0),
+        ({2: _NO_SAVED_GRAPH}, _REMAINDER, "engine_failure: census_contract_missing_field", "engine did not start", 0),
+        ({3: _NO_SAVED_GRAPH}, _ISLAND, "engine_failure: census_contract_missing_field", "engine did not start", 0),
     ],
     ids=["remainder-heap", "island-assertion", "island-heap", "remainder-no-saved-graph", "island-no-saved-graph"],
 )
@@ -815,9 +809,19 @@ def _decided_by(program, outcome):
     refused = _REFUSED if program == "overlay.sc" and outcome != "ok" else ""
     if outcome == "exit_1":
         line = _thread_line(program, _ASSERTION)
+        if program == "pysrc2cpg":
+            return f"engine_build_refused: {line} ({line})", 1
         return (f"{refused} ({line})" if refused else f"engine_exit_1: {line}"), 1
     # The call exited 0 ("ok" or "no_graph") and the backend could not use what it made.
+    if outcome == "no_graph" and program == "pysrc2cpg":
+        return "engine_build_refused: exit 0 with no output", 0
     return refused or "engine_failure", 0
+
+
+def _include_storage_problem(problems, row, stored):
+    """Append the cache failure shared by every rejected engine/evidence path."""
+    if stored or row["provenance.joern.cache"] != "not_stored":
+        problems.append(f"a failure stored ({row['provenance.joern.cache']}, {stored})")
 
 
 def _misread(plan, called, row, stored):
@@ -830,8 +834,7 @@ def _misread(plan, called, row, stored):
         recorded = "out_of_memory" if failed == "out_of_memory_exit_0" else failed
         expected = (f"engine_recovered: startup invocation {recorded} was recovered", 0, "engine work degraded", "engine work degraded")
         problems = [] if read == expected else [f"read {read}; the recovered startup says {expected}"]
-        if stored or row["provenance.joern.cache"] != "not_stored":
-            problems.append(f"a failure stored ({row['provenance.joern.cache']}, {stored})")
+        _include_storage_problem(problems, row, stored)
         return "; ".join(problems)
     if str(read[0]).startswith("graph_incomplete: "):
         incomplete = {
@@ -841,8 +844,12 @@ def _misread(plan, called, row, stored):
         reason = str(read[0]) if read[0] in incomplete else "graph_incomplete: unexpected cause"
         expected = (reason, 0, "engine work degraded", "engine work degraded")
         problems = [] if read == expected else [f"read {read}; the incomplete graph says {expected}"]
-        if stored or row["provenance.joern.cache"] != "not_stored":
-            problems.append(f"a failure stored ({row['provenance.joern.cache']}, {stored})")
+        _include_storage_problem(problems, row, stored)
+        return "; ".join(problems)
+    if str(read[0]).startswith("engine_failure: census_contract_"):
+        expected = (read[0], 0, "engine did not start", "engine did not start")
+        problems = [] if read == expected else [f"read {read}; the contract refusal says {expected}"]
+        _include_storage_problem(problems, row, stored)
         return "; ".join(problems)
     decisive = len(called) - 1
     program, outcome = called[decisive], plan[decisive] if decisive < len(plan) else "ok"
@@ -855,8 +862,7 @@ def _misread(plan, called, row, stored):
         problems.append("a timeout row with an exit status")
     if str(read[0]).startswith("engine_out_of_memory") and read[1] == 0 and outcome != "out_of_memory_exit_0":
         problems.append("an out-of-memory row with exit status 0 whose decisive call shows no memory")
-    if stored or row["provenance.joern.cache"] != "not_stored":
-        problems.append(f"a failure stored ({row['provenance.joern.cache']}, {stored})")
+    _include_storage_problem(problems, row, stored)
     return "; ".join(problems)
 
 
@@ -881,12 +887,9 @@ def _every_call(called):
 
 def _shard_steps(called):
     """The calls the php-shards path fails: the whole tree's overlay step, the remainder and the island, each with its own
-    overlay step. The four whole-tree attempts, each dropping b.php, and the backend's census that finds the drop answer
-    as the engine does: they are what makes the build sharded. Where the build leaves the path, the rest answers as the
-    engine does too: joern-parse (the "python" path) and the census and questions of a graph of one shard (both paths)."""
-    censuses = [position for position, program in enumerate(called) if program == "census.sc"]
-    stops = [position for position, program in enumerate(called) if program == "joern-parse"] + censuses[1:]
-    return [position for position in range(4, min(stops, default=len(called))) if position not in censuses[:1]]
+    overlay step. The four whole-tree attempts, each dropping b.php, are what makes the build sharded. Only final shard
+    builds and their overlay/evidence steps are failure points; no standalone census or compatibility parse is present."""
+    return list(range(4, len(called)))
 
 
 class _AnsweringShards(_PhpShards):
@@ -980,21 +983,22 @@ _PY_CENSUS = {**_PHP_CENSUS, "file_names": ["app.py"]}
 # Per build path: the tree and the asked row, the programs on PATH, the engine's own answers, the calls the path fails,
 # and how many sequences the backend produces on it.
 _BUILD_PATHS = {
-    # joern-parse; when it fails, pysrc2cpg and its overlay step; then the census and the row's two questions.
+    # pysrc2cpg and its overlay/evidence step, then the row's two questions. A no-graph direct outcome alone permits
+    # joern-parse fallback, which the generated failure sequences exercise.
     "python": (
         ({}, PY_APP, "app.py", 4),
         _RETRIED,
         lambda: _Answering(census=_PY_CENSUS, taint=_taint_answer(), dominance=_dominance_context(["download"])),
         _every_call,
-        205,
+        25,
     ),
-    # jssrc2cpg and its overlay step, then the census and the questions.
+    # jssrc2cpg and its overlay/evidence step, then the questions.
     "typescript": (
         ({}, _TS_MAIN, "main.ts", 1),
         ("joern", "joern-parse", "jssrc2cpg"),
         lambda: _Answering(census=_TS_CENSUS, taint=_taint_answer(), dominance=_dominance_context(["main"], path="main.ts")),
         _every_call,
-        31,
+        25,
     ),
     # php2cpg dropping b.php from the whole tree; its overlay step; the remainder and the island, each with its own.
     "php-shards": (
@@ -1002,7 +1006,7 @@ _BUILD_PATHS = {
         ("joern", "joern-parse", "php2cpg"),
         lambda: _AnsweringShards({}),
         _shard_steps,
-        91,
+        151,
     ),
 }
 

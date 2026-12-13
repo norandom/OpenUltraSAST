@@ -231,7 +231,7 @@ def test_an_entry_stored_in_the_wording_before_task_2_5_is_never_served(tmp_path
     ("make_engine", "reason"),
     [
         (lambda: _Counting(timeout=True), "engine_timeout"),
-        (lambda: _Counting(exit_code=1), "engine_exit_1"),
+        (lambda: _Counting(exit_code=1), "engine_build_refused: exit 1 with no output"),
         (
             lambda: _Counting(census={**_CENSUS, "files": "0", "file_names": []}),
             "engine_failure: census_contract_invalid_value",
@@ -304,18 +304,6 @@ def test_a_failure_off_the_list_is_never_stored_even_after_clean_engine_work(tmp
     assert store.blob_names(module.JOERN_CACHE_PREFIX) == []
 
 
-class _FirstBuildFails(_Counting):
-    """A counting engine whose first build exits 1, as joern-parse does out of memory; the frontend retry builds."""
-
-    def __call__(self, command, **kwargs):
-        if self.builds == 0 and not any(str(part).endswith(".sc") for part in command):
-            self.builds += 1
-            self.invocations += 1
-            self.commands.append([str(part) for part in command])
-            return subprocess.CompletedProcess(args=command, returncode=1, stdout="", stderr="java.lang.OutOfMemoryError")
-        return super().__call__(command, **kwargs)
-
-
 class _DropsAFile(_Counting):
     """A counting engine whose build exits 0 and says it dropped a file, as php2cpg does when a batch interleaves."""
 
@@ -327,28 +315,23 @@ class _DropsAFile(_Counting):
         return subprocess.CompletedProcess(args=done.args, returncode=done.returncode, stdout=warning, stderr="")
 
 
-@pytest.mark.parametrize("unclean", ["retried-build", "dropped-file"])
-def test_an_answer_over_engine_work_that_was_not_clean_is_failed_and_never_stored(tmp_path, monkeypatch, caplog, unclean):
+def test_an_answer_over_an_incomplete_graph_is_failed_and_never_stored(tmp_path, monkeypatch, caplog):
     monkeypatch.setenv(module.JOERN_IMAGE_ENV, _IMAGE_DIGEST)
     _stub_frontends(tmp_path, monkeypatch)  # the frontend a failed joern-parse build is retried with
     root, change = _cached_tree(tmp_path, text=TWO_HANDLERS, extra={"other.py": "x = 1\n"})
     store = FileStore(tmp_path / "store")
     for _ in range(2):
-        engine = {"retried-build": _FirstBuildFails, "dropped-file": _DropsAFile}[unclean](taint=[_FLOW], methods=("download", "remove"))
+        engine = _DropsAFile(taint=[_FLOW], methods=("download", "remove"))
         caplog.clear()
         with caplog.at_level(logging.INFO, logger=cpg_backend.__name__):
             # Two subjects of one change: the second row's own questions are clean, and it stands on the same build.
             rows = _run(monkeypatch, store, root, change, [("app.py", 1), ("app.py", 6)], engine)
-        # The instrument: the build did go the unclean way, once, and both rows were computed over that graph.
-        if unclean == "retried-build":
-            assert engine.builds == 2 and "after joern-parse failed" in caplog.text, caplog.text
-        else:
-            assert engine.builds == 1 and "could not parse 1 file(s)" in caplog.text, caplog.text
+        # The instrument: the frontend dropped a file once, and both rows were computed over that graph.
+        assert engine.builds == 1 and "could not parse 1 file(s)" in caplog.text, caplog.text
         assert engine.queries.count("dominance") == 2
-        reason = {"retried-build": "engine_recovered", "dropped-file": "graph_incomplete"}[unclean]
         for row in rows:
             assert row["provenance.joern.ok"] is False, row
-            assert row["provenance.joern.reason"].startswith(f"{reason}: "), row
+            assert row["provenance.joern.reason"].startswith("graph_incomplete: "), row
             assert row["feature.joern.flows"] == row["feature.joern.dominance"] == "engine work degraded"
             assert row["provenance.joern.bytes_read"] > 0
             assert row["provenance.joern.exit_status"] == 0
