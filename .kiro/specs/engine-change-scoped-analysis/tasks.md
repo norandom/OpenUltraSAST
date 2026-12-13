@@ -18,7 +18,7 @@
   - _Requirements: 1.1, 1.2, 1.4, 5.1_
 
 - [ ] 2. Bind complete evidence to every native graph build
-- [ ] 2.1 Carry overlay outcomes and typed evidence failures through the build lifecycle
+- [x] 2.1 Carry overlay outcomes and typed evidence failures through the build lifecycle
   - Add failing lifecycle tests first for clear-before-use, path binding, publish-after-replacement, and consume-once behavior.
   - Attach fresh evidence additively to graph results without breaking existing positional constructors or synthetic results.
   - Clear and propagate the typed evidence-failure carrier through public and deadline-scoped build instances.

@@ -34,7 +34,16 @@ def _overlaid(command, cwd=None):  # type: ignore[no-untyped-def]
     saved = Path(cwd or cpg.parent) / "workspace" / cpg.name / "cpg.bin"
     saved.parent.mkdir(parents=True, exist_ok=True)
     saved.write_text("cpg+overlays")
-    return subprocess.CompletedProcess(args=command, returncode=0, stdout=f'{BEGIN}\n{{"files": "1", "methods": "1"}}\n{END}\n', stderr="")
+    payload = {
+        "contract_version": "1",
+        "files": "1",
+        "methods": "1",
+        "calls": "1",
+        "file_names": ["app.php"],
+        "overlays": "base,controlflow,dataflowOss",
+        "maxHeapMB": "2048",
+    }
+    return subprocess.CompletedProcess(args=command, returncode=0, stdout=f"{BEGIN}\n{json.dumps(payload)}\n{END}\n", stderr="")
 
 
 def test_without_joern_the_resolved_backend_is_the_null_one(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1028,6 +1037,141 @@ def test_heap_reaches_the_forked_script_jvm(monkeypatch: pytest.MonkeyPatch) -> 
     assert backend._jvm_env()["JAVA_TOOL_OPTIONS"] == "-Dfile.encoding=UTF-8 -Xmx1536m"
     monkeypatch.delenv("JAVA_TOOL_OPTIONS")
     assert JoernBackend(runner=lambda c, **k: None, heap_mb=1024)._jvm_env()["JAVA_TOOL_OPTIONS"] == "-Xmx1024m"
+
+
+def test_cpg_result_adds_optional_build_evidence_after_legacy_positional_fields(tmp_path: Path) -> None:
+    from openultrasast.cpg.backend import CpgResult
+    from openultrasast.cpg.census import CENSUS_CONTRACT_VERSION, BuildCensus, BuildEvidence, BuildInputProof
+
+    legacy = CpgResult(tmp_path / "legacy.bin", lambda *_: None, None, None, (), None, None)
+    assert legacy.build_evidence is None
+    evidence = BuildEvidence(
+        BuildCensus(1, 2, 3, ("app.php",), ("base", "dataflowOss"), 2048),
+        BuildInputProof("app.php", 10),
+        10,
+        20,
+        CENSUS_CONTRACT_VERSION,
+    )
+    current = CpgResult(tmp_path / "current.bin", lambda *_: None, build_evidence=evidence)
+    assert current.build_evidence is evidence
+
+
+def test_overlay_census_is_path_bound_published_after_replacement_and_consumed_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+
+    cpg = tmp_path / "cpg.bin"
+    cpg.write_text("raw")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+    backend = JoernBackend(runner=lambda command, **kwargs: _overlaid(command, kwargs.get("cwd")))
+
+    assert backend._overlaid((), cpg, tmp_path) == ()
+    assert cpg.read_text() == "cpg+overlays"
+    assert backend._take_overlay_census(tmp_path / "other.bin") is None
+    census = backend._take_overlay_census(cpg)
+    assert census is not None and (census.files, census.calls, census.file_names) == (1, 1, ("app.php",))
+    assert backend._take_overlay_census(cpg) is None, "one final graph can consume its census only once"
+
+
+def test_a_new_overlay_attempt_clears_stale_census_before_a_malformed_exit_zero_payload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openultrasast.cpg.backend import BEGIN, END, JoernBackend
+
+    cpg = tmp_path / "cpg.bin"
+    cpg.write_text("raw")
+    valid = True
+
+    def runner(command, **kwargs):  # type: ignore[no-untyped-def]
+        if valid:
+            return _overlaid(command, kwargs.get("cwd"))
+        return subprocess.CompletedProcess(command, 0, f"{BEGIN}\n{{}}\n{END}\n", "")
+
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+    backend = JoernBackend(runner=runner)
+    assert backend._overlaid((), cpg, tmp_path) == ()
+    valid = False
+    assert backend._overlaid((), cpg, tmp_path) == (), "the default may keep the raw graph"
+    assert backend._take_overlay_census(cpg) is None, "the preceding attempt's census is never reused"
+    assert backend.last_evidence_failure is not None and backend.last_evidence_failure.code == "missing_field"
+
+
+def test_an_exit_zero_overlay_that_saves_no_graph_has_a_typed_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openultrasast.cpg.backend import BEGIN, END, JoernBackend
+
+    payload = {
+        "contract_version": "1",
+        "files": "1",
+        "methods": "1",
+        "calls": "1",
+        "file_names": ["app.php"],
+        "overlays": "base,dataflowOss",
+        "maxHeapMB": "2048",
+    }
+    cpg = tmp_path / "cpg.bin"
+    cpg.write_text("raw")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+    backend = JoernBackend(
+        runner=lambda command, **kwargs: subprocess.CompletedProcess(command, 0, f"{BEGIN}\n{json.dumps(payload)}\n{END}\n", "")
+    )
+
+    assert backend._overlaid((), cpg, tmp_path) == ()
+    assert backend._take_overlay_census(cpg) is None
+    assert backend.last_evidence_failure is not None and backend.last_evidence_failure.code == "saved_graph_missing"
+
+
+def test_a_nonzero_overlay_process_never_becomes_a_contract_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+
+    cpg = tmp_path / "cpg.bin"
+    cpg.write_text("raw")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+    backend = JoernBackend(runner=lambda command, **kwargs: subprocess.CompletedProcess(command, 1, "", "OutOfMemoryError"))
+
+    assert backend._overlaid((), cpg, tmp_path) == ()
+    assert backend.last_evidence_failure is None, "the process outcome remains the decisive failure"
+
+
+def test_boolean_overlay_override_cannot_fabricate_bound_evidence(tmp_path: Path) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+
+    class BooleanOnly(JoernBackend):
+        def _apply_overlays(self, cpg_path: Path, scratch: Path) -> bool:
+            return True
+
+    calls: list[list[str]] = []
+    cpg = tmp_path / "cpg.bin"
+    cpg.write_text("raw")
+    backend = BooleanOnly(runner=lambda command, **kwargs: calls.append(command))
+
+    assert backend._overlaid((), cpg, tmp_path) == ()
+    assert backend._take_overlay_census(cpg) is None
+    assert not calls, "an override without evidence never triggers a compatibility census"
+
+
+def test_deadline_scoped_build_copies_typed_evidence_failure_back_and_clears_the_previous_one(tmp_path: Path) -> None:
+    import time
+
+    from openultrasast.cpg.backend import JoernBackend
+    from openultrasast.cpg.census import CensusContractError
+    from openultrasast.model.contracts import ExecutionBudget
+
+    class Refusing(JoernBackend):
+        def _build_impl(self, root: Path, *, language: str = "", exclude=()):  # type: ignore[no-untyped-def]
+            self.last_evidence_failure = CensusContractError("malformed_payload", "exit zero returned no usable census")
+            return None
+
+    backend = Refusing()
+    backend.last_evidence_failure = CensusContractError("saved_graph_missing", "stale")
+    result = backend.build(tmp_path, execution_budget=ExecutionBudget(time.monotonic() + 5, 0.1))
+
+    assert result is None
+    assert backend.last_evidence_failure is not None
+    assert (backend.last_evidence_failure.code, backend.last_evidence_failure.detail) == (
+        "malformed_payload",
+        "exit zero returned no usable census",
+    )
 
 
 def test_a_frontend_build_gets_its_overlays_once_at_build_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

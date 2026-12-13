@@ -233,7 +233,7 @@ def test_an_overlay_that_saves_no_graph_keeps_the_raw_one(tmp_path, monkeypatch)
     scratch.mkdir()
     # The engine answers, but nothing lands in any workspace.
     monkeypatch.setattr("openultrasast.cpg.backend.shutil.which", lambda name: "/usr/bin/" + name)
-    monkeypatch.setattr(JoernBackend, "_run", lambda *a, **k: _completed('---OUSAST-CPG-BEGIN---\n{"files":"1"}\n---OUSAST-CPG-END---'))
+    monkeypatch.setattr(JoernBackend, "_run", lambda *a, **k: _completed(_overlay_census()))
     assert backend._apply_overlays(graph, scratch) is False
     assert graph.read_bytes() == b"raw"
     assert "overlay_saved_graph_missing" in backend._diagnostics
@@ -254,11 +254,49 @@ def test_an_overlay_saved_under_the_session_workspace_is_found(tmp_path, monkeyp
     (saved / "cpg.bin").write_bytes(b"overlaid")
     live = EngineSession(session_scratch, ExecutionBudget(time.monotonic() + 30, 1.0), {})
     monkeypatch.setattr(JoernBackend, "_session_for", lambda self, path: live)
-    monkeypatch.setattr(
-        JoernBackend, "_session_payload", lambda self, path, query, params: '---OUSAST-CPG-BEGIN---\n{"files":"1"}\n---OUSAST-CPG-END---'
-    )
+    monkeypatch.setattr(JoernBackend, "_session_payload", lambda self, path, query, params: _overlay_census())
     assert backend._apply_overlays(graph, scratch) is True
     assert graph.read_bytes() == b"overlaid"
+
+
+def test_a_decisive_session_failure_survives_a_later_disposable_contract_symptom(tmp_path, monkeypatch):
+    """A later exit-zero contract symptom cannot replace the session's decisive OOM."""
+    import subprocess
+
+    from openultrasast.cpg.backend import JoernBackend
+
+    backend = JoernBackend(session_transport=True, execution_budget=ExecutionBudget(time.monotonic() + 30, 1.0))
+    graph = tmp_path / "cpg.bin"
+    graph.write_bytes(b"raw")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    live = EngineSession(tmp_path / "session", ExecutionBudget(time.monotonic() + 30, 1.0), {})
+    monkeypatch.setattr(JoernBackend, "_session_for", lambda self, path: live)
+
+    def failed_session(self, path, query, params):
+        live.failure = "session_request_failed"
+        live.last_body = "java.lang.OutOfMemoryError: Java heap space"
+        self._note("session_query_failed:overlay:session_request_failed")
+        return None
+
+    monkeypatch.setattr(JoernBackend, "_session_payload", failed_session)
+    monkeypatch.setattr("openultrasast.cpg.backend.shutil.which", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(
+        JoernBackend,
+        "_run",
+        lambda *a, **k: subprocess.CompletedProcess(["joern"], 0, "---OUSAST-CPG-BEGIN---\n{}\n---OUSAST-CPG-END---", ""),
+    )
+
+    assert backend._apply_overlays(graph, scratch) is False
+    assert graph.read_bytes() == b"raw"
+    assert backend.last_evidence_failure is None
+    assert backend.last_failure == "session_query_failed:overlay:session_request_failed"
+
+
+def _overlay_census():
+    return """---OUSAST-CPG-BEGIN---
+{"contract_version":"1","files":"1","methods":"1","calls":"1","file_names":["app.php"],"overlays":"base,dataflowOss","maxHeapMB":"2048"}
+---OUSAST-CPG-END---"""
 
 
 def _completed(stdout):

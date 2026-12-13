@@ -36,6 +36,7 @@ from typing import Any, Protocol
 
 from ..model.contracts import ExecutionBudget
 from .artifact import GraphArtifact, GraphCensus, GraphIdentity
+from .census import BuildCensus, BuildEvidence, CensusContractError, parse_build_census
 from .session import EngineSession
 
 logger = logging.getLogger(__name__)
@@ -336,6 +337,10 @@ class CpgResult:
     # directories and 355MB behind on a disk that was already at 95%. The driver disposes in a `finally`.
     cleanup: Callable[[], None] | None = None
     execution_diagnostics: Callable[[], tuple[str, ...]] | None = None
+    # Fresh evidence is additive and deliberately last: positional constructors written before the
+    # evidence contract keep their exact meaning. Native build routes populate it during finalization;
+    # synthetic and cached results may continue to leave it absent.
+    build_evidence: BuildEvidence | None = None
 
 
 class CpgBackend(Protocol):
@@ -411,6 +416,9 @@ class JoernBackend:
     queries_dir: Path = field(default_factory=lambda: QUERIES_DIR)
     # Why the last build refused, so the driver can name it instead of reporting a bare `cpg_build_failed`.
     last_failure: str = ""
+    # Exit-zero refusals of the build-evidence contract travel separately from process failures so a
+    # later graph symptom cannot replace a timeout, kill, OOM, or nonzero process outcome.
+    last_evidence_failure: CensusContractError | None = None
     # A failed overlay step keeps the raw graph by default, so a scan degrades rather than losing its graph
     # (`_apply_overlays`). The dspy-driver producer turns this off: its build ends at the failed step, by name
     # (`RAW_GRAPH_REFUSED`), and starts nothing more for that graph (`_overlaid`; its design.md, Amendment 18).
@@ -428,6 +436,7 @@ class JoernBackend:
     _session: EngineSession | None = field(default=None, init=False, repr=False)
     _defined: set[str] = field(default_factory=set, init=False, repr=False)
     _frontend_output_missing: bool = field(default=False, init=False, repr=False)
+    _overlay_censuses: dict[Path, BuildCensus] = field(default_factory=dict, init=False, repr=False)
     # Declared `@main def exec(...)` parameter names per shipped script, parsed once. See `_declared_params`.
     _script_params: dict[str, frozenset[str]] = field(default_factory=dict, init=False, repr=False)
 
@@ -440,10 +449,13 @@ class JoernBackend:
         self, root: Path, *, language: str = "", exclude: Sequence[str] = (), execution_budget: ExecutionBudget | None = None
     ) -> CpgResult | None:
         """Bind an independent graph session to the caller's absolute transaction deadline."""
+        self.last_failure = ""
+        self.last_evidence_failure = None
+        self._overlay_censuses.clear()
         budget = execution_budget if execution_budget is not None else self.execution_budget
         if budget is None:
             return self._build_impl(root, language=language, exclude=exclude)
-        session = replace(self, execution_budget=budget, last_failure="")
+        session = replace(self, execution_budget=budget, last_failure="", last_evidence_failure=None)
         result = None
         try:
             session._checkpoint()
@@ -462,6 +474,7 @@ class JoernBackend:
             # of them: enough to exhaust a 3 GB container and make every later request fail.
             session.close_session()
             self.last_failure = session.last_failure
+            self.last_evidence_failure = session.last_evidence_failure
             self._diagnostics = list(session._diagnostics)
 
     def graph_identity(
@@ -695,11 +708,29 @@ class JoernBackend:
         first dspy-driver E0 run (2026-12-07): every overlay step that failed did so out of heap, and every census
         that followed on the raw graph ran into the 300 s ceiling.
         """
-        if built is None or self._apply_overlays(cpg_path, scratch) or self.falls_back_to_raw_graph:
+        if built is None:
+            return built
+        self._clear_overlay_census(cpg_path)
+        if self._apply_overlays(cpg_path, scratch) or self.falls_back_to_raw_graph:
             return built
         self.last_failure = RAW_GRAPH_REFUSED
         logger.warning("cpg build for %s: %s", cpg_path, RAW_GRAPH_REFUSED)
         return None
+
+    @staticmethod
+    def _overlay_census_key(cpg_path: Path) -> Path:
+        """Canonical identity of the final graph an overlay outcome belongs to."""
+        return cpg_path.resolve(strict=False)
+
+    def _clear_overlay_census(self, cpg_path: Path) -> None:
+        self._overlay_censuses.pop(self._overlay_census_key(cpg_path), None)
+
+    def _publish_overlay_census(self, cpg_path: Path, census: BuildCensus) -> None:
+        self._overlay_censuses[self._overlay_census_key(cpg_path)] = census
+
+    def _take_overlay_census(self, cpg_path: Path) -> BuildCensus | None:
+        """Consume exactly once the census published for this final installed graph."""
+        return self._overlay_censuses.pop(self._overlay_census_key(cpg_path), None)
 
     def _build_with_parse(self, parse: str, root: Path, cpg_path: Path, scratch: Path, language: str) -> tuple[str, ...] | None:
         """Build through ``joern-parse``, told the declared language, then through that language's frontend if it fails.
@@ -1120,33 +1151,66 @@ class JoernBackend:
         # each on a 637-file plugin, and nothing would otherwise say so.
         session = self._session_for(cpg_path)
         workspaces = [scratch / "workspace"]
-        answered = False
         if session is not None:
             workspaces.insert(0, session.scratch / "workspace")
-            body = self._session_payload(cpg_path, "overlay", {"cpgFile": str(cpg_path)})
-            answered = body is not None and extract_payload(body) is not None
-        if not answered:
-            joern = shutil.which("joern")
-            if joern is None:
-                return False
-            script = self.queries_dir / "overlay.sc"
-            command = [joern, self._heap_flag(), "--script", str(script), "--param", f"cpgFile={cpg_path}"]
-            completed = self._run(command, timeout=self.build_timeout, cwd=scratch)
-            answered = completed is not None and completed.returncode == 0 and extract_payload(completed.stdout or "") is not None
-            if not answered:
-                logger.warning("overlays could not be applied to %s: %s", cpg_path, _engine_failure(completed))
-        saved = next((w / cpg_path.name / "cpg.bin" for w in workspaces if (w / cpg_path.name / "cpg.bin").is_file()), None)
         try:
-            if not answered or saved is None:
-                if answered:
-                    self._note("overlay_saved_graph_missing")
-                    logger.warning("overlays reported success but saved no graph for %s, keeping the raw graph", cpg_path)
+            body = self._session_payload(cpg_path, "overlay", {"cpgFile": str(cpg_path)}) if session is not None else None
+            decisive_session_failure = body is None and session is not None and self._session_failure_is_decisive(session)
+            if body is None:
+                joern = shutil.which("joern")
+                if joern is None:
+                    return False
+                script = self.queries_dir / "overlay.sc"
+                command = [joern, self._heap_flag(), "--script", str(script), "--param", f"cpgFile={cpg_path}"]
+                completed = self._run(command, timeout=self.build_timeout, cwd=scratch)
+                if completed is None or completed.returncode != 0:
+                    logger.warning("overlays could not be applied to %s: %s", cpg_path, _engine_failure(completed))
+                    return False
+                body = completed.stdout or ""
+
+            try:
+                census = parse_build_census(body)
+            except CensusContractError as error:
+                if not decisive_session_failure:
+                    self.last_evidence_failure = CensusContractError(error.code, error.detail, scratch_root=scratch)
+                    logger.warning("overlay census for %s was refused: %s", cpg_path, self.last_evidence_failure)
                 return False
-            saved.replace(cpg_path)
+
+            saved = next((w / cpg_path.name / "cpg.bin" for w in workspaces if (w / cpg_path.name / "cpg.bin").is_file()), None)
+            if saved is None:
+                if not decisive_session_failure:
+                    self._note("overlay_saved_graph_missing")
+                    self.last_evidence_failure = CensusContractError(
+                        "saved_graph_missing", "overlays reported success but saved no replacement graph", scratch_root=scratch
+                    )
+                logger.warning("overlays reported success but saved no graph for %s, keeping the raw graph", cpg_path)
+                return False
+            try:
+                saved.replace(cpg_path)
+            except OSError as error:
+                if not decisive_session_failure:
+                    self._note("overlay_saved_graph_missing")
+                    self.last_evidence_failure = CensusContractError(
+                        "saved_graph_missing", f"saved graph could not replace final graph: {error}", scratch_root=scratch
+                    )
+                logger.warning("overlays could not install the saved graph for %s: %s", cpg_path, error)
+                return False
+            self._publish_overlay_census(cpg_path, census)
             return True
         finally:
             for workspace in workspaces:
                 self._cleanup(workspace)
+
+    @staticmethod
+    def _session_failure_is_decisive(session: EngineSession) -> bool:
+        """Whether a failed session named a process outcome that fallback must not overwrite."""
+        if session.exit_code() not in (None, 0):
+            return True
+        failure = session.failure.lower()
+        detail = session.last_body or session.log_tail()
+        timed_out = "timeout" in failure or "deadline_exhausted" in failure or "timed out" in detail.lower()
+        memory_or_kill = any(_names_memory_exhaustion(line) for line in detail.splitlines())
+        return timed_out or memory_or_kill
 
     def _build_with_retries(
         self, root: Path, cpg_path: Path, scratch: Path, language: str, exclude: Sequence[str] = ()
