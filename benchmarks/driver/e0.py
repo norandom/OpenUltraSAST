@@ -56,6 +56,7 @@ from typing import Any
 
 from benchmarks.driver import e0_change, e0_fix, e0_markdown, e0_report, image_stamp
 from openultrasast.cpg.backend import _FRONTENDS
+from openultrasast.cpg.census import CENSUS_CONTRACT_VERSION
 from openultrasast.hunt import book
 from openultrasast.hunt.contamination import report_repositories
 from openultrasast.hunt.producers import with_joern_cache
@@ -245,6 +246,7 @@ def run(
         "wall_seconds": round(time.perf_counter() - started, 3),
         "changes": entries,
     }
+    record["census_contract_version"] = CENSUS_CONTRACT_VERSION
     record["summary"] = e0_report.summarise(entries)
     record["exit_status"] = e0_report.exit_status(entries)
     (out / "e0-record.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")

@@ -187,6 +187,25 @@ def _cause(row: Mapping[str, Any]) -> str:
     return e0_report.reason_code(row.get("reason")) or str(row.get("statement") or "failed")
 
 
+def _session_evidence(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    paths = sorted({str(row["input_proof_path"]) for row in rows if row.get("input_proof_path")})
+
+    def maximum(name: str) -> int:
+        return max((int(row.get(name) or 0) for row in rows), default=0)
+
+    def total(name: str) -> int:
+        return sum(int(row.get(name) or 0) for row in rows)
+
+    return {
+        "input_proof_path": paths[0] if paths else None,
+        "input_proof_bytes": maximum("input_proof_bytes"),
+        "source_bytes": maximum("bytes_read"),
+        "graph_bytes": maximum("graph_bytes"),
+        "questions_started": total("questions_started"),
+        "questions_answered": total("questions_answered"),
+    }
+
+
 def _session(build_language: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """One engine session of a change, from its rows: start-up once (every row of a session repeats it), the queries
     summed, the exit statuses and the source bytes the rows carry, and the recorded cause of the rows that started it
@@ -194,7 +213,7 @@ def _session(build_language: str, rows: Sequence[Mapping[str, Any]]) -> dict[str
     engine = [
         row for row in rows if row.get("cache") != "hit" and (row.get("exit_status") is not None or (row.get("startup_seconds") or 0) > 0)
     ]
-    return {
+    record = {
         "build_language": build_language,
         "rows": len(rows),
         "answered_from_store": sum(1 for row in rows if row.get("cache") == "hit"),
@@ -205,6 +224,8 @@ def _session(build_language: str, rows: Sequence[Mapping[str, Any]]) -> dict[str
         "source_bytes": max((int(row.get("bytes_read") or 0) for row in engine), default=0),
         "causes": dict(sorted(Counter(_cause(row) for row in engine).items())),
     }
+    record.update(_session_evidence(engine))
+    return record
 
 
 def sessions(records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:

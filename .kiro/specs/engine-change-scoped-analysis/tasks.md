@@ -103,7 +103,7 @@
   - _Depends: 3.1, 4.1_
 
 - [ ] 5. Extend E0 records and reports for governed measurement
-- [ ] 5.1 (P) Validate current measurement records while retaining legacy reads
+- [x] 5.1 (P) Validate current measurement records while retaining legacy reads
   - Add record tests first for deterministic session aggregation, current contract records, legacy records, unsupported versions, and mixed-version comparison.
   - Record one deterministic proof path, maximum repeated proof/source/graph bytes, summed question counts, existing timings/statuses/causes, and the top-level contract version.
   - Require all new session fields for current-version records, continue loading legacy records without them, and refuse comparison across the semantic version boundary.

@@ -24,6 +24,7 @@ from test_driver_e0 import (  # noqa: F401  (fixture_book is a fixture)
 )
 
 from benchmarks.driver import e0, e0_change, e0_compare, e0_fix, e0_markdown, e0_operations, e0_report
+from openultrasast.cpg.census import CENSUS_CONTRACT_VERSION
 from openultrasast.hunt.annotations import JOERN_CAUSES, engine_edge
 
 TRACE_OPERATION = "operation read db.get line 8 (last hop handler)"
@@ -127,6 +128,71 @@ def test_the_record_lists_the_sessions_the_run_started_with_the_cause_of_their_r
         "cause": "answered",
         "revision": "fixing_revision",
     } in sessions["sessions"]
+
+
+def test_a_new_measurement_record_names_the_current_census_contract(fixture_book):  # noqa: F811
+    record, _, _ = run_e0(fixture_book)
+    assert record["census_contract_version"] == CENSUS_CONTRACT_VERSION
+
+
+def test_session_evidence_is_aggregated_deterministically_without_hiding_failures():
+    rows = [
+        {
+            "cache": "miss",
+            "ok": True,
+            "reason": None,
+            "exit_status": 0,
+            "startup_seconds": 4.0,
+            "query_seconds": 1.25,
+            "bytes_read": 80,
+            "input_proof_path": "z.py",
+            "input_proof_bytes": 20,
+            "graph_bytes": 300,
+            "questions_started": 2,
+            "questions_answered": 2,
+        },
+        {
+            "cache": "miss",
+            "ok": False,
+            "reason": "engine_failure: census_contract_missing_field",
+            "statement": "engine failed",
+            "exit_status": 0,
+            "startup_seconds": 4.0,
+            "query_seconds": 2.5,
+            "bytes_read": 120,
+            "input_proof_path": "a.py",
+            "input_proof_bytes": 40,
+            "graph_bytes": 250,
+            "questions_started": 1,
+            "questions_answered": 0,
+        },
+        {
+            "cache": "hit",
+            "ok": True,
+            "reason": None,
+            "exit_status": None,
+            "startup_seconds": 0.0,
+            "query_seconds": 0.0,
+            "bytes_read": 10,
+            "input_proof_path": None,
+            "input_proof_bytes": 0,
+            "graph_bytes": 0,
+            "questions_started": 0,
+            "questions_answered": 0,
+        },
+    ]
+
+    session = e0_change._session("python", rows)
+
+    assert session["input_proof_path"] == "a.py"
+    assert session["input_proof_bytes"] == 40
+    assert session["source_bytes"] == 120
+    assert session["graph_bytes"] == 300
+    assert session["questions_started"] == 3
+    assert session["questions_answered"] == 2
+    assert session["startup_seconds"] == 4.0 and session["query_seconds"] == 3.75
+    assert session["exit_statuses"] == [0]
+    assert session["causes"] == {"answered": 1, "engine_failure": 1}
 
 
 def test_a_second_run_reads_the_sessions_it_rebuilt_and_why(fixture_book, monkeypatch):  # noqa: F811
@@ -560,6 +626,85 @@ def _minimal_comparable_record():
         },
         "engine_processes": {"total": 0},
     }
+
+
+def _current_session(**updates):
+    return {
+        "build_language": "python",
+        "rows": 1,
+        "answered_from_store": 0,
+        "started": True,
+        "startup_seconds": 4.0,
+        "query_seconds": 1.0,
+        "exit_statuses": [0],
+        "input_proof_path": "app.py",
+        "input_proof_bytes": 20,
+        "source_bytes": 40,
+        "graph_bytes": 200,
+        "questions_started": 2,
+        "questions_answered": 1,
+        "causes": {"engine_failure": 1},
+        **updates,
+    }
+
+
+def _current_comparable_record():
+    record = _minimal_comparable_record()
+    record["census_contract_version"] = CENSUS_CONTRACT_VERSION
+    record["changes"][0]["sessions"] = [_current_session()]
+    return record
+
+
+def test_current_and_legacy_measurement_records_load_without_migrating_legacy_data(tmp_path):
+    current = _write_record(tmp_path / "current.json", _current_comparable_record())
+    legacy = _write_record(tmp_path / "legacy.json", _minimal_comparable_record())
+
+    assert e0_compare.load(current)["census_contract_version"] == CENSUS_CONTRACT_VERSION
+    assert "census_contract_version" not in e0_compare.load(legacy)
+
+
+@pytest.mark.parametrize(
+    "missing",
+    ["input_proof_path", "input_proof_bytes", "source_bytes", "graph_bytes", "questions_started", "questions_answered"],
+)
+def test_current_records_require_the_complete_session_evidence(tmp_path, missing):
+    record = _current_comparable_record()
+    record["changes"][0]["sessions"][0].pop(missing)
+    path = _write_record(tmp_path / f"missing-{missing}.json", record)
+
+    with pytest.raises(e0_compare.CannotCompare, match=rf"sessions\[0\] holds no .*{missing}"):
+        e0_compare.load(path)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("input_proof_path", ""),
+        ("input_proof_bytes", -1),
+        ("source_bytes", True),
+        ("graph_bytes", -1),
+        ("questions_started", 0),
+        ("questions_answered", 3),
+    ],
+)
+def test_current_records_validate_session_evidence_invariants(tmp_path, field, value):
+    record = _current_comparable_record()
+    record["changes"][0]["sessions"][0][field] = value
+    path = _write_record(tmp_path / f"invalid-{field}.json", record)
+
+    with pytest.raises(e0_compare.CannotCompare):
+        e0_compare.load(path)
+
+
+def test_unsupported_and_mixed_census_contract_records_cannot_be_compared(tmp_path):
+    unsupported = _current_comparable_record()
+    unsupported["census_contract_version"] = CENSUS_CONTRACT_VERSION + "-future"
+    path = _write_record(tmp_path / "unsupported.json", unsupported)
+    with pytest.raises(e0_compare.CannotCompare, match="census_contract_version"):
+        e0_compare.load(path)
+
+    with pytest.raises(e0_compare.CannotCompare, match="census contract"):
+        e0_compare.comparable(_current_comparable_record(), _minimal_comparable_record())
 
 
 def _write_record(path, record):

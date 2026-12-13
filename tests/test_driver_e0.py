@@ -126,6 +126,8 @@ class BookEngine(_ScriptedEngine):
         roots = [Path(part) for part in parts[1:] if not part.startswith("-") and Path(part).is_dir()]
         if not roots:
             return
+        included = [path for path in ALL_FILES if (roots[0] / path).is_file()]
+        self.census = {**_CENSUS, "files": str(len(included)), "file_names": included}
         texts = {path: (roots[0] / path).read_text() for path in FLOWS if (roots[0] / path).is_file()}
         self.cut = {path for path, text in texts.items() if CUTS_THE_FLOW in text}
 
@@ -870,7 +872,16 @@ def test_importing_e0_loads_no_model_client(assert_cold_import):
 
 
 def test_the_module_sizes_stay_under_the_cap():
-    names = ("e0.py", "e0_change.py", "e0_compare.py", "e0_compare_rows.py", "e0_fix.py", "e0_markdown.py", "e0_operations.py")
+    names = (
+        "e0.py",
+        "e0_change.py",
+        "e0_compare.py",
+        "e0_compare_rows.py",
+        "e0_fix.py",
+        "e0_markdown.py",
+        "e0_operations.py",
+        "e0_record.py",
+    )
     for name in (*names, "e0_report.py", "image_stamp.py"):
         lines = (Path(e0.__file__).parent / name).read_text().splitlines()
         assert len(lines) <= 400, name
