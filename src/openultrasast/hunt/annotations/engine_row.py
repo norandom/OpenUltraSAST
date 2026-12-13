@@ -78,19 +78,23 @@ def _joern(root: Path, change: Change, path: str, line: int, ctx: Context) -> di
     # Dominance first: its context rows are the engine's own account of whether the graph holds the
     # asked subject, and the taint flow query has no such account (`engine_answers`, module docstring).
     since = len(session.meter.outcomes)
+    session.questions_started += 1
     answers = session.result.run("dominance", requests["dominance"])
     failed = _question_failure(session.meter, since, answers is not None)
     if failed is not None:
         raise _Absent(failed)
+    session.questions_answered += 1
     # The graph's name of the subject: Joern's numbered name of a repeated method (`value1` for a setter after
     # its getter), which the taint query needs to answer about it at all (`engine_answers._resolved`).
     dominance, function = _dominance(answers, asked)
     taint_request = shared._requests(taint_spec, dominance_spec, asked, function, language=language)["taint"]
     since = len(session.meter.outcomes)
+    session.questions_started += 1
     rows = session.result.run("taint", taint_request)
     failed = _question_failure(session.meter, since, rows is not None)
     if failed is not None:
         raise _Absent(failed)
+    session.questions_answered += 1
     return {"flows": _flows(rows, taint_spec, asked), "dominance": dominance}
 
 
@@ -124,6 +128,7 @@ def _engine_row(root: Path, change: Change, path: str, line: int, ctx: Context) 
     reason: str | None = None
     before = _query_seconds(ctx, path)
     before_calls = _outcome_count(ctx, path)
+    before_started, before_answered = _question_counts(ctx, path)
     try:
         values = _joern(root, change, path, line, ctx)
         if set(values) != set(shared.JOERN_COLUMNS):
@@ -138,6 +143,15 @@ def _engine_row(root: Path, change: Change, path: str, line: int, ctx: Context) 
     session = _row_session(ctx, path)
     meter = session.meter if session is not None else None
     bytes_read = session.source_bytes if session is not None else 0
+    if session is not None:
+        input_proof_path = session.input_proof_path
+        input_proof_bytes = session.input_proof_bytes
+        graph_bytes = session.graph_bytes
+        questions_started = session.questions_started - before_started
+        questions_answered = session.questions_answered - before_answered
+    else:
+        input_proof_path = None
+        input_proof_bytes = graph_bytes = questions_started = questions_answered = 0
     if reason is None and bytes_read == 0:
         # Requirement 2.5: zero source bytes read is a failure, never an empty annotation.
         reason = "no_source_bytes"
@@ -158,11 +172,11 @@ def _engine_row(root: Path, change: Change, path: str, line: int, ctx: Context) 
             "provenance.joern.exit_status": _exit_status(session, before_calls),
             "provenance.joern.startup_seconds": round(meter.startup_seconds, 3) if meter is not None else 0.0,
             "provenance.joern.query_seconds": round((meter.query_seconds - before) if meter is not None else 0.0, 3),
-            "provenance.joern.input_proof_path": None,
-            "provenance.joern.input_proof_bytes": 0,
-            "provenance.joern.graph_bytes": 0,
-            "provenance.joern.questions_started": 0,
-            "provenance.joern.questions_answered": 0,
+            "provenance.joern.input_proof_path": input_proof_path,
+            "provenance.joern.input_proof_bytes": input_proof_bytes,
+            "provenance.joern.graph_bytes": graph_bytes,
+            "provenance.joern.questions_started": questions_started,
+            "provenance.joern.questions_answered": questions_answered,
         }
     )
     return result
@@ -190,6 +204,12 @@ def _outcome_count(ctx: Context, path: str) -> int:
     """Where this row's own engine calls start in its shared session."""
     session = _row_session(ctx, path)
     return len(session.meter.outcomes) if session is not None else 0
+
+
+def _question_counts(ctx: Context, path: str) -> tuple[int, int]:
+    """The cumulative question counters before this row starts, without starting a session."""
+    session = _row_session(ctx, path)
+    return (session.questions_started, session.questions_answered) if session is not None else (0, 0)
 
 
 def _exit_status(session: _EngineSession | None, before_calls: int) -> int | None:

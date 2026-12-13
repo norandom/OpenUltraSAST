@@ -69,7 +69,7 @@ from pathlib import Path
 
 from ...cpg import backend as cpg_backend
 from ...cpg.backend import CpgResult, JoernBackend
-from ...cpg.census import CENSUS_CONTRACT_VERSION, BuildEvidence
+from ...cpg.census import CENSUS_CONTRACT_VERSION, BuildEvidence, CensusContractError
 from ..producers import Context
 from . import shared
 from .commit_export import _build_root, _ExportRefused
@@ -90,6 +90,8 @@ class _EngineSession:
     input_proof_bytes: int = 0
     graph_bytes: int = 0
     contract_version: str | None = None
+    questions_started: int = 0
+    questions_answered: int = 0
     reason: str | None = None
     # How many outcomes are the build and overlay/evidence preparation: every row stands on them.
     startup_outcomes: int = 0
@@ -165,6 +167,16 @@ def _file_in_graph(path: str, files: Sequence[str], root: Path) -> bool:
 def _dispose(result: CpgResult) -> None:
     if result.cleanup is not None:
         result.cleanup()
+
+
+def _build_failure_reason(meter: _EngineMeter, backend: JoernBackend) -> str:
+    """The decisive process failure, or the typed evidence refusal after a successful process."""
+    reason = _failure_reason(meter, refused=backend.last_failure)
+    evidence_failure = getattr(backend, "last_evidence_failure", None)
+    process_succeeded = not meter.outcomes or meter.outcomes[-1] == "ok"
+    if isinstance(evidence_failure, CensusContractError) and process_succeeded:
+        return shared._evidence_reason(evidence_failure)
+    return reason
 
 
 def _carried_evidence_is_usable(session: _EngineSession, result: CpgResult) -> bool:
@@ -285,7 +297,7 @@ def _build_session(root: Path, ctx: Context, language: str) -> _EngineSession:
         return session
     result = backend.build(root, language=language)
     if result is None:
-        session.reason = _failure_reason(meter, refused=backend.last_failure)
+        session.reason = _build_failure_reason(meter, backend)
         return session
     if not _carried_evidence_is_usable(session, result):
         return session

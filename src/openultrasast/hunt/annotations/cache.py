@@ -86,7 +86,8 @@ _ANSWER_ENTRY = "hunt_answer"
 _BASE_ENGINE_RECORD = ("bytes_read", "image_digest", "joern_version", "exit_status", "startup_seconds", "query_seconds")
 _EVIDENCE_RECORD = ("input_proof_path", "input_proof_bytes", "graph_bytes", "questions_started", "questions_answered")
 _ENGINE_RECORD = (*_BASE_ENGINE_RECORD, *_EVIDENCE_RECORD)
-_ENGINE_IDENTITY_RECORD = ("producer_version", "census_contract_version")
+_ENGINE_IDENTITY_RECORD = ("image_digest", "joern_version", "producer_version", "census_contract_version")
+_KEY_ONLY_IDENTITY_RECORD = ("producer_version", "census_contract_version")
 
 
 _REQUEST_DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -133,9 +134,13 @@ def _is_result(columns: Mapping[str, object]) -> bool:
 
 
 def _validate_engine_identity(record: Mapping[str, object], key: Mapping[str, object], where: str) -> None:
-    for name in ("image_digest", "joern_version", *_ENGINE_IDENTITY_RECORD):
+    for name in _ENGINE_IDENTITY_RECORD:
         value = record.get(name)
-        if not isinstance(value, str) or not value or value != key.get(name):
+        valid = (
+            (value is None or isinstance(value, str) and bool(value)) if name == "joern_version" else isinstance(value, str) and bool(value)
+        )
+        canonical = value.rpartition("@")[2].removeprefix("sha256:") if name == "image_digest" and isinstance(value, str) else value
+        if not valid or canonical != key.get(name):
             raise CacheEntryUnreadable(f"{where} records a different {name}")
 
 
@@ -313,7 +318,7 @@ def _keep(slot: _CacheSlot, row: Mapping[str, object], clean: bool) -> None:
     if slot.state != "miss" or key is None:
         return
     engine_record = {name: row.get(f"provenance.joern.{name}") for name in _ENGINE_RECORD}
-    engine_record.update({name: key.parts.get(name) for name in _ENGINE_IDENTITY_RECORD})
+    engine_record.update({name: key.parts.get(name) for name in _KEY_ONLY_IDENTITY_RECORD})
     entry = {
         "key": key.parts,
         "outcome": "result" if row.get("provenance.joern.ok") is True else "failure",

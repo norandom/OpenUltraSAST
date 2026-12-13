@@ -573,18 +573,24 @@ def test_a_typescript_build_whose_astgen_was_killed_reads_engine_out_of_memory(t
 
 def test_a_timed_out_question_records_no_exit_status(tmp_path, monkeypatch):
     # The build, the census and the dominance question exited 0; the taint question was killed at its ceiling.
+    _stub_frontends(tmp_path, monkeypatch)
     row = _joern_row(tmp_path, monkeypatch, _SequencedEngine(taint=[_FLOW], taint_answers=["timeout"]))
     assert row["provenance.joern.reason"] == "engine_timeout"
     assert row["provenance.joern.exit_status"] is None
+    assert row["provenance.joern.questions_started"] == 2
+    assert row["provenance.joern.questions_answered"] == 1
 
 
 def test_a_question_out_of_heap_reads_engine_out_of_memory(tmp_path, monkeypatch):
     engine = _Staged({"dominance.sc": (1, _SCRIPT_RUNNER_EXIT_1 + "\n", _QUESTION_HEAP)})
+    _stub_frontends(tmp_path, monkeypatch)
     row = _joern_row(tmp_path, monkeypatch, engine)
     assert row["provenance.joern.reason"] == "engine_out_of_memory: java.lang.OutOfMemoryError: Java heap space"
     assert row["feature.joern.flows"] == "engine out of memory"
     assert row["provenance.joern.exit_status"] == 1
     assert row["provenance.joern.bytes_read"] > 0, "the graph was built and read; the question ran out of memory"
+    assert row["provenance.joern.questions_started"] == 1
+    assert row["provenance.joern.questions_answered"] == 0
 
 
 # The openniw ordinary change 35c0e29e, `webpage/app/page.tsx`: JSX text holding `&&` is valid TSX that the site builds

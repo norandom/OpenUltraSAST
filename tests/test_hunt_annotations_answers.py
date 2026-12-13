@@ -21,10 +21,16 @@ from hunt_annotations_fixtures import (
     _method,
     _ScriptedEngine,
     _SequencedEngine,
+    _stub_frontends,
     _taint_answer,
 )
 
 from openultrasast.hunt.annotations import engine_session, shared
+
+
+@pytest.fixture(autouse=True)
+def _current_python_route(tmp_path, monkeypatch):
+    _stub_frontends(tmp_path, monkeypatch)
 
 
 @pytest.mark.parametrize(
@@ -292,6 +298,8 @@ def test_a_failed_invocation_inside_a_row_fails_it(tmp_path, monkeypatch):
     assert engine.queries.count("dominance") == 2, engine.queries
     assert row["provenance.joern.ok"] is False, row
     assert row["provenance.joern.reason"] == "engine_exit_1"
+    assert row["provenance.joern.questions_started"] == 1
+    assert row["provenance.joern.questions_answered"] == 0
     assert row["feature.joern.flows"] == "engine did not start"
 
 

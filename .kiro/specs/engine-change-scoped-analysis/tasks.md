@@ -91,7 +91,7 @@
   - _Requirements: 2.5, 3.1, 3.2, 3.3, 3.4, 3.5, 4.3, 4.4_
   - _Boundary: E0EvidenceGate_
   - _Depends: 2.2_
-- [ ] 4.2 Record question execution and project evidence failures
+- [x] 4.2 Record question execution and project evidence failures
   - Add failing row tests first for zero, partial, successful, and failed dominance/taint invocation sequences.
   - Increment started counts immediately before each existing question and answered counts only after an accepted response with a successful process outcome.
   - Project per-row proof, graph, and question deltas without changing result payloads or process-meter classification.

@@ -232,7 +232,10 @@ def test_an_entry_stored_in_the_wording_before_task_2_5_is_never_served(tmp_path
     [
         (lambda: _Counting(timeout=True), "engine_timeout"),
         (lambda: _Counting(exit_code=1), "engine_exit_1"),
-        (lambda: _Counting(census={**_CENSUS, "files": "0", "file_names": []}), "no_source_bytes"),
+        (
+            lambda: _Counting(census={**_CENSUS, "files": "0", "file_names": []}),
+            "engine_failure: census_contract_invalid_value",
+        ),
     ],
     ids=["timeout", "exit-1", "no-source-bytes"],
 )
@@ -402,7 +405,7 @@ def _cache_key(store):
         "subject": {"name": "download", "start": 1, "end": 4},
         "questions": [{"family": "path", "script": "taint"}],
         "code": {"cache.py": "a" * 64},
-        "image_digest": _IMAGE_DIGEST,
+        "image_digest": _IMAGE_DIGEST.removeprefix("sha256:"),
         "joern_version": "joern-cli@fixture",
     }
     return _Key(store, "a" * 64, parts)
@@ -452,7 +455,7 @@ def _cache_entry(engine_updates=None):
         "key": {
             "producer_version": shared.JOERN_VERSION,
             "census_contract_version": CENSUS_CONTRACT_VERSION,
-            "image_digest": _IMAGE_DIGEST,
+            "image_digest": _IMAGE_DIGEST.removeprefix("sha256:"),
             "joern_version": "joern-cli@fixture",
         },
         "outcome": "result",
@@ -480,6 +483,21 @@ def test_a_stored_entry_keeps_original_evidence_but_a_hit_reports_no_current_eng
     assert hit["provenance.joern.graph_bytes"] == 0
     assert hit["provenance.joern.questions_started"] == 0
     assert hit["provenance.joern.questions_answered"] == 0
+
+
+def test_a_fresh_store_uses_the_canonical_key_identity(tmp_path):
+    store = FileStore(tmp_path / "store")
+    key = _cache_key(store)
+    key.parts["image_digest"] = _IMAGE_DIGEST.removeprefix("sha256:")
+    key.parts["joern_version"] = None
+    slot = _CacheSlot("miss", key)
+
+    cache_module._keep(slot, _cacheable_row(**{"provenance.joern.joern_version": None}), clean=True)
+
+    assert slot.state == "stored"
+    entry = json.loads(_entry_path(tmp_path, key.name).read_bytes())
+    assert entry["engine"]["image_digest"] == _IMAGE_DIGEST
+    assert entry["engine"]["joern_version"] is None
 
 
 @pytest.mark.parametrize(

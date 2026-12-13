@@ -91,6 +91,30 @@ def _session_from_evidence(tmp_path, monkeypatch, evidence):
     return session, result, calls, cleanups, ctx
 
 
+def _session_from_evidence_failure(tmp_path, monkeypatch, error, *, outcome="ok", status=0):
+    root, change = repository(tmp_path, PY_APP, lines=[[4, 4]], name="app.py")
+
+    class _Backend:
+        last_failure = ""
+        last_evidence_failure = error
+
+        def __init__(self, meter):
+            self.meter = meter
+
+        def available(self):
+            return True
+
+        def build(self, built_root, *, language):
+            assert built_root == root and language == "python"
+            self.meter._record(outcome, status)
+            return None
+
+    monkeypatch.setattr(engine_session, "_session_backend", lambda meter: _Backend(meter))
+    monkeypatch.setattr(engine_session, "_session_environment", lambda backend, ctx: lambda: {})
+    monkeypatch.setattr(engine_session, "_build_root", lambda given, ctx: given)
+    return engine_session._build_session(root, Context(root, change), "python")
+
+
 def test_joern_closed_cause_list_matches_the_design():
     # design.md, Amendment 3 (maintainer, 2026-12-05): two statements added to the four of "Producer `joern`";
     # Amendment 18 (2026-12-08): "engine out of memory" beside "engine timed out" and "engine did not start".
@@ -248,6 +272,69 @@ def test_an_absent_asked_file_stops_before_questions_without_a_census_query(tmp_
     scripts = [part.rsplit("/", 1)[-1] for command in engine.commands for part in command if part.endswith(".sc")]
     assert "census.sc" not in scripts and engine.queries == []
     assert row["provenance.joern.reason"] == "source_file_absent_from_graph"
+    assert row["provenance.joern.input_proof_path"] == "other.py"
+    assert row["provenance.joern.input_proof_bytes"] > 0
+    assert row["provenance.joern.graph_bytes"] > 0
+    assert row["provenance.joern.questions_started"] == 0
+    assert row["provenance.joern.questions_answered"] == 0
+
+
+def test_a_successful_row_projects_carried_proof_and_two_answered_questions(tmp_path, monkeypatch):
+    _stub_frontends(tmp_path, monkeypatch)
+    row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(taint=[_FLOW], dominance=_DOMINANCE_ROWS))
+
+    assert row["provenance.joern.input_proof_path"] == "app.py"
+    assert row["provenance.joern.input_proof_bytes"] == len(PY_APP.encode("utf-8"))
+    assert row["provenance.joern.graph_bytes"] > 0
+    assert row["provenance.joern.questions_started"] == 2
+    assert row["provenance.joern.questions_answered"] == 2
+
+
+def test_a_failed_dominance_question_is_started_but_not_answered(tmp_path, monkeypatch):
+    _stub_frontends(tmp_path, monkeypatch)
+    row = _joern_row(tmp_path, monkeypatch, _SequencedEngine(dominance_answers=["timeout"]))
+
+    assert row["provenance.joern.reason"] == "engine_timeout"
+    assert row["provenance.joern.questions_started"] == 1
+    assert row["provenance.joern.questions_answered"] == 0
+
+
+def test_a_failed_taint_question_keeps_the_answered_dominance_delta(tmp_path, monkeypatch):
+    _stub_frontends(tmp_path, monkeypatch)
+    row = _joern_row(tmp_path, monkeypatch, _SequencedEngine(taint_answers=["timeout"]))
+
+    assert row["provenance.joern.reason"] == "engine_timeout"
+    assert row["provenance.joern.questions_started"] == 2
+    assert row["provenance.joern.questions_answered"] == 1
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("source_unreadable", "source_unreadable: census_contract_source_unreadable: cannot read source"),
+        ("invalid_value", "engine_failure: census_contract_invalid_value"),
+    ],
+)
+def test_typed_evidence_failure_is_projected_after_a_successful_engine_call(tmp_path, monkeypatch, code, expected):
+    session = _session_from_evidence_failure(tmp_path, monkeypatch, CensusContractError(code, "cannot read source"))
+
+    assert session.result is None
+    assert session.reason == expected
+    assert session.meter.exit_status == 0
+
+
+def test_a_nonzero_engine_call_remains_decisive_over_a_typed_evidence_failure(tmp_path, monkeypatch):
+    session = _session_from_evidence_failure(
+        tmp_path,
+        monkeypatch,
+        CensusContractError("invalid_value", "later contract symptom"),
+        outcome="exit_7",
+        status=7,
+    )
+
+    assert session.result is None
+    assert session.reason == "engine_exit_7"
+    assert session.meter.exit_status == 7
 
 
 def test_a_flow_is_rendered_as_ordered_steps(tmp_path, monkeypatch):
@@ -339,9 +426,10 @@ def test_a_nonzero_engine_exit_is_a_failure(tmp_path, monkeypatch):
 
 def test_a_graph_without_source_bytes_is_a_failure(tmp_path, monkeypatch):
     census = {"files": "0", "methods": "0", "file_names": [], "overlays": "", "maxHeapMB": "2048"}
+    _stub_frontends(tmp_path, monkeypatch)
     row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(census=census))
     assert row["provenance.joern.ok"] is False
-    assert row["provenance.joern.reason"] == "no_source_bytes"
+    assert row["provenance.joern.reason"] == "engine_failure: census_contract_invalid_value"
     assert row["feature.joern.flows"] == "engine did not start"
     assert row["provenance.joern.bytes_read"] == 0
 
@@ -397,6 +485,8 @@ def test_the_engine_builds_once_per_revision(tmp_path, monkeypatch):
     assert isinstance(first["feature.joern.flows"], list)
     assert second["feature.joern.flows"] == "no source-to-sink path"
     assert first["provenance.joern.ok"] is True and second["provenance.joern.ok"] is True
+    assert first["provenance.joern.questions_started"] == first["provenance.joern.questions_answered"] == 2
+    assert second["provenance.joern.questions_started"] == second["provenance.joern.questions_answered"] == 2
 
 
 # ---- a failed row never carries a result ----
@@ -404,12 +494,13 @@ def test_the_engine_builds_once_per_revision(tmp_path, monkeypatch):
 
 def test_a_failed_row_carries_the_cause_in_both_columns(tmp_path, monkeypatch):
     census = {**_CENSUS, "file_names": ["/elsewhere/app.py"]}
+    _stub_frontends(tmp_path, monkeypatch)
     row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(census=census, taint=[_FLOW], dominance=_DOMINANCE_ROWS))
     assert row["provenance.joern.ok"] is False
-    assert row["provenance.joern.reason"] == "no_source_bytes"
+    assert row["provenance.joern.reason"].startswith("source_unreadable: census_contract_source_unreadable:")
     assert row["provenance.joern.bytes_read"] == 0
-    assert row["feature.joern.flows"] == "engine did not start"
-    assert row["feature.joern.dominance"] == "engine did not start"
+    assert row["feature.joern.flows"] == "source could not be read"
+    assert row["feature.joern.dominance"] == "source could not be read"
 
 
 # ---- the reason names the failure that produced this row ----
