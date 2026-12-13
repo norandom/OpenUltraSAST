@@ -72,7 +72,7 @@
   - _Requirements: 4.1, 4.2, 4.6, 5.2_
   - _Boundary: InstrumentCacheProjection_
   - _Depends: 1.1_
-- [ ] 3.2 Store original-run evidence without claiming fresh work on cache hits
+- [x] 3.2 Store original-run evidence without claiming fresh work on cache hits
   - Add failing cache tests first for clean stores, rejected evidence, identity mismatch, malformed records, and successful hits.
   - Store and validate original-run input proof, graph bytes, and question counts beside the existing engine record.
   - Reuse only records whose code, context, analysis, scope, image, producer, and census identities still match.

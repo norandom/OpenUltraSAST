@@ -26,9 +26,12 @@ from hunt_annotations_fixtures import (
 )
 
 from openultrasast.cpg import backend as cpg_backend
+from openultrasast.cpg.census import CENSUS_CONTRACT_VERSION
 from openultrasast.hunt import annotations as module
 from openultrasast.hunt import producers, runner
 from openultrasast.hunt.annotations import JOERN, engine_edge, engine_row, engine_session, shared
+from openultrasast.hunt.annotations import cache as cache_module
+from openultrasast.hunt.annotations.cache_key import _CacheSlot, _Key
 from openultrasast.hunt.producers import Context
 from openultrasast.memory import FileStore
 
@@ -388,6 +391,183 @@ def test_no_path_is_a_result_and_comes_back_from_the_store(tmp_path, monkeypatch
     assert second["feature.joern.flows"] == "no source-to-sink path"
     assert second["feature.joern.dominance"] == []
     assert _features(second) == _features(first)
+
+
+def _cache_key(store):
+    parts = {
+        "producer_version": shared.JOERN_VERSION,
+        "census_contract_version": CENSUS_CONTRACT_VERSION,
+        "repository": "fixture/app",
+        "revision": "a" * 40,
+        "subject": {"name": "download", "start": 1, "end": 4},
+        "questions": [{"family": "path", "script": "taint"}],
+        "code": {"cache.py": "a" * 64},
+        "image_digest": _IMAGE_DIGEST,
+        "joern_version": "joern-cli@fixture",
+    }
+    return _Key(store, "a" * 64, parts)
+
+
+def _cacheable_row(**updates):
+    row = {
+        "feature.joern.flows": ["flow"],
+        "feature.joern.dominance": [],
+        "provenance.joern.ok": True,
+        "provenance.joern.reason": None,
+        "provenance.joern.bytes_read": 23,
+        "provenance.joern.image_digest": _IMAGE_DIGEST,
+        "provenance.joern.joern_version": "joern-cli@fixture",
+        "provenance.joern.exit_status": 0,
+        "provenance.joern.startup_seconds": 1.25,
+        "provenance.joern.query_seconds": 0.5,
+        "provenance.joern.input_proof_path": "app.py",
+        "provenance.joern.input_proof_bytes": 23,
+        "provenance.joern.graph_bytes": 4096,
+        "provenance.joern.questions_started": 2,
+        "provenance.joern.questions_answered": 2,
+    }
+    row.update(updates)
+    return row
+
+
+def _cache_entry(engine_updates=None):
+    engine = {
+        "bytes_read": 23,
+        "image_digest": _IMAGE_DIGEST,
+        "joern_version": "joern-cli@fixture",
+        "exit_status": 0,
+        "startup_seconds": 1.25,
+        "query_seconds": 0.5,
+        "input_proof_path": "app.py",
+        "input_proof_bytes": 23,
+        "graph_bytes": 4096,
+        "questions_started": 2,
+        "questions_answered": 2,
+        "producer_version": shared.JOERN_VERSION,
+        "census_contract_version": CENSUS_CONTRACT_VERSION,
+    }
+    if engine_updates:
+        engine.update(engine_updates)
+    return {
+        "key": {
+            "producer_version": shared.JOERN_VERSION,
+            "census_contract_version": CENSUS_CONTRACT_VERSION,
+            "image_digest": _IMAGE_DIGEST,
+            "joern_version": "joern-cli@fixture",
+        },
+        "outcome": "result",
+        "reason": None,
+        "columns": {"flows": ["flow"], "dominance": []},
+        "engine": engine,
+    }
+
+
+def test_a_stored_entry_keeps_original_evidence_but_a_hit_reports_no_current_engine_work(tmp_path):
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    key = _cache_key(store)
+    slot = _CacheSlot("miss", key)
+    cache_module._keep(slot, _cacheable_row(), clean=True)
+
+    entry = json.loads(_entry_path(tmp_path, key.name).read_bytes())
+    assert entry["engine"] == _cache_entry()["engine"]
+    hit_slot = _CacheSlot("miss", key)
+    hit = cache_module._cached_row(hit_slot, "app.py", Context(root, change))
+    assert hit_slot.state == "hit" and hit is not None
+    assert hit["feature.joern.flows"] == ["flow"]
+    assert hit["provenance.joern.input_proof_path"] is None
+    assert hit["provenance.joern.input_proof_bytes"] == 0
+    assert hit["provenance.joern.graph_bytes"] == 0
+    assert hit["provenance.joern.questions_started"] == 0
+    assert hit["provenance.joern.questions_answered"] == 0
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("input_proof_path", None),
+        ("bytes_read", 22),
+        ("input_proof_bytes", 0),
+        ("graph_bytes", 0),
+        ("questions_started", -1),
+        ("questions_answered", 3),
+        ("producer_version", "6"),
+        ("census_contract_version", CENSUS_CONTRACT_VERSION + "-other"),
+        ("image_digest", "sha256:" + "ef" * 32),
+        ("joern_version", "joern-cli@other"),
+    ],
+)
+def test_a_malformed_or_identity_mismatched_engine_record_is_unreadable(field, value):
+    entry = _cache_entry({field: value})
+    with pytest.raises(module.CacheEntryUnreadable):
+        cache_module._stored(entry, "annotations/joern/fixture")
+
+
+@pytest.mark.parametrize("missing", ["input_proof_path", "input_proof_bytes", "graph_bytes", "questions_started", "questions_answered"])
+def test_a_partial_engine_evidence_record_is_unreadable(missing):
+    entry = _cache_entry()
+    del entry["engine"][missing]
+    with pytest.raises(module.CacheEntryUnreadable):
+        cache_module._stored(entry, "annotations/joern/fixture")
+
+
+def test_a_malformed_engine_record_is_a_visible_miss_not_a_hit(tmp_path):
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    key = _cache_key(store)
+    entry = _cache_entry({"graph_bytes": 0})
+    body = {name: value for name, value in entry.items() if name != "key"}
+    cache_module._put_entry(store, module.JOERN_CACHE_PREFIX, key.name, "joern_annotation", key.parts, body)
+
+    slot = _CacheSlot("miss", key)
+    assert cache_module._cached_row(slot, "app.py", Context(root, change)) is None
+    assert slot.state == "unreadable"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("code", {"cache.py": "b" * 64}),
+        ("repository", "fixture/other"),
+        ("questions", [{"family": "path", "script": "dominance"}]),
+        ("subject", {"name": "remove", "start": 6, "end": 8}),
+        ("image_digest", "sha256:" + "ef" * 32),
+        ("producer_version", "6"),
+        ("census_contract_version", CENSUS_CONTRACT_VERSION + "-other"),
+    ],
+    ids=["code", "context", "analysis", "scope", "image", "producer", "census"],
+)
+def test_an_entry_for_another_identity_is_a_visible_miss_not_a_hit(tmp_path, field, value):
+    root, change = _cached_tree(tmp_path)
+    store = FileStore(tmp_path / "store")
+    key = _cache_key(store)
+    other_parts = {**key.parts, field: value}
+    engine_updates = {field: value} if field in {"image_digest", "producer_version", "census_contract_version"} else None
+    entry = _cache_entry(engine_updates)
+    body = {name: value for name, value in entry.items() if name != "key"}
+    cache_module._put_entry(store, module.JOERN_CACHE_PREFIX, key.name, "joern_annotation", other_parts, body)
+
+    slot = _CacheSlot("miss", key)
+    assert cache_module._cached_row(slot, "app.py", Context(root, change)) is None
+    assert slot.state == "unreadable"
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"provenance.joern.input_proof_path": None},
+        {"provenance.joern.input_proof_bytes": 0},
+        {"provenance.joern.graph_bytes": 0},
+        {"provenance.joern.questions_started": 1, "provenance.joern.questions_answered": 2},
+    ],
+    ids=["missing-proof", "zero-proof", "zero-graph", "impossible-question-counts"],
+)
+def test_rejected_or_partial_evidence_is_never_stored_as_a_success(tmp_path, updates):
+    store = FileStore(tmp_path / "store")
+    slot = _CacheSlot("miss", _cache_key(store))
+    cache_module._keep(slot, _cacheable_row(**updates), clean=True)
+    assert slot.state == "not_stored"
+    assert store.blob_names(module.JOERN_CACHE_PREFIX) == []
 
 
 # ---- the model answer cache: request digest, sample index, model version ----

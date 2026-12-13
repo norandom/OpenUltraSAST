@@ -14,9 +14,9 @@ as the same failure (ok false, the stored reason, state "hit"). The three reason
 not found in graph" are on that list: each is the engine's own account of a graph built from the keyed
 commit. No reason stated as "source could not be read" is: whether a checkout can be read, or its commit
 written out under TMPDIR, is the machine's state (permissions, a mount, free space), which no key part
-names (Amendment 2). Either is stored only from clean
-engine work: every invocation the row stands on (the revision's start-up and the row's own questions)
-came back "ok", over a graph of nonzero source bytes that the frontend dropped no file from. Any other
+names (Amendment 2). Either is stored only from clean engine work with complete positive input and graph
+proof: every invocation the row stands on (the revision's start-up and the row's own questions) came back
+"ok", over a graph of nonzero source bytes that the frontend dropped no file from. Any other
 failure, and any row over work that was not clean, is computed again on every run. Without a content
 digest in `OUSAST_ENGINE_IMAGE_DIGEST` (unset, a tag, anything not a sha256) nothing is read or stored:
 a default would let two images share entries. An entry that is neither a result nor a listed failure
@@ -83,7 +83,10 @@ _JOERN_ENTRY = "joern_annotation"
 _ANSWER_ENTRY = "hunt_answer"
 
 
-_ENGINE_RECORD = ("bytes_read", "image_digest", "joern_version", "exit_status", "startup_seconds", "query_seconds")
+_BASE_ENGINE_RECORD = ("bytes_read", "image_digest", "joern_version", "exit_status", "startup_seconds", "query_seconds")
+_EVIDENCE_RECORD = ("input_proof_path", "input_proof_bytes", "graph_bytes", "questions_started", "questions_answered")
+_ENGINE_RECORD = (*_BASE_ENGINE_RECORD, *_EVIDENCE_RECORD)
+_ENGINE_IDENTITY_RECORD = ("producer_version", "census_contract_version")
 
 
 _REQUEST_DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -129,11 +132,49 @@ def _is_result(columns: Mapping[str, object]) -> bool:
     return (flows == shared.JOERN_CAUSES[0] or (_is_texts(flows) and bool(flows))) and _is_texts(dominance)
 
 
+def _validate_engine_identity(record: Mapping[str, object], key: Mapping[str, object], where: str) -> None:
+    for name in ("image_digest", "joern_version", *_ENGINE_IDENTITY_RECORD):
+        value = record.get(name)
+        if not isinstance(value, str) or not value or value != key.get(name):
+            raise CacheEntryUnreadable(f"{where} records a different {name}")
+
+
+def _validate_engine_evidence(record: Mapping[str, object], where: str) -> None:
+    path = record.get("input_proof_path")
+    source_bytes = record.get("bytes_read")
+    proof_bytes, graph_bytes = record.get("input_proof_bytes"), record.get("graph_bytes")
+    started, answered = record.get("questions_started"), record.get("questions_answered")
+    if not isinstance(path, str) or not path:
+        raise CacheEntryUnreadable(f"{where} records no input proof path")
+    if (
+        type(proof_bytes) is not int
+        or proof_bytes <= 0
+        or type(graph_bytes) is not int
+        or graph_bytes <= 0
+        or type(source_bytes) is not int
+        or source_bytes < proof_bytes
+    ):
+        raise CacheEntryUnreadable(f"{where} records no positive input proof and graph bytes")
+    if type(started) is not int or started < 0 or type(answered) is not int or not 0 <= answered <= started:
+        raise CacheEntryUnreadable(f"{where} records invalid engine question counts")
+
+
+def _validate_current_engine_record(entry: Mapping[str, Any], record: Mapping[str, object], where: str) -> None:
+    expected = {*_ENGINE_RECORD, *_ENGINE_IDENTITY_RECORD}
+    if set(record) != expected:
+        raise CacheEntryUnreadable(f"{where} holds an incomplete engine record")
+    key = entry.get("key")
+    if not isinstance(key, Mapping):
+        raise CacheEntryUnreadable(f"{where} holds no cache identity")
+    _validate_engine_identity(record, key, where)
+    _validate_engine_evidence(record, where)
+
+
 def _stored(entry: Mapping[str, Any], where: str) -> tuple[dict[str, object], str | None]:
     """The two columns of a stored entry and its reason (None for a result), or CacheEntryUnreadable.
 
-    Every entry records the engine run that made it, exited 0 over a nonzero number of source bytes. A
-    result (`outcome` "result") has no reason and holds what an ok row carries. A failure (`outcome`
+    Every entry records the engine run that made it, exited 0 over positive input and graph proof, with
+    identity equal to its key. A result (`outcome` "result") has no reason and holds what an ok row carries. A failure (`outcome`
     "failure") names a reason of `JOERN_STORED_FAILURES` and holds that reason's cause statement in both
     columns. Anything else -- a failure statement held as a result, a failure off the list, a reason
     beside a result, no outcome -- is unreadable, never a result and never a failure.
@@ -145,6 +186,7 @@ def _stored(entry: Mapping[str, Any], where: str) -> tuple[dict[str, object], st
     exit_status, bytes_read = record.get("exit_status"), record.get("bytes_read")
     if not (type(exit_status) is int and exit_status == 0 and type(bytes_read) is int and bytes_read > 0):
         raise CacheEntryUnreadable(f"{where} records no clean engine run")
+    _validate_current_engine_record(entry, record, where)
     kept = {"flows": columns["flows"], "dominance": columns["dominance"]}
     outcome, reason = entry.get("outcome"), entry.get("reason")
     if outcome == "result" and reason is None and _is_result(columns):
@@ -270,11 +312,14 @@ def _keep(slot: _CacheSlot, row: Mapping[str, object], clean: bool) -> None:
     key = slot.key
     if slot.state != "miss" or key is None:
         return
+    engine_record = {name: row.get(f"provenance.joern.{name}") for name in _ENGINE_RECORD}
+    engine_record.update({name: key.parts.get(name) for name in _ENGINE_IDENTITY_RECORD})
     entry = {
+        "key": key.parts,
         "outcome": "result" if row.get("provenance.joern.ok") is True else "failure",
         "reason": row.get("provenance.joern.reason"),
         "columns": {name: row[f"feature.joern.{name}"] for name in shared.JOERN_COLUMNS},
-        "engine": {name: row[f"provenance.joern.{name}"] for name in _ENGINE_RECORD},
+        "engine": engine_record,
     }
     try:
         if not clean:
