@@ -946,7 +946,10 @@ class JoernBackend:
         command = [parse, self._heap_flag(), str(root), *declared, "--output", str(cpg_path)]
         completed = self._run(command, timeout=self.build_timeout, cwd=scratch)
         if completed is not None and completed.returncode == 0 and cpg_path.is_file():
-            return _unparsed_files(completed)
+            built = _unparsed_files(completed)
+            if language.lower() in {"java", "c", "c_cpp"}:
+                return self._overlaid(built, cpg_path, scratch)
+            return built
         logger.warning("cpg build failed for %s: %s", root, _engine_failure(completed))
         return self._overlaid(self._build_with_frontend(root, cpg_path, scratch, language), cpg_path, scratch)
 

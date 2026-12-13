@@ -625,6 +625,149 @@ def test_javascript_and_typescript_direct_success_carries_byte_proven_evidence(
     assert result.build_evidence.source_bytes == source.stat().st_size
 
 
+_NATIVE_PARSE_ROUTES = [
+    ("java", "javasrc", "Main.java", "javasrc2cpg"),
+    ("c", "newc", "main.c", "c2cpg"),
+    ("c_cpp", "newc", "main.cpp", "c2cpg"),
+]
+
+
+@pytest.mark.parametrize(("language", "parse_language", "source_name", "frontend"), _NATIVE_PARSE_ROUTES)
+def test_native_parse_success_carries_byte_proven_evidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    parse_language: str,
+    source_name: str,
+    frontend: str,
+) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+
+    source = tmp_path / source_name
+    source.write_bytes(b"nonempty native source\n")
+    programs: list[str] = []
+    commands: list[list[str]] = []
+    route = _evidence_route_runner(programs, source_name)
+
+    def runner(command, **kwargs):  # type: ignore[no-untyped-def]
+        commands.append([str(part) for part in command])
+        return route(command, **kwargs)
+
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+    result = JoernBackend(runner=runner).build(tmp_path, language=language)
+
+    assert programs == ["joern-parse", "overlay.sc"]
+    parse = commands[0]
+    assert parse[parse.index("--language") + 1] == parse_language
+    assert frontend not in programs
+    assert result is not None and result.build_evidence is not None
+    assert result.build_evidence.census.file_names == (source_name,)
+    assert result.build_evidence.input.path == source_name
+    assert result.build_evidence.input.bytes_read == source.stat().st_size
+    assert result.build_evidence.graph_bytes == result.cpg_path.stat().st_size
+
+
+@pytest.mark.parametrize(("language", "parse_language", "source_name", "frontend"), _NATIVE_PARSE_ROUTES)
+def test_native_direct_fallback_carries_the_same_evidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    parse_language: str,
+    source_name: str,
+    frontend: str,
+) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+
+    source = tmp_path / source_name
+    source.write_bytes(b"nonempty native fallback source\n")
+    programs: list[str] = []
+
+    def runner(command, **kwargs):  # type: ignore[no-untyped-def]
+        program = next(
+            (Path(str(part)).name for part in command if str(part).endswith(".sc")),
+            Path(str(command[0])).name,
+        )
+        programs.append(program)
+        if _is_overlay(command):
+            return _evidence_overlay(command, kwargs["cwd"], (source_name,))
+        if program == "joern-parse":
+            assert command[command.index("--language") + 1] == parse_language
+            return subprocess.CompletedProcess(command, 1, "", "parse failed")
+        Path(command[command.index("-o") + 1]).write_bytes(b"raw-fallback-graph")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+    result = JoernBackend(runner=runner).build(tmp_path, language=language)
+
+    assert programs == ["joern-parse", frontend, "overlay.sc"]
+    assert result is not None and result.build_evidence is not None
+    assert result.build_evidence.census.file_names == (source_name,)
+    assert result.build_evidence.input.path == source_name
+    assert result.build_evidence.input.bytes_read == source.stat().st_size
+    assert result.build_evidence.graph_bytes == result.cpg_path.stat().st_size
+
+
+@pytest.mark.parametrize(("language", "_parse_language", "source_name", "frontend"), _NATIVE_PARSE_ROUTES)
+def test_native_parse_evidence_refusal_never_starts_the_direct_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    _parse_language: str,
+    source_name: str,
+    frontend: str,
+) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+
+    (tmp_path / source_name).write_bytes(b"present native source\n")
+    programs: list[str] = []
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+    backend = JoernBackend(runner=_evidence_route_runner(programs, "missing-source"))
+
+    assert backend.build(tmp_path, language=language) is None
+    assert programs == ["joern-parse", "overlay.sc"]
+    assert frontend not in programs
+    assert backend.last_evidence_failure is not None
+    assert backend.last_evidence_failure.code == "source_unreadable"
+
+
+@pytest.mark.parametrize(("language", "_parse_language", "source_name", "frontend"), _NATIVE_PARSE_ROUTES)
+def test_native_parse_overlay_refusal_never_starts_the_direct_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    _parse_language: str,
+    source_name: str,
+    frontend: str,
+) -> None:
+    from openultrasast.cpg.backend import RAW_GRAPH_REFUSED, JoernBackend
+
+    (tmp_path / source_name).write_bytes(b"present native source\n")
+    programs: list[str] = []
+
+    def runner(command, **kwargs):  # type: ignore[no-untyped-def]
+        program = next(
+            (Path(str(part)).name for part in command if str(part).endswith(".sc")),
+            Path(str(command[0])).name,
+        )
+        programs.append(program)
+        if _is_overlay(command):
+            return subprocess.CompletedProcess(command, 1, "", "overlay refused")
+        Path(command[command.index("--output") + 1]).write_bytes(b"raw-parse-graph")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+    backend = JoernBackend(runner=runner, falls_back_to_raw_graph=False)
+
+    assert backend.build(tmp_path, language=language) is None
+    assert programs == ["joern-parse", "overlay.sc"]
+    assert frontend not in programs
+    assert backend.last_failure == RAW_GRAPH_REFUSED
+
+
 def test_a_batch_goes_through_a_file_not_the_command_line(tmp_path: Path) -> None:
     """Linux caps a SINGLE argument at MAX_ARG_STRLEN (128KB) whatever ARG_MAX says.
 

@@ -47,7 +47,7 @@
   - Reject the whole result when any shard is partial, inconsistent, or unreadable.
   - Done when single and sharded PHP builds expose the same contract semantics and partial shard sets can never be queried as complete.
   - _Requirements: 1.1, 2.1, 2.2, 2.3, 2.4, 4.4_
-- [ ] 2.5 Prepare parse-built Java, C, and C++ graphs through the evidence boundary
+- [x] 2.5 Prepare parse-built Java, C, and C++ graphs through the evidence boundary
   - Add route tests first for parse success and the existing direct fallback in each declared language.
   - Run the idempotent preparation boundary after every successful parse or direct fallback so all native results carry the same evidence.
   - Preserve the declared-language selection and never retry past an overlay or evidence refusal.
