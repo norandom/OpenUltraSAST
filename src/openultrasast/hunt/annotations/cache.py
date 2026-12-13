@@ -173,6 +173,11 @@ def _hit_row(columns: Mapping[str, object], reason: str | None, parts: Mapping[s
         "provenance.joern.exit_status": None,
         "provenance.joern.startup_seconds": 0.0,
         "provenance.joern.query_seconds": 0.0,
+        "provenance.joern.input_proof_path": None,
+        "provenance.joern.input_proof_bytes": 0,
+        "provenance.joern.graph_bytes": 0,
+        "provenance.joern.questions_started": 0,
+        "provenance.joern.questions_answered": 0,
     }
 
 
@@ -308,6 +313,11 @@ def joern_producer(store: MemoryStore | None = None) -> Producer:
         "provenance.joern.exit_status",
         "provenance.joern.startup_seconds",
         "provenance.joern.query_seconds",
+        "provenance.joern.input_proof_path",
+        "provenance.joern.input_proof_bytes",
+        "provenance.joern.graph_bytes",
+        "provenance.joern.questions_started",
+        "provenance.joern.questions_answered",
         "provenance.joern.cache",
         "provenance.joern.cache_key",
     )

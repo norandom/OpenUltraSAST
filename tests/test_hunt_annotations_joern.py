@@ -19,6 +19,7 @@ from hunt_annotations_fixtures import (
     repository,
 )
 
+from openultrasast.cpg.census import CensusContractError
 from openultrasast.hunt import annotations as module
 from openultrasast.hunt.annotations import JOERN, JOERN_CAUSES, engine_edge, engine_session, shared
 from openultrasast.hunt.producers import Context
@@ -93,6 +94,34 @@ def test_joern_closed_cause_list_matches_the_design():
 def test_failure_reasons_map_to_the_closed_list(reason, statement):
     assert shared._cause_statement(reason) == statement
     assert statement in JOERN_CAUSES
+
+
+@pytest.mark.parametrize("code", ["source_path_escape", "source_unreadable"])
+def test_source_evidence_failures_use_the_bounded_shared_reason(code):
+    reason = shared._evidence_reason(CensusContractError(code, "cannot open " + "x" * 300))
+    assert reason.startswith(f"source_unreadable: census_contract_{code}: cannot open ")
+    assert len(reason) <= 240
+    assert shared._cause_statement(reason) == "source could not be read"
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["missing_fence", "malformed_payload", "missing_field", "invalid_value", "version_mismatch", "saved_graph_missing", "partial_shard"],
+)
+def test_other_census_failures_use_the_closed_contract_reason(code):
+    reason = shared._evidence_reason(CensusContractError(code, "internal detail must not become identity"))
+    assert reason == f"engine_failure: census_contract_{code}"
+    assert shared._cause_statement(reason) == "engine did not start"
+
+
+def test_current_joern_writer_declares_and_emits_the_complete_evidence_set(tmp_path, monkeypatch):
+    row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(taint=[_FLOW], dominance=_DOMINANCE_ROWS))
+    names = {"input_proof_path", "input_proof_bytes", "graph_bytes", "questions_started", "questions_answered"}
+    assert shared.JOERN_VERSION == "7"
+    assert {f"provenance.joern.{name}" for name in names} <= set(JOERN.columns)
+    assert row["provenance.joern.input_proof_path"] is None or isinstance(row["provenance.joern.input_proof_path"], str)
+    assert all(type(row[f"provenance.joern.{name}"]) is int for name in names - {"input_proof_path"})
+    assert 0 <= row["provenance.joern.questions_answered"] <= row["provenance.joern.questions_started"]
 
 
 def test_a_flow_is_rendered_as_ordered_steps(tmp_path, monkeypatch):
@@ -212,7 +241,7 @@ def test_the_record_holds_the_instrument_fields(tmp_path, monkeypatch):
     # Version 4 (task 4.4 part b): engine failures read their real cause; a source the parser rejects is unreadable.
     # Version 5 (task 4.6): an apparent answer over unclean engine work is a failed annotation.
     # Version 6 (task 4.7): a row without a question reports its shared start-up/census status.
-    assert row["provenance.joern.version"] == "6"
+    assert row["provenance.joern.version"] == "7"
     assert row["provenance.joern.bytes_read"] == len(PY_APP.encode("utf-8"))
     assert row["provenance.joern.image_digest"] == digest
     assert row["provenance.joern.exit_status"] == 0

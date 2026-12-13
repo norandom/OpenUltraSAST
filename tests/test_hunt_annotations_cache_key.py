@@ -37,8 +37,9 @@ from hunt_annotations_fixtures import (
 )
 
 from openultrasast.cpg import backend as cpg_backend
+from openultrasast.cpg.census import CENSUS_CONTRACT_VERSION
 from openultrasast.hunt import annotations as module
-from openultrasast.hunt.annotations import commit_export, engine_session, import_closure, shared
+from openultrasast.hunt.annotations import cache_key, commit_export, engine_session, import_closure, shared
 from openultrasast.memory import FileStore
 
 
@@ -56,6 +57,7 @@ def test_the_stored_entry_keeps_its_key_and_the_engine_run_that_made_it(tmp_path
         assert entry["engine"][name] == first[f"provenance.joern.{name}"], name
     key = entry["key"]
     assert key["producer"] == "joern" and key["producer_version"] == shared.JOERN_VERSION
+    assert key["census_contract_version"] == CENSUS_CONTRACT_VERSION
     assert key["repository"] == "example.invalid/fixture/app"
     assert key["revision"] == change["head"]
     assert key["path"] == "app.py"
@@ -176,7 +178,13 @@ def _other_producer_version(tmp_path, monkeypatch, root, change):
     return change, "app.py"
 
 
+def _other_census_contract(tmp_path, monkeypatch, root, change):
+    monkeypatch.setattr(cache_key, "CENSUS_CONTRACT_VERSION", CENSUS_CONTRACT_VERSION + "-next")
+    return change, "app.py"
+
+
 _KEY_PARTS = {
+    "census-contract-version": _other_census_contract,
     "repository": _other_repository,
     "revision": _other_revision,
     "path": _other_path,

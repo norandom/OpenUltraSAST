@@ -158,6 +158,11 @@ def _engine_row(root: Path, change: Change, path: str, line: int, ctx: Context) 
             "provenance.joern.exit_status": _exit_status(session, before_calls),
             "provenance.joern.startup_seconds": round(meter.startup_seconds, 3) if meter is not None else 0.0,
             "provenance.joern.query_seconds": round((meter.query_seconds - before) if meter is not None else 0.0, 3),
+            "provenance.joern.input_proof_path": None,
+            "provenance.joern.input_proof_bytes": 0,
+            "provenance.joern.graph_bytes": 0,
+            "provenance.joern.questions_started": 0,
+            "provenance.joern.questions_answered": 0,
         }
     )
     return result

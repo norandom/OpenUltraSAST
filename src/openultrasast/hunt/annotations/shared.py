@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING
 
 # Read by the other parts as `shared.NAME` (the module docstring): the `as` form says they are passed on.
 from ...cpg.backend import joern_version as joern_version
+from ...cpg.census import CensusContractError
 from ...model.dominance import request_params as dominance_params
 from ...model.specs import DominanceSpec, TaintSpec
 from ...model.specs import dominance_specs as dominance_specs
@@ -83,7 +84,9 @@ if TYPE_CHECKING:
 # stated "engine work degraded". Such a row was never stored, but the version also records the changed semantics.
 # Version 6 (task 4.7): a row that asks no question reports its shared start-up/census status, not the status left by
 # an earlier row's query. A failed shared build still reports that build's decisive status.
-JOERN_VERSION = "6"
+# Version 7 (engine-change-scoped-analysis task 3.1): rows carry the complete build-proof/question field set and the
+# cache identity names the census contract, so version-6 rows cannot be reused under the stronger evidence contract.
+JOERN_VERSION = "7"
 JOERN_COLUMNS = ("flows", "dominance")
 JOERN_CAUSES = (
     "no source-to-sink path",
@@ -117,6 +120,15 @@ _OUT_OF_MEMORY = "engine_out_of_memory"
 # The engine returned a row only after incomplete or failed work. Neither can be presented as a clean empty result.
 _GRAPH_INCOMPLETE = "graph_incomplete"
 _ENGINE_RECOVERED = "engine_recovered"
+_SOURCE_EVIDENCE_CODES = frozenset({"source_path_escape", "source_unreadable"})
+
+
+def _evidence_reason(error: CensusContractError) -> str:
+    """The bounded E0 reason for one typed build-evidence refusal."""
+    contract_reason = f"census_contract_{error.code}"
+    if error.code in _SOURCE_EVIDENCE_CODES:
+        return f"{_SOURCE_UNREADABLE}: {contract_reason}: {error.detail}"[:240]
+    return f"engine_failure: {contract_reason}"
 
 
 def _cause_statement(reason: str) -> str:

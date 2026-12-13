@@ -21,7 +21,7 @@ from hunt_annotations_fixtures import _DOMINANCE_ROWS, _FLOW, _IMAGE_DIGEST, _ca
 from openultrasast.hunt import producers as producers_module
 from openultrasast.hunt.annotations import JOERN, JOERN_IMAGE_ENV, TRACE, engine_edge, joern_producer
 from openultrasast.hunt.producers import compute_rows
-from openultrasast.hunt.table import FEATURE_COLUMNS, FEATURE_NAMES, PROVENANCE_COLUMNS, FeatureTable
+from openultrasast.hunt.table import FEATURE_COLUMNS, FEATURE_NAMES, JOERN_EVIDENCE_NAMES, PROVENANCE_COLUMNS, FeatureTable
 from openultrasast.memory import FileStore
 
 dspy = pytest.importorskip("dspy")
@@ -137,7 +137,14 @@ def test_rows_as_emitted_round_trip_through_the_table(tmp_path, monkeypatch):
 
 def test_the_table_still_refuses_a_column_no_producer_emits():
     row = {"change_id": "c", "path": "app.py", "line": 1, "feature.joern.flows": "no source-to-sink path"}
-    row.update({column: None for column in _table_columns("joern") if column.startswith("provenance.")})
+    row.update(
+        {
+            column: None
+            for column in _table_columns("joern")
+            if column.startswith("provenance.") and column.rsplit(".", 1)[1] not in JOERN_EVIDENCE_NAMES
+        }
+    )
+    row["provenance.joern.version"] = "6"
     FeatureTable([row])
     for extra in ("provenance.joern.secret", "feature.joern.typo", "provenance.trace.cache", "provenance.diff.runtime_seconds"):
         with pytest.raises(ValueError, match="unknown"):
@@ -224,8 +231,10 @@ def _row(function, **columns):
 
 def _provenance(producer, ok, reason=None):
     names = sorted(c.rsplit(".", 1)[1] for c in _table_columns(producer) if c.startswith("provenance."))
+    if producer == "joern":
+        names = [name for name in names if name not in JOERN_EVIDENCE_NAMES]
     values = dict.fromkeys(names)
-    values.update(ok=ok, reason=reason, version="1", bytes_read=10)
+    values.update(ok=ok, reason=reason, version="6" if producer == "joern" else "1", bytes_read=10)
     return {f"provenance.{producer}.{name}": value for name, value in values.items()}
 
 

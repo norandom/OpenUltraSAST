@@ -26,7 +26,7 @@ loaded it, so a module added to it is in the key without anyone adding it; an ed
 2.9's included, voids every entry stored before it); since task 4.4 the bytes of every module of this project the
 Joern path can import (`closure`, `import_closure`: the static import closure of this package, found by construction
 and read once per process), because by Amendment 17 the image digest no longer covers this project's own package;
-the image digest and the Joern version; the producer version
+ the image digest, the Joern version, the census contract version, and the producer version
 (version 3 since task 2.8, which resolves a repeated method name by Joern's numbered name and sends the taint
 query that name; version 2 since task 2.5, whose statements and decorator subjects differ from version 1's for the
 same input; so no entry of an earlier version is served). Any changed part is a miss; there is no other pruning. Two
@@ -58,6 +58,7 @@ from pathlib import Path
 from ... import source
 from ...cpg import backend as cpg_backend
 from ...cpg.backend import HEAP_ENV, engine_runtime_identity
+from ...cpg.census import CENSUS_CONTRACT_VERSION
 from ...memory import MemoryStore, repo_key
 from ...memory import image_digest as reference_digest
 from ..producers import Context, _Absent
@@ -263,6 +264,7 @@ def _joern_key_parts(path: str, line: int, ctx: Context, image: str, identity: t
     return {
         "producer": "joern",
         "producer_version": shared.JOERN_VERSION,
+        "census_contract_version": CENSUS_CONTRACT_VERSION,
         "repository": repository,
         "revision": revision,
         "path": asked.path,

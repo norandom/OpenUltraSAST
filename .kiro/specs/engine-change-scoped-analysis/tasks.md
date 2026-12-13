@@ -62,7 +62,7 @@
   - _Requirements: 1.2, 4.6_
 
 - [ ] 3. Preserve current rows and cache compatibility
-- [ ] 3.1 (P) Enforce the current-version row schema while reading legacy tables
+- [x] 3.1 (P) Enforce the current-version row schema while reading legacy tables
   - Add failing compatibility tests first for complete current rows, current rows missing each new field, untouched legacy rows, and partial legacy optional state.
   - Keep the persisted table schema version unchanged while allowing all five new fields to be absent only on older producer-version rows.
   - Require current writers to emit the complete typed proof, graph, and question field set with answered counts no greater than started counts.
