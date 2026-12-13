@@ -145,7 +145,7 @@
   - Done when every parse/fallback route preserves the existing analysis semantics and produces equivalent complete evidence under unchanged ceilings.
   - _Requirements: 1.1, 3.5, 5.1, 5.3, 5.5_
   - _Depends: 6.2_
-- [ ] 6.4 Replay the frozen Langflow case and publish the governed record
+- [x] 6.4 Replay the frozen Langflow case and publish the governed record
   - Prove the frozen asked source opens at exactly 17,624 bytes before starting the run.
   - Run the vulnerable frozen head in the shipped image with the unchanged 300-second query ceiling and bounded logging.
   - Record positive input/source/graph bytes, startup time, engine invocation count, and whether the existing row questions started and answered.

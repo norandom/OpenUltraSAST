@@ -120,7 +120,8 @@ def _readiness(summary: Mapping[str, Any]) -> list[str]:
         rows.append((family, f"{found['covered']} of {of}", verdict(found), *counts, found.get("dominance_only"), fix))
         if found["ready"] is not True:
             items = "; ".join(_held_item(item, FAMILY_PRODUCERS[family]) for item in found["not_covered"])
-            held.append(f"- {family}: {verdict(found)}, held by {items}")
+            suffix = f", held by {items}" if items else ""
+            held.append(f"- {family}: {verdict(found)}{suffix}")
     header = (
         "family",
         "covered by any annotation",

@@ -31,6 +31,35 @@ TRACE_OPERATION = "operation read db.get line 8 (last hop handler)"
 SINK = 'sink fs.readFileSync("/var/config/" + name, "utf8") file {path} line {line} method handler'
 
 
+def test_readiness_with_no_examples_emits_no_empty_held_by_or_trailing_whitespace() -> None:
+    summary = {
+        "readiness": {
+            "path": {
+                "examples": 0,
+                "covered": 0,
+                "ready": False,
+                "not_measured": 0,
+                "by_producer": {"joern": 0},
+                "not_covered": [],
+                "dominance_only": 0,
+                "fix_still_flows": {"covered": 0, "yes": 0, "no": 0, "not_measured": 0, "cases": {}},
+            }
+        },
+        "ordinary": {
+            "examples": 0,
+            "trace": {"with_present": 0},
+            "joern": {"with_present": 0},
+            "with_flow": 0,
+            "with_flow_cases": [],
+        },
+    }
+
+    lines = e0_markdown._readiness(summary)
+
+    assert "- path: not ready" in lines
+    assert all(line == line.rstrip() for line in lines)
+
+
 def test_the_report_prints_the_operation_each_covering_annotation_names(fixture_book):  # noqa: F811
     """So a person can read whether a covering annotation is about the vulnerable operation (Amendment 18)."""
     record, report, _ = run_e0(fixture_book)

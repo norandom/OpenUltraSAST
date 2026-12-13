@@ -1,0 +1,430 @@
+{
+  "api_keys": {
+    "checked": [
+      "DEEPSEEK_API_KEY",
+      "OPENROUTER_API_KEY"
+    ],
+    "removed_empty": [],
+    "set": []
+  },
+  "book": {
+    "changes": 1,
+    "digest": "a1960d395316e50eba6d5ded5521150e191da407922ef27da03a98e749b5c823",
+    "frozen_at": "2026-12-03",
+    "manifest": "book.toml",
+    "ordinary": 0,
+    "vulnerable": 1
+  },
+  "census_contract_version": "1",
+  "changes": [
+    {
+      "annotation_digest": "166b5f068384c9c9d56615fe55a083eab49d8b0e50dc49cbeb12bf765cc61c88",
+      "base": "2c9f498d664a3c32698b57d7c5e752625291060e",
+      "case_id": "langflow-get-flow-by-id-or-endpoint-name-2c9f498",
+      "covering_operations": {
+        "joern": [],
+        "trace": []
+      },
+      "decorators": {
+        "decorators_at_fix": [],
+        "decorators_at_head": [],
+        "guard_is_decorator": "no",
+        "how": "the decorators written above the labelled function at the vulnerable head and at the fixing revision, read with the parser that gives the Joern producer its decorator lines (asked_subject._decorators_above); the guard is a decorator when the fix adds, removes or changes a decorator of the function, and it is not when the fix leaves them as they are"
+      },
+      "family": "access_control",
+      "head": "f4a2179bfddf8581ff1b1c671bafbffd8d2886e4",
+      "kind": "vulnerability",
+      "labelled": {
+        "joern": {
+          "covered": false,
+          "reason": "engine_timeout",
+          "state": "failed",
+          "statement": "engine timed out"
+        },
+        "trace": {
+          "covered": false,
+          "reason": null,
+          "state": "failed",
+          "statement": "to be read"
+        }
+      },
+      "language": "python",
+      "repo": "langflow-ai/langflow",
+      "rows": [
+        {
+          "build_language": "python",
+          "function": "get_flow_by_id_or_endpoint_name",
+          "joern": {
+            "annotation_digest": "3e1f06f0d6f501fda4fa1f021675be842f71d3eee64079a43391c3218a392b64",
+            "bytes_read": 15990139,
+            "cache": "not_stored",
+            "cache_key": "ad22844eb71a532ec620d6d43cc163bcefa52adfc9bc76a693e85672b8b55bc0",
+            "dominance": 0,
+            "exit_status": null,
+            "flows": 0,
+            "graph_bytes": 100844582,
+            "image_digest": "2aa095f9dfc5ab47caf47d7a18750383d1fb4a3aeda26fae86fbcf50cbf1f075",
+            "input_proof_bytes": 329,
+            "input_proof_path": "docs/docs/API-Reference/python-examples/api-build/build-flow-and-stream-events-2.py",
+            "joern_version": "4.0.625",
+            "ok": false,
+            "query_seconds": 300.025,
+            "questions_answered": 0,
+            "questions_started": 1,
+            "reason": "engine_timeout",
+            "startup_seconds": 314.326,
+            "state": "failed",
+            "statement": "engine timed out",
+            "version": "7"
+          },
+          "label": 1,
+          "line": 399,
+          "path": "src/backend/base/langflow/helpers/flow.py",
+          "trace": {
+            "annotation_digest": "5e8abdcebe64dac44ae6bfa846322f71879e0b99b89486c0832f39851667a58f",
+            "bytes_read": 69233,
+            "ok": true,
+            "reason": null,
+            "runtime_seconds": 43.54316574288532,
+            "state": "failed",
+            "statement": "to be read",
+            "traces": 0,
+            "version": "2"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "answered_from_store": 0,
+          "build_language": "python",
+          "causes": {
+            "engine_timeout": 1
+          },
+          "exit_statuses": [],
+          "graph_bytes": 100844582,
+          "input_proof_bytes": 329,
+          "input_proof_path": "docs/docs/API-Reference/python-examples/api-build/build-flow-and-stream-events-2.py",
+          "query_seconds": 300.025,
+          "questions_answered": 0,
+          "questions_started": 1,
+          "rows": 1,
+          "source_bytes": 15990139,
+          "started": true,
+          "startup_seconds": 314.326
+        }
+      ],
+      "times": {
+        "checkout_seconds": 1.17,
+        "compute_seconds": 708.055,
+        "joern_query_seconds": 300.025,
+        "joern_startup_seconds": 314.326,
+        "trace_seconds": 43.543,
+        "wall_seconds": 709.741
+      }
+    }
+  ],
+  "engine_processes": {
+    "all": 20,
+    "all_by_program": {
+      "git": 16,
+      "joern": 3,
+      "pysrc2cpg": 1
+    },
+    "by_program": {
+      "joern": 3,
+      "pysrc2cpg": 1
+    },
+    "total": 4
+  },
+  "exit_status": 0,
+  "experiment": "E0",
+  "governance": {
+    "asked_path": "src/backend/base/langflow/helpers/flow.py",
+    "base": "2c9f498d664a3c32698b57d7c5e752625291060e",
+    "bounded_log_bytes": 65536,
+    "case_id": "langflow-get-flow-by-id-or-endpoint-name-2c9f498",
+    "command": "docker run --rm --init --network none --memory 4g -w /app -v /home/mc/ousast-book-repos/langflow-ai__langflow:/repos/langflow-ai__langflow -v /home/mc/Source/OpenUltraSAST/benchmarks/measurements/2026-12-13-engine-census-carry:/out -v /var/tmp/openultrasast-task64-measurement-r2/store:/store -v /var/tmp/openultrasast-task64-measurement-r2/scratch:/scratch -v /home/mc/Source/OpenUltraSAST/benchmarks/unseen:/app/benchmarks/unseen:ro -v /home/mc/Source/OpenUltraSAST/benchmarks/valid/pilot/pool-valid.toml:/app/benchmarks/valid/pilot/pool-valid.toml:ro -v /home/mc/Source/OpenUltraSAST/benchmarks/measurements:/app/benchmarks/measurements:ro -e OUSAST_ENGINE_IMAGE_DIGEST=2aa095f9dfc5ab47caf47d7a18750383d1fb4a3aeda26fae86fbcf50cbf1f075 -e OUSAST_VALIDATION_IMAGE_ID=sha256:7f7a613d4ae8250d275734d93859636e3bc84f0709f8a873e390678e8359e098 -e OUSAST_BOOK_REPOS=/repos -e TMPDIR=/scratch -e OPENULTRASAST_CPG_QUERY_TIMEOUT=300 --entrypoint python sha256:7f7a613d4ae8250d275734d93859636e3bc84f0709f8a873e390678e8359e098 -m benchmarks.driver.langflow_e0 --run --store /store --out /out --command-file /out/command.txt",
+    "docker_image_id": "sha256:7f7a613d4ae8250d275734d93859636e3bc84f0709f8a873e390678e8359e098",
+    "head": "f4a2179bfddf8581ff1b1c671bafbffd8d2886e4",
+    "limitations": [
+      "FastAPI request sources remain producer-specific.",
+      "Receiver-aware member-call matching is deferred to engine work.",
+      "This one-case E0 replay makes no recall, readiness, E1, or model claim."
+    ],
+    "phase": "questions_unanswered",
+    "preflight_bytes": 17624,
+    "process_kinds": [
+      "git",
+      "git",
+      "git",
+      "git",
+      "git",
+      "git",
+      "git",
+      "git",
+      "git",
+      "git",
+      "git",
+      "joern",
+      "git",
+      "git",
+      "pysrc2cpg",
+      "overlay.sc",
+      "dominance.sc",
+      "git",
+      "git",
+      "git"
+    ],
+    "query_ceiling_seconds": 300,
+    "repo": "langflow-ai/langflow",
+    "standalone_census_processes": 0,
+    "status": "failed",
+    "weak_call_rows_from_final_e0": [
+      "mage-ai-mage-ai-ordinary-a8c93b212b5e8560d4a10f6323fe9e64c5dc241a:mage_ai/tests/orchestration/test_concurrency.py:8",
+      "mage-ai-mage-ai-ordinary-a8c93b212b5e8560d4a10f6323fe9e64c5dc241a:mage_ai/tests/orchestration/test_concurrency.py:19",
+      "langflow-ordinary-42fe47d1a45d607d1bcc334837d8231723170f08:src/backend/base/langflow/api/v1/openai_responses.py:53",
+      "hkuds-vibe-trading-ordinary-dce4eecd1d0ddc4f2f010f7acb0e03392cea6479:agent/tests/api/test_run_preview.py:207"
+    ]
+  },
+  "guard": {
+    "reserved_identities_read": 12,
+    "sources": {
+      "benchmarks/measurements/*/NOTES.md": 22,
+      "benchmarks/measurements/*/accepted_repos.json": 1,
+      "benchmarks/valid/pilot/pool-valid.toml": 1
+    }
+  },
+  "image": {
+    "build": {
+      "TASK_BASE_DIGEST": "sha256:ac342c3d663d50165bc9ecdbfec0a70526f05cd9d546d45596ca6c97270e552e",
+      "TASK_BASE_TAG": "base-8efad0d"
+    },
+    "bytes": 2588371607,
+    "code": {
+      "bytes": 4901080,
+      "content": "f2e141d1718e70e5cbeedf232ea5b092e4e5f3897eb782972b4dc2507a3902a9",
+      "files": 389,
+      "package": "openultrasast",
+      "paths": [
+        "/app/benchmarks/driver",
+        "/venv/bin/ousast",
+        "/venv/bin/ousast-hunt",
+        "/venv/lib/python3.12/site-packages/openultrasast",
+        "/venv/lib/python3.12/site-packages/openultrasast-2.2.0a1.dist-info"
+      ]
+    },
+    "code_digest": "ad173e1aae9cc2348da10ff9af7c75762705e2927badbfa3ec5928e83ee25666",
+    "content": "c581a9770a78bab414723b42c6adc7fc5602ed907392c02d414f9ef9cc16fbee",
+    "engine": {
+      "JAVA_HOME": "/opt/java/openjdk",
+      "java": "/opt/java/openjdk/bin/java",
+      "joern": "/opt/joern-cli/joern",
+      "joern-parse": "/opt/joern-cli/joern-parse",
+      "jssrc2cpg": "/opt/joern-cli/jssrc2cpg.sh",
+      "pysrc2cpg": "/opt/joern-cli/pysrc2cpg"
+    },
+    "files": 4619,
+    "roots": [
+      "/opt/joern-cli",
+      "/opt/java/openjdk",
+      "/venv"
+    ],
+    "stamp_digest": "2aa095f9dfc5ab47caf47d7a18750383d1fb4a3aeda26fae86fbcf50cbf1f075"
+  },
+  "spec": "engine-change-scoped-analysis, tasks.md 6.4",
+  "store": "/store",
+  "summary": {
+    "annotation_digest": "c4261e06cf4792e34b05c91f95cfc46f46fb4c4e81818bb2779c4d7277ed382f",
+    "by_family_language": {
+      "access_control": {
+        "python": {
+          "covered": 0,
+          "examples": 1,
+          "joern": {
+            "empty": 0,
+            "failed": 1,
+            "masked": 0,
+            "present": 0
+          },
+          "trace": {
+            "empty": 0,
+            "failed": 1,
+            "masked": 0,
+            "present": 0
+          }
+        },
+        "typescript": {
+          "covered": 0,
+          "examples": 0,
+          "joern": {
+            "empty": 0,
+            "failed": 0,
+            "masked": 0,
+            "present": 0
+          },
+          "trace": {
+            "empty": 0,
+            "failed": 0,
+            "masked": 0,
+            "present": 0
+          }
+        }
+      },
+      "path": {
+        "python": {
+          "covered": 0,
+          "examples": 0,
+          "joern": {
+            "empty": 0,
+            "failed": 0,
+            "masked": 0,
+            "present": 0
+          },
+          "trace": {
+            "empty": 0,
+            "failed": 0,
+            "masked": 0,
+            "present": 0
+          }
+        },
+        "typescript": {
+          "covered": 0,
+          "examples": 0,
+          "joern": {
+            "empty": 0,
+            "failed": 0,
+            "masked": 0,
+            "present": 0
+          },
+          "trace": {
+            "empty": 0,
+            "failed": 0,
+            "masked": 0,
+            "present": 0
+          }
+        }
+      }
+    },
+    "cache": {
+      "not_stored": 1
+    },
+    "causes": {
+      "joern": [
+        {
+          "cases": [
+            "langflow-get-flow-by-id-or-endpoint-name-2c9f498"
+          ],
+          "count": 1,
+          "reason": "engine_timeout",
+          "state": "failed",
+          "statement": "engine timed out"
+        }
+      ],
+      "trace": [
+        {
+          "cases": [
+            "langflow-get-flow-by-id-or-endpoint-name-2c9f498"
+          ],
+          "count": 1,
+          "reason": null,
+          "state": "failed",
+          "statement": "to be read"
+        }
+      ]
+    },
+    "engine_sessions": {
+      "by_cause": {
+        "engine_timeout": 1
+      },
+      "by_revision": {
+        "fixing_revision": 0,
+        "head": 1
+      },
+      "sessions": [
+        {
+          "build_language": "python",
+          "case_id": "langflow-get-flow-by-id-or-endpoint-name-2c9f498",
+          "cause": "engine_timeout",
+          "revision": "head"
+        }
+      ],
+      "started": 1
+    },
+    "fix_check_cache": {},
+    "ordinary": {
+      "examples": 0,
+      "joern": {
+        "rows": {
+          "empty": 0,
+          "failed": 0,
+          "masked": 0,
+          "present": 0
+        },
+        "with_present": 0
+      },
+      "trace": {
+        "rows": {
+          "empty": 0,
+          "failed": 0,
+          "masked": 0,
+          "present": 0
+        },
+        "with_present": 0
+      },
+      "with_flow": 0,
+      "with_flow_cases": []
+    },
+    "readiness": {
+      "access_control": {
+        "by_producer": {
+          "joern": 0,
+          "trace": 0
+        },
+        "covered": 0,
+        "examples": 1,
+        "not_covered": [
+          {
+            "case_id": "langflow-get-flow-by-id-or-endpoint-name-2c9f498",
+            "joern": {
+              "covered": false,
+              "reason": "engine_timeout",
+              "state": "failed",
+              "statement": "engine timed out"
+            },
+            "language": "python",
+            "trace": {
+              "covered": false,
+              "reason": null,
+              "state": "failed",
+              "statement": "to be read"
+            }
+          }
+        ],
+        "not_measured": 0,
+        "ready": false
+      },
+      "path": {
+        "by_producer": {
+          "joern": 0
+        },
+        "covered": 0,
+        "dominance_only": 0,
+        "examples": 0,
+        "fix_still_flows": {
+          "cases": {},
+          "covered": 0,
+          "no": 0,
+          "not_measured": 0,
+          "yes": 0
+        },
+        "not_covered": [],
+        "not_measured": 0,
+        "ready": false
+      }
+    },
+    "rows_not_stored": 1,
+    "sessions_under_a_second": [],
+    "unmeasured_changes": []
+  },
+  "wall_seconds": 718.646
+}
