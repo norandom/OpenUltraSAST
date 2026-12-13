@@ -53,7 +53,7 @@
   - Preserve the declared-language selection and never retry past an overlay or evidence refusal.
   - Done when Java, C, and C++ parse/fallback routes all carry complete evidence bound to their final graph.
   - _Requirements: 1.1, 1.2, 3.5, 5.5_
-- [ ] 2.6 Preserve graph identity and durable artifact semantics
+- [x] 2.6 Preserve graph identity and durable artifact semantics
   - Add tests first for contract-version identity changes, fresh graph description, loaded graph results, and existing durable manifests.
   - Version graph identity with the census contract and make fresh graph description consume carried evidence without another census.
   - Keep durable graph artifacts unchanged and ensure loaded graphs never synthesize current-worker evidence.

@@ -4,6 +4,7 @@ import json
 import time
 
 from openultrasast.cpg.backend import CpgResult, JoernBackend
+from openultrasast.cpg.census import CENSUS_CONTRACT_VERSION, BuildCensus, BuildEvidence, BuildInputProof
 from openultrasast.model.contracts import ExecutionBudget
 from openultrasast.push.cache import ArtifactCache, SemanticKeys
 from openultrasast.push.reuse import ReusingBackend
@@ -22,7 +23,21 @@ def test_backend_reuses_graph_and_answers_then_invalidates_source_and_dependenci
             path = tmp_path / f"graph-{len(builds)}.json"
             paths = [str(p) for p in root.glob("*.js")]
             path.write_text(json.dumps(paths))
-            return CpgResult(path, lambda kind, params: self.query(path, kind, params), lambda kind, req: self.query_batch(path, kind, req))
+            source_paths = tuple(sorted(p.relative_to(root).as_posix() for p in root.glob("*.js")))
+            source_bytes = sum((root / name).stat().st_size for name in source_paths)
+            evidence = BuildEvidence(
+                BuildCensus(len(source_paths), 2, 1, source_paths, ("dataflowOss",), 2048),
+                BuildInputProof(source_paths[0], (root / source_paths[0]).stat().st_size),
+                source_bytes,
+                path.stat().st_size,
+                CENSUS_CONTRACT_VERSION,
+            )
+            return CpgResult(
+                path,
+                lambda kind, params: self.query(path, kind, params),
+                lambda kind, req: self.query_batch(path, kind, req),
+                build_evidence=evidence,
+            )
 
         def query(self, path, kind, params):
             names = json.loads(path.read_text())

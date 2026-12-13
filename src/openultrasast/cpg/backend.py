@@ -518,7 +518,10 @@ class JoernBackend:
             _FRONTENDS.get(language, "joern-parse"),
             engine,
             (DATAFLOW_OVERLAY,),
-            (("implementation", code),),
+            (
+                ("implementation", code),
+                ("census_contract", CENSUS_CONTRACT_VERSION),
+            ),
             (
                 ("include_tests", str(self.include_tests)),
                 ("include_build_configs", str(self.include_build_configs)),
@@ -547,16 +550,16 @@ class JoernBackend:
             digest, size, paths = source_inventory(root, deadline)
             if digest != identity.source_digest or result.unparsed:
                 return None
-            census = result.run("census", {})
-            if not isinstance(census, Mapping) or DATAFLOW_OVERLAY not in str(census.get("overlays", "")).split(","):
+            evidence = result.build_evidence
+            if evidence is None or evidence.contract_version != CENSUS_CONTRACT_VERSION:
                 return None
-            names = census.get("file_names")
-            if not isinstance(names, list) or not all(isinstance(p, str) for p in names):
+            census = evidence.census
+            if DATAFLOW_OVERLAY not in census.overlays:
                 return None
-            normalized = {p.removeprefix(str(root) + "/").removeprefix("./") for p in names}
-            if not set(paths) <= normalized or int(str(census.get("shards", 1))) != 1:
+            normalized = {p.removeprefix(str(root) + "/").removeprefix("./") for p in census.file_names}
+            if not set(paths) <= normalized or census.shards != 1:
                 return None
-            counts = GraphCensus(*(int(str(census[k])) for k in ("files", "methods", "calls")))
+            counts = GraphCensus(census.files, census.methods, census.calls)
             if counts.files < len(paths) or counts.methods < 1:
                 return None
             return GraphArtifact(identity, graph_bytes(result.cpg_path, deadline), size, counts, "complete", (), str(root), paths)

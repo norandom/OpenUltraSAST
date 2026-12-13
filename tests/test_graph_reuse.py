@@ -6,7 +6,19 @@ from dataclasses import replace
 import pytest
 
 from openultrasast.cpg.backend import CpgResult, JoernBackend
+from openultrasast.cpg.census import CENSUS_CONTRACT_VERSION, BuildCensus, BuildEvidence, BuildInputProof
 from openultrasast.model.contracts import ExecutionBudget
+
+
+def _evidence(root, graph):
+    source = root / "a.js"
+    return BuildEvidence(
+        BuildCensus(1, 1, 0, ("a.js",), ("dataflowOss",), 2048),
+        BuildInputProof("a.js", source.stat().st_size),
+        source.stat().st_size,
+        graph.stat().st_size,
+        CENSUS_CONTRACT_VERSION,
+    )
 
 
 def prepared(tmp_path, monkeypatch):
@@ -22,9 +34,48 @@ def prepared(tmp_path, monkeypatch):
     census = {"files": "1", "methods": "1", "calls": "0", "file_names": [str(root / "a.js")], "overlays": "dataflowOss"}
     monkeypatch.setattr(JoernBackend, "query", lambda *args: census)
     identity = backend.graph_identity(root, language="javascript", declarations_digest="declarations", exclusions_digest="exclusions")
-    result = CpgResult(graph, lambda *_: census)
+    result = CpgResult(graph, lambda *_: census, build_evidence=_evidence(root, graph))
     artifact = backend.describe_graph(result, root, identity)
     return backend, root, graph, identity, artifact
+
+
+def test_census_contract_version_changes_fresh_graph_identity(tmp_path, monkeypatch):
+    import openultrasast.cpg.backend as module
+
+    backend, root, _, identity, _ = prepared(tmp_path, monkeypatch)
+    monkeypatch.setattr(module, "CENSUS_CONTRACT_VERSION", "next-contract")
+    changed = backend.graph_identity(root, language="javascript", declarations_digest="declarations", exclusions_digest="exclusions")
+    assert changed != identity
+
+
+def test_describe_graph_uses_carried_evidence_without_a_census_query(tmp_path, monkeypatch):
+    import openultrasast.cpg.backend as module
+
+    monkeypatch.setattr(module, "joern_version", lambda: (4, 0, 625))
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "a.js").write_text("function f(x) { return x; }")
+    graph = tmp_path / "cpg.bin"
+    graph.write_bytes(b"graph original")
+    backend = JoernBackend()
+    identity = backend.graph_identity(root, language="javascript", declarations_digest="declarations", exclusions_digest="exclusions")
+
+    def no_compatibility_census(*_args, **_kwargs):
+        raise AssertionError("fresh graph description must consume carried build evidence")
+
+    result = CpgResult(graph, no_compatibility_census, build_evidence=_evidence(root, graph))
+    artifact = backend.describe_graph(result, root, identity)
+    assert artifact is not None
+    assert artifact.census.files == 1
+    assert artifact.source_paths == ("a.js",)
+
+
+def test_loaded_graph_never_synthesizes_fresh_build_evidence(tmp_path, monkeypatch):
+    backend, _, graph, identity, artifact = prepared(tmp_path, monkeypatch)
+    loaded = backend.load_graph(graph, artifact, identity)
+    assert loaded is not None
+    assert loaded.build_evidence is None
+    loaded.cleanup()
 
 
 def test_identity_reads_content_and_rejects_changed_inputs(tmp_path, monkeypatch):

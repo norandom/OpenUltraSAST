@@ -180,6 +180,28 @@ def test_graph_provenance_round_trip_and_live_lease_separation() -> None:
     )
     artifact = GraphArtifact(identity, "graph-sha256", 128, GraphCensus(1, 2, 3), "complete", ())
     assert GraphArtifact.from_payload(json.loads(json.dumps(artifact.to_payload()))) == artifact
+    legacy_manifest = {
+        "identity": {
+            "source_digest": "source-digest",
+            "declarations_digest": "declarations",
+            "exclusions_digest": "exclusions",
+            "unit": "api",
+            "language": "javascript",
+            "engine_version": "4.0.625",
+            "frontend": "jssrc2cpg",
+            "frontend_version": "4.0.625",
+            "overlay_semantics": ["dataflowOss-v1"],
+            "overlay_options": [["option", "value"]],
+        },
+        "graph_digest": "graph-sha256",
+        "source_bytes": 128,
+        "census": {"files": 1, "methods": 2, "calls": 3},
+        "completeness": "complete",
+        "diagnostics": [],
+    }
+    assert GraphArtifact.from_payload(legacy_manifest) == artifact
+    assert "build_evidence" not in artifact.to_payload()
+    assert "census_contract_version" not in artifact.to_payload()
     assert replace(identity, exclusions_digest="changed") != identity
     assert not issubclass(GraphLease, Contract)  # a manifest cannot restore a live resource
     with pytest.raises(ValueError):
