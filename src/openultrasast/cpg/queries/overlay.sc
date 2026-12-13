@@ -17,11 +17,23 @@
 // the raw graph.
 //
 // Parameters: cpgFile.
-// Output: fenced JSON {files, methods}.
+// Output: fenced JSON {contract_version, files, methods, calls, file_names, overlays, maxHeapMB}.
 @main def exec(cpgFile: String) = {
   importCpg(cpgFile)
   save
   println("---OUSAST-CPG-BEGIN---")
-  println(ujson.write(ujson.Obj("files" -> cpg.file.size.toString, "methods" -> cpg.method.size.toString)))
+  println(
+    ujson.write(
+      ujson.Obj(
+        "contract_version" -> "1",
+        "files"            -> cpg.file.size.toString,
+        "methods"          -> cpg.method.size.toString,
+        "calls"            -> cpg.call.size.toString,
+        "file_names"       -> ujson.Arr.from(cpg.file.name.l),
+        "overlays"         -> cpg.metaData.overlays.l.mkString(","),
+        "maxHeapMB"        -> (Runtime.getRuntime.maxMemory / 1048576).toString
+      )
+    )
+  )
   println("---OUSAST-CPG-END---")
 }

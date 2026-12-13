@@ -9,7 +9,7 @@
   - Keep the new contract module within project complexity limits.
   - Done when contract tests distinguish every accepted and rejected payload and aggregation case without invoking Joern.
   - _Requirements: 1.1, 1.4, 2.1, 2.2, 2.3, 2.4_
-- [ ] 1.2 Emit the full contract while preparing the graph
+- [x] 1.2 Emit the full contract while preparing the graph
   - Add query tests first for the complete versioned payload and its existing output fences.
   - Emit file, method, call, file-name, overlay, worker-heap, and contract-version evidence after the final graph is saved.
   - Keep the independent census query unchanged as the reference instrument rather than a production startup fallback.

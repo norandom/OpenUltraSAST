@@ -31,6 +31,18 @@ from pathlib import Path
 import pytest
 
 QUERIES = Path("src/openultrasast/cpg/queries")
+_REFERENCE_CENSUS_FIELDS = frozenset({"files", "methods", "calls", "file_names", "overlays", "maxHeapMB"})
+
+
+def test_overlay_declares_the_complete_versioned_census_contract_after_save() -> None:
+    from openultrasast.cpg.census import CENSUS_CONTRACT_VERSION
+
+    source = (QUERIES / "overlay.sc").read_text()
+    begin = 'println("---OUSAST-CPG-BEGIN---")'
+    assert source.index("  save") < source.index(begin), "the payload describes the saved final graph"
+    for field in (*sorted(_REFERENCE_CENSUS_FIELDS), "contract_version"):
+        assert f'"{field}"' in source, f"overlay payload omits {field}"
+    assert f'"contract_version" -> "{CENSUS_CONTRACT_VERSION}"' in source
 
 
 @pytest.mark.parametrize("name", ["taint", "dominance", "config", "census", "overlay"])
@@ -91,6 +103,9 @@ def test_each_query_compiles_and_answers(name: str, tmp_path: Path) -> None:
     assert done.returncode == 0, f"{name}.sc did not run: {(done.stderr or done.stdout or '')[-500:]}"
     payload = extract_payload(done.stdout or "")
     assert payload is not None, f"{name}.sc produced no parseable payload"
+    if name in {"census", "overlay"}:
+        expected = _REFERENCE_CENSUS_FIELDS | ({"contract_version"} if name == "overlay" else set())
+        assert set(payload) == expected, f"{name} reports {set(payload)!r}, expected {expected!r}"
     if name == "census":
         # The overlay list is what the backend checks for the dataflow layer. It shipped once as a list of
         # CHARACTERS (`b,a,s,e,...`) -- one `flatten` too many -- and every real build warned that its graph
@@ -98,6 +113,39 @@ def test_each_query_compiles_and_answers(name: str, tmp_path: Path) -> None:
         overlays = str(payload.get("overlays", "")).split(",")
         assert "dataflowOss" in overlays, f"census reports overlays {overlays!r}, which is not a list of layer names"
         assert str(payload.get("maxHeapMB", "")).isdigit()
+
+
+@pytest.mark.skipif(_joern() is None, reason="joern is not installed on this machine")
+def test_overlay_census_matches_the_independent_reference_on_one_graph(tmp_path: Path) -> None:
+    """The preparation payload and independent reference describe the same representative graph."""
+    from openultrasast.cpg.backend import extract_payload
+    from openultrasast.cpg.census import CENSUS_CONTRACT_VERSION
+
+    source = tmp_path / "sample.php"
+    source.write_text("<?php\nfunction handler($x) { return strlen($x); }\n")
+    input_bytes = len(source.read_bytes())
+    print(f"input_bytes={input_bytes}")
+    assert input_bytes > 0
+
+    frontend = __import__("shutil").which("php2cpg")
+    if frontend is None:
+        pytest.skip("php2cpg is not installed")
+    cpg = tmp_path / "cpg.bin"
+    built = subprocess.run([frontend, str(tmp_path), "-o", str(cpg)], capture_output=True, text=True, timeout=600, check=False)
+    if not cpg.is_file():
+        pytest.skip(f"could not build a sample cpg: {(built.stderr or '')[-200:]}")
+
+    payloads: dict[str, dict[str, object]] = {}
+    for name in ("overlay", "census"):
+        command = [_joern() or "joern", "--script", str((QUERIES / f"{name}.sc").resolve()), "--param", f"cpgFile={cpg}"]
+        done = subprocess.run(command, capture_output=True, text=True, timeout=900, check=False, cwd=str(tmp_path))
+        assert done.returncode == 0, f"{name}.sc did not run: {(done.stderr or done.stdout or '')[-500:]}"
+        payload = extract_payload(done.stdout or "")
+        assert isinstance(payload, dict), f"{name}.sc produced no census object"
+        payloads[name] = payload
+
+    assert payloads["overlay"]["contract_version"] == CENSUS_CONTRACT_VERSION
+    assert {field: payloads["overlay"][field] for field in _REFERENCE_CENSUS_FIELDS} == payloads["census"]
 
 
 @pytest.mark.skipif(_joern() is None, reason="joern is not installed on this machine")
