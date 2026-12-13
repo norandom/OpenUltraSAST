@@ -85,7 +85,7 @@ while True: time.sleep(1)
                     os.kill(pid, 9)
 
 
-@pytest.mark.parametrize("hang_stage", ["probe", "frontend", "overlay", "census", "taint"])
+@pytest.mark.parametrize("hang_stage", ["probe", "frontend", "overlay", "taint"])
 def test_real_hanging_engine_stages_share_deadline_and_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hang_stage: str) -> None:
     from openultrasast.cpg import backend as module
 
@@ -121,7 +121,10 @@ if stage=='overlay':
     saved.parent.mkdir(parents=True)
     saved.write_bytes(b'controlled graph with overlays')
 print({BEGIN!r})
-print(json.dumps({{'files':'1','methods':'1','calls':'1','overlays':'dataflowOss'}} if stage!='taint' else {{'r':[]}}))
+print(json.dumps({{
+    'contract_version':'1','files':'1','methods':'1','calls':'1',
+    'file_names':['api.php'],'overlays':'dataflowOss','maxHeapMB':'2048'
+}} if stage!='taint' else {{'r':[]}}))
 print({END!r})
 """)
     launcher.chmod(0o700)

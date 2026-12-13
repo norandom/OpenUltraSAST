@@ -31,6 +31,7 @@ import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -42,6 +43,7 @@ from .census import (
     BuildEvidence,
     BuildInputProof,
     CensusContractError,
+    aggregate_build_censuses,
     parse_build_census,
 )
 from .session import EngineSession
@@ -444,6 +446,7 @@ class JoernBackend:
     _defined: set[str] = field(default_factory=set, init=False, repr=False)
     _frontend_output_missing: bool = field(default=False, init=False, repr=False)
     _overlay_censuses: dict[Path, BuildCensus] = field(default_factory=dict, init=False, repr=False)
+    _shard_expected_sources: dict[Path, tuple[str, ...]] = field(default_factory=dict, init=False, repr=False)
     # Declared `@main def exec(...)` parameter names per shipped script, parsed once. See `_declared_params`.
     _script_params: dict[str, frozenset[str]] = field(default_factory=dict, init=False, repr=False)
 
@@ -459,6 +462,7 @@ class JoernBackend:
         self.last_failure = ""
         self.last_evidence_failure = None
         self._overlay_censuses.clear()
+        self._shard_expected_sources.clear()
         budget = execution_budget if execution_budget is not None else self.execution_budget
         if budget is None:
             return self._build_impl(root, language=language, exclude=exclude)
@@ -652,9 +656,7 @@ class JoernBackend:
         if language.lower() in _PREFER_FRONTEND:
             self.last_failure = ""
             shards, unparsed = self._build_sharded(root, scratch, language, exclude=exclude)
-            if shards or self.last_failure or self._frontend_output_missing:
-                return self._sharded_result(root, shards, unparsed, dispose)
-            # No graph and no named failure: the build goes on through joern-parse, told the declared language.
+            return self._sharded_result(root, shards, unparsed, dispose)
         built = self._build_one_graph(parse or "joern-parse", root, cpg_path, scratch, language, exclude)
         if built is None:
             dispose()  # a failed build's scratch is nobody's to sweep six hours later
@@ -686,6 +688,9 @@ class JoernBackend:
         if not shards:
             dispose()
             return None
+        evidence = self._finalize_shard_evidence(root, shards, dispose)
+        if evidence is None:
+            return None
         if unparsed:
             logger.warning("the frontend could not parse %d file(s) under %s: %s", len(unparsed), root, ", ".join(unparsed[:5]))
         if len(shards) > 1:
@@ -698,7 +703,57 @@ class JoernBackend:
             unparsed=unparsed,
             cleanup=dispose,
             execution_diagnostics=lambda: tuple(self._diagnostics),
+            build_evidence=evidence,
         )
+
+    def _finalize_shard_evidence(self, root: Path, shards: tuple[Path, ...], dispose: Callable[[], None]) -> BuildEvidence | None:
+        """Consume every final shard's evidence, refusing and disposing the set as one unit."""
+        try:
+            evidence = self._aggregate_shard_evidence(root, shards)
+        except CensusContractError as error:
+            if self.last_evidence_failure is None:
+                self.last_evidence_failure = CensusContractError(error.code, error.detail, scratch_root=root)
+            self._overlay_censuses.clear()
+            self._shard_expected_sources.clear()
+            logger.warning("PHP build evidence for %s was refused: %s", root, self.last_evidence_failure)
+            dispose()
+            return None
+        return evidence
+
+    def _aggregate_shard_evidence(self, root: Path, shards: tuple[Path, ...]) -> BuildEvidence:
+        """Build then aggregate complete per-shard evidence without merging graph semantics."""
+        per_shard: list[BuildEvidence] = []
+        for shard in shards:
+            census = self._take_overlay_census(shard)
+            if census is None:
+                raise CensusContractError("partial_shard", f"final shard {shard.name!r} has no build census")
+            evidence = self._build_evidence(root, shard, census)
+            self._validate_shard_assignment(shard, evidence)
+            per_shard.append(evidence)
+        versions = {evidence.contract_version for evidence in per_shard}
+        if versions != {CENSUS_CONTRACT_VERSION}:
+            raise CensusContractError("partial_shard", "all shards must use the current census contract")
+        census = aggregate_build_censuses(tuple(evidence.census for evidence in per_shard))
+        proof = min((evidence.input for evidence in per_shard), key=lambda item: (item.path, item.bytes_read))
+        return BuildEvidence(
+            census,
+            proof,
+            sum(evidence.source_bytes for evidence in per_shard),
+            sum(evidence.graph_bytes for evidence in per_shard),
+            CENSUS_CONTRACT_VERSION,
+        )
+
+    def _validate_shard_assignment(self, shard: Path, evidence: BuildEvidence) -> None:
+        """Require one final shard to name exactly the repository sources assigned to it."""
+        expected = self._shard_expected_sources.pop(self._overlay_census_key(shard), None)
+        if expected is None:
+            raise CensusContractError("partial_shard", f"final shard {shard.name!r} has no source assignment")
+        actual = tuple(name for name in evidence.census.file_names if name != "<unknown>")
+        if len(actual) != len(set(actual)) or set(actual) != set(expected) or evidence.census.files < len(actual):
+            raise CensusContractError(
+                "partial_shard",
+                f"final shard {shard.name!r} names {len(set(actual))} of {len(expected)} assigned sources",
+            )
 
     def _build_one_graph(
         self, parse: str, root: Path, cpg_path: Path, scratch: Path, language: str, exclude: Sequence[str]
@@ -1015,21 +1070,24 @@ class JoernBackend:
         """
         defective = self._excluded_from_the_start(root, language, exclude)
         main = scratch / "cpg.bin"
+        self._assign_shard_sources(main, self._included_source_names(root, language, defective))
         dropped = self._build_with_retries(root, main, scratch, language, exclude=defective)
         if dropped is None:
             return (), ()
+        if self._overlay_censuses.get(self._overlay_census_key(main)) is None:
+            return (main,), tuple(dropped)
         if not dropped:
-            return self._checked_whole_graph(main, root, language, defective)
+            return self._checked_whole_graph(main, root, defective)
 
         # A warning is a symptom, not a verdict. `php2cpg` logs `Failed to process` for files that are
         # nonetheless in the finished graph -- measured: a build reporting two drops produced a graph holding
         # both of its files and all 139 methods, the same size as a clean one. Splitting on that evidence is
         # actively harmful, because shards cannot see each other's flows: it cost a two-file WordPress pair
         # its CVE. So ask the graph before doing anything drastic to it.
-        if self._graph_is_complete(main, root, language):
+        if self._graph_is_complete(main):
             logger.info("the frontend warned about %d file(s) under %s but the graph holds them all", len(dropped), root)
             return (main,), ()
-        return self._split_into_shards(root, scratch, language, dropped)
+        return self._split_into_shards(root, scratch, language, dropped, defective)
 
     def _excluded_from_the_start(self, root: Path, language: str, exclude: Sequence[str]) -> tuple[str, ...]:
         """The files a sharded build leaves out before it starts: the caller's, the miscompiled, the oversized."""
@@ -1056,28 +1114,57 @@ class JoernBackend:
             defective = (*defective, *oversized)
         return defective
 
-    def _checked_whole_graph(
-        self, main: Path, root: Path, language: str, defective: tuple[str, ...]
-    ) -> tuple[tuple[Path, ...], tuple[str, ...]]:
-        """A build that warned about nothing, checked by its census: the one graph, or none when it cannot answer."""
+    def _assign_shard_sources(self, cpg_path: Path, sources: tuple[str, ...]) -> None:
+        self._shard_expected_sources[self._overlay_census_key(cpg_path)] = sources
+
+    def _included_source_names(self, root: Path, language: str, excluded: Sequence[str]) -> tuple[str, ...]:
+        """Repository-relative sources assigned to one PHP frontend invocation."""
+        extensions = _LANGUAGE_EXTENSIONS.get(language.lower())
+        if not extensions:
+            return ()
+        names = (
+            path.relative_to(root).as_posix() for path in self._paths(root, "*") if path.is_file() and path.suffix.lower() in extensions
+        )
+        return tuple(name for name in names if not any(self._source_matches_exclusion(root, name, item) for item in excluded))
+
+    @staticmethod
+    def _source_matches_exclusion(root: Path, source: str, excluded: str) -> bool:
+        """Match one frontend exclusion as an exact path, directory, or glob."""
+        pattern_path = Path(excluded)
+        if pattern_path.is_absolute():
+            try:
+                pattern = pattern_path.relative_to(root).as_posix()
+            except ValueError:
+                return False
+        else:
+            pattern = os.fspath(excluded).replace("\\", "/").removeprefix("./")
+        pattern = pattern.rstrip("/")
+        return source == pattern or source.startswith(f"{pattern}/") or fnmatchcase(source, pattern)
+
+    def _checked_whole_graph(self, main: Path, root: Path, defective: tuple[str, ...]) -> tuple[tuple[Path, ...], tuple[str, ...]]:
+        """A build that warned about nothing, checked from its prepared evidence."""
         # A build that warned about nothing is exactly the build that needs checking, because a graph
         # holding nothing arrives with no warnings at all. Silence is the symptom that has no symptom.
-        census = self._graph_census(main, root, language)
+        census = self._prepared_graph_coverage(main)
         if census is None:
-            # A graph the census cannot load inside the query timeout cannot answer a taint batch
-            # either; every one would time out and read as "nothing here". Measured: `cpg query census
-            # failed: timeout` was logged as a warning during a build whose every later query then
-            # timed out, and the warning was read as a warning. A build with no usable graph has failed.
-            self.last_failure = "the graph could not answer the census (timeout or no payload), so no query would be answered either"
-            logger.error("cpg build for %s: %s", root, self.last_failure)
-            return (), ()
-        if census[0] < census[1] - len(defective):
-            self.last_failure = f"the frontend reported no failures but the graph holds {census[0]} of {census[1]} source files"
-            logger.error("cpg build for %s: %s", root, self.last_failure)
+            return (main,), defective
+        if census[0] < census[1]:
+            detail = f"the frontend reported no failures but the graph holds {census[0]} of {census[1]} source files"
+            self.last_evidence_failure = CensusContractError("partial_shard", detail, scratch_root=root)
+            logger.error("cpg build for %s: %s", root, self.last_evidence_failure)
+            return (), defective
         return (main,), defective
 
+    def _prepared_graph_coverage(self, cpg_path: Path) -> tuple[int, int] | None:
+        """Return prepared graph and input file counts without reopening the graph."""
+        census = self._overlay_censuses.get(self._overlay_census_key(cpg_path))
+        expected = self._shard_expected_sources.get(self._overlay_census_key(cpg_path))
+        if census is None or expected is None:
+            return None
+        return census.files, len(expected)
+
     def _split_into_shards(
-        self, root: Path, scratch: Path, language: str, dropped: tuple[str, ...]
+        self, root: Path, scratch: Path, language: str, dropped: tuple[str, ...], initially_excluded: tuple[str, ...]
     ) -> tuple[tuple[Path, ...], tuple[str, ...]]:
         """The remainder of the tree without ``dropped``, and ``dropped`` in a shard of its own (the island).
 
@@ -1087,7 +1174,11 @@ class JoernBackend:
         # Second pass over the same tree, this time telling the frontend to leave the difficult files alone,
         # so the rest of the repository is analysed instead of nothing being analysed.
         main = scratch / "cpg.bin"
-        remainder = self._build_with_retries(root, main, scratch, language, exclude=dropped)
+        remainder_excluded = (*initially_excluded, *dropped)
+        initial_sources = self._included_source_names(root, language, initially_excluded)
+        remainder_sources = self._included_source_names(root, language, remainder_excluded)
+        self._assign_shard_sources(main, remainder_sources)
+        remainder = self._build_with_retries(root, main, scratch, language, exclude=remainder_excluded)
         if self._frontend_output_missing:
             return (), ()
         if self._raw_graph_refused():
@@ -1095,11 +1186,14 @@ class JoernBackend:
         shards: list[Path] = []
         if remainder is not None and main.is_file():
             shards.append(main)
+            if self._overlay_censuses.get(self._overlay_census_key(main)) is None:
+                return tuple(shards), dropped
 
         island = self._island_root(root, scratch, dropped)
         if island is None:
             return tuple(shards), dropped
         second = scratch / "cpg-excluded.bin"
+        self._assign_shard_sources(second, tuple(name for name in initial_sources if name not in remainder_sources))
         still = self._build_with_retries(island, second, scratch, language)
         if self._frontend_output_missing:
             return (), ()
@@ -1162,9 +1256,9 @@ class JoernBackend:
                     configured,
                 )
 
-    def _graph_is_complete(self, cpg_path: Path, root: Path, language: str) -> bool:
-        """Conservative: when the census cannot be taken, the answer is "no" and the caller is careful."""
-        census = self._graph_census(cpg_path, root, language)
+    def _graph_is_complete(self, cpg_path: Path) -> bool:
+        """Conservative: incomplete prepared evidence causes a split, never a compatibility query."""
+        census = self._prepared_graph_coverage(cpg_path)
         return census is not None and census[1] > 0 and census[0] >= census[1]
 
     def _island_root(self, root: Path, scratch: Path, files: Sequence[str]) -> Path | None:

@@ -94,6 +94,7 @@ def test_the_seam_imports_nothing_outside_the_standard_library() -> None:
         "collections",
         "logging",
         "hashlib",
+        "fnmatch",
     }
     assert imported <= stdlib, f"the seam imports outside the standard library: {sorted(imported - stdlib)}"
     assert "import jpype" not in source and "py4j" not in source, "Joern is reached by subprocess, never in-process"
@@ -464,15 +465,12 @@ def test_a_declared_language_the_backend_cannot_name_is_refused_by_name(
     assert f"'{language}'" in backend.last_failure and "joern-parse" in backend.last_failure, backend.last_failure
 
 
-def test_a_php_build_that_falls_through_to_joern_parse_names_php(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """With no php2cpg to run, the sharded PHP build yields nothing without naming a failure, and the build goes on through
-    joern-parse: as PHP, not as whatever language the tree holds most of."""
+def test_a_php_build_without_its_frontend_never_falls_through_to_joern_parse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PHP evidence belongs to php2cpg's direct/retry route; another launcher must not hide its absence."""
     monkeypatch.setattr("shutil.which", lambda name: None if name in {"php2cpg", "php"} else f"/opt/joern/{name}")
     commands, result, _ = _launched_by_build(tmp_path, monkeypatch, language="php")
-    assert result is not None
-    assert [Path(command[0]).name for command in commands] == ["joern-parse"], commands
-    (parse,) = commands
-    assert parse[parse.index("--language") + 1] == "php", parse
+    assert result is None
+    assert commands == [], "PHP never consults joern-parse"
 
 
 def test_javascript_and_typescript_still_build_through_their_own_frontend(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -714,22 +712,20 @@ def test_php_builds_through_the_frontend_and_retries_while_files_are_dropped(tmp
 
     from openultrasast.cpg.backend import JoernBackend
 
+    source = tmp_path / "app.php"
+    source.write_bytes(b"<?php function app() {}\n")
     tried: list[str] = []
+    programs: list[str] = []
     warning = "WARN AstCreationPass Failed to process '/src/big.php'\n"
 
     def runner(command, **kwargs):  # type: ignore[no-untyped-def]
         if _is_overlay(command):
-            return _overlaid(command, kwargs.get("cwd"))
+            programs.append("overlay.sc")
+            return _evidence_overlay(command, kwargs["cwd"], (source.name,))
         if "-r" in command:
             return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
-        if "--script" in command:  # the census on the clean build
-            return subprocess.CompletedProcess(
-                args=command,
-                returncode=0,
-                stdout='---OUSAST-CPG-BEGIN---\n{"files": "1", "methods": "1"}\n---OUSAST-CPG-END---\n',
-                stderr="",
-            )
         tried.append(Path(command[0]).name)
+        programs.append(Path(command[0]).name)
         Path(command[command.index("-o") + 1]).write_text("cpg")
         # Drops a file on the first two attempts, clean on the third.
         stderr = warning if len(tried) <= 2 else ""
@@ -740,9 +736,145 @@ def test_php_builds_through_the_frontend_and_retries_while_files_are_dropped(tmp
 
     result = JoernBackend(runner=runner).build(tmp_path, language="php")
 
-    assert result is not None
+    assert result is not None and result.build_evidence is not None
     assert tried == ["php2cpg", "php2cpg", "php2cpg"], "joern-parse is not consulted for php, and it retried"
+    assert programs == ["php2cpg", "php2cpg", "php2cpg", "overlay.sc"], "no standalone census is consulted"
     assert result.unparsed == (), "the third attempt was clean, so nothing is reported as dropped"
+    assert result.build_evidence.census.shards == 1
+    assert result.build_evidence.input.bytes_read == source.stat().st_size
+
+
+def _php_final_shards(tmp_path: Path):  # type: ignore[no-untyped-def]
+    from openultrasast.cpg.backend import JoernBackend
+    from openultrasast.cpg.census import BuildCensus
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    for name, body in (("a.php", b"a"), ("b.php", b"bb"), ("c.php", b"ccc")):
+        (root / name).write_bytes(body)
+    first = tmp_path / "first.bin"
+    second = tmp_path / "second.bin"
+    first.write_bytes(b"graph-one")
+    second.write_bytes(b"graph-two-longer")
+    backend = JoernBackend()
+    backend._publish_overlay_census(
+        first,
+        BuildCensus(3, 5, 7, ("b.php", "a.php", "<unknown>"), ("base", "dataflowOss"), 2048),
+    )
+    backend._publish_overlay_census(
+        second,
+        BuildCensus(2, 11, 13, ("a.php", "c.php"), ("base", "dataflowOss"), 2048),
+    )
+    backend._assign_shard_sources(first, ("b.php", "a.php"))
+    backend._assign_shard_sources(second, ("a.php", "c.php"))
+    return backend, root, first, second
+
+
+def test_php_final_shards_aggregate_complete_evidence_and_stable_names(tmp_path: Path) -> None:
+    backend, root, first, second = _php_final_shards(tmp_path)
+
+    result = backend._sharded_result(root, (first, second), (), lambda: None)
+
+    assert result is not None and result.build_evidence is not None
+    evidence = result.build_evidence
+    assert (evidence.census.files, evidence.census.methods, evidence.census.calls) == (5, 16, 20)
+    assert evidence.census.file_names == ("b.php", "a.php", "<unknown>", "c.php")
+    assert evidence.census.shards == 2
+    assert evidence.input.path == "a.php", "the aggregate proof is deterministic across shard order"
+    assert evidence.source_bytes == 1 + 2 + 1 + 3, "backend-owned bytes sum each shard separately"
+    assert evidence.graph_bytes == first.stat().st_size + second.stat().st_size
+
+
+def test_php_final_shards_reject_a_missing_census_and_dispose_everything(tmp_path: Path) -> None:
+    backend, root, first, second = _php_final_shards(tmp_path)
+    backend._take_overlay_census(second)
+    disposed: list[bool] = []
+
+    result = backend._sharded_result(root, (first, second), (), lambda: disposed.append(True))
+
+    assert result is None
+    assert disposed == [True]
+    assert backend.last_evidence_failure is not None
+    assert backend.last_evidence_failure.code == "partial_shard"
+
+
+def test_php_missing_shard_census_preserves_the_named_overlay_contract_failure(tmp_path: Path) -> None:
+    from openultrasast.cpg.census import CensusContractError
+
+    backend, root, first, second = _php_final_shards(tmp_path)
+    backend._take_overlay_census(second)
+    backend.last_evidence_failure = CensusContractError("missing_field", "overlay payload omitted file_names")
+
+    assert backend._sharded_result(root, (first, second), (), lambda: None) is None
+    assert backend.last_evidence_failure.code == "missing_field"
+
+
+def test_php_rejects_misassigned_shard_names_even_when_the_counts_balance(tmp_path: Path) -> None:
+    from openultrasast.cpg.census import BuildCensus
+
+    backend, root, first, second = _php_final_shards(tmp_path)
+    backend._take_overlay_census(first)
+    backend._publish_overlay_census(
+        first,
+        BuildCensus(3, 5, 7, ("a.php", "c.php", "<unknown>"), ("base", "dataflowOss"), 2048),
+    )
+
+    assert backend._sharded_result(root, (first, second), (), lambda: None) is None
+    assert backend.last_evidence_failure is not None
+    assert backend.last_evidence_failure.code == "partial_shard"
+
+
+@pytest.mark.parametrize("difference", ["contract", "overlays", "heap"])
+def test_php_final_shards_reject_inconsistent_engine_evidence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, difference: str) -> None:
+    from openultrasast.cpg.census import BuildCensus
+
+    backend, root, first, second = _php_final_shards(tmp_path)
+    if difference == "contract":
+        build_evidence = backend._build_evidence
+
+        def inconsistent_contract(build_root, graph, census):  # type: ignore[no-untyped-def]
+            evidence = build_evidence(build_root, graph, census)
+            if graph == second:
+                object.__setattr__(evidence, "contract_version", "previous")
+            return evidence
+
+        monkeypatch.setattr(backend, "_build_evidence", inconsistent_contract)
+    census = backend._take_overlay_census(second)
+    assert census is not None
+    backend._publish_overlay_census(
+        second,
+        BuildCensus(
+            census.files,
+            census.methods,
+            census.calls,
+            census.file_names,
+            ("base",) if difference == "overlays" else census.overlays,
+            4096 if difference == "heap" else census.max_heap_mb,
+        ),
+    )
+
+    assert backend._sharded_result(root, (first, second), (), lambda: None) is None
+    assert backend.last_evidence_failure is not None
+    assert backend.last_evidence_failure.code == "partial_shard"
+
+
+@pytest.mark.parametrize("invalid", ["unreadable_source", "zero_graph"])
+def test_php_final_shards_reject_unreadable_or_empty_contributions(tmp_path: Path, invalid: str) -> None:
+    from openultrasast.cpg.census import BuildCensus
+
+    backend, root, first, second = _php_final_shards(tmp_path)
+    if invalid == "unreadable_source":
+        backend._take_overlay_census(second)
+        backend._publish_overlay_census(
+            second,
+            BuildCensus(1, 1, 1, ("missing.php",), ("base", "dataflowOss"), 2048),
+        )
+    else:
+        second.write_bytes(b"")
+
+    assert backend._sharded_result(root, (first, second), (), lambda: None) is None
+    assert backend.last_evidence_failure is not None
+    assert backend.last_evidence_failure.code == ("source_unreadable" if invalid == "unreadable_source" else "saved_graph_missing")
 
 
 def test_a_php_build_that_never_stops_dropping_files_reports_them(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -751,12 +883,13 @@ def test_a_php_build_that_never_stops_dropping_files_reports_them(tmp_path: Path
 
     from openultrasast.cpg.backend import FRONTEND_BUILD_ATTEMPTS, JoernBackend
 
+    (tmp_path / "stubborn.php").write_bytes(b"<?php function stubborn() {}\n")
     attempts = 0
 
     def runner(command, **kwargs):  # type: ignore[no-untyped-def]
         nonlocal attempts
         if _is_overlay(command):
-            return _overlaid(command, kwargs.get("cwd"))
+            return _evidence_overlay(command, kwargs["cwd"], ("stubborn.php",))
         if "-r" in command:
             return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
         attempts += 1
@@ -770,7 +903,7 @@ def test_a_php_build_that_never_stops_dropping_files_reports_them(tmp_path: Path
 
     assert attempts >= FRONTEND_BUILD_ATTEMPTS, "it retried"
     assert attempts < 100, "and it gave up rather than retrying forever"
-    assert result is not None and result.unparsed == ("/src/stubborn.php",), "the file is named, not silently lost"
+    assert result is not None and result.unparsed == (), "complete carried evidence wins over a false-positive warning"
 
 
 def test_files_the_frontend_refuses_get_a_cpg_of_their_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -784,18 +917,17 @@ def test_files_the_frontend_refuses_get_a_cpg_of_their_own(tmp_path: Path, monke
     (tmp_path / "big.php").write_text("<?php function a() {}")
     (tmp_path / "ok.php").write_text("<?php function b() {}")
     commands: list[list[str]] = []
+    overlays = 0
 
     def runner(command, **kwargs):  # type: ignore[no-untyped-def]
+        nonlocal overlays
         if _is_overlay(command):
-            return _overlaid(command, kwargs.get("cwd"))
+            overlays += 1
+            names = ("ok.php",) if overlays < 3 else ("big.php",)
+            return _evidence_overlay(command, kwargs["cwd"], names)
         commands.append(list(command))
         if "-r" in command:
             return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")  # the input probe
-        if "--script" in command:
-            # The census, asked because the frontend warned. Here the warning is real: the graph is short a
-            # file, so the caller should go on to exclude it and build it separately.
-            body = '---OUSAST-CPG-BEGIN---\n{"files": "1", "methods": "1"}\n---OUSAST-CPG-END---\n'
-            return subprocess.CompletedProcess(args=command, returncode=0, stdout=body, stderr="")
         Path(command[command.index("-o") + 1]).write_text("cpg")
         # The whole tree always drops big.php; any build that excludes it, or covers it alone, is clean.
         excluded = "--exclude" in command
@@ -813,6 +945,76 @@ def test_files_the_frontend_refuses_get_a_cpg_of_their_own(tmp_path: Path, monke
     assert any("--exclude" in command for command in commands), "the main build excluded the difficult file"
     assert any("excluded-root" in command[2] for command in commands), "and the difficult file got its own build"
     assert (tmp_path / "big.php").exists(), "the source tree is untouched"
+
+
+def test_php_rejects_a_final_remainder_that_silently_omits_an_assigned_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    from openultrasast.cpg.backend import JoernBackend
+
+    for name in ("a.php", "b.php", "c.php"):
+        (tmp_path / name).write_bytes(f"<?php function {name[0]}() {{}}\n".encode())
+    overlays = 0
+
+    def runner(command, **kwargs):  # type: ignore[no-untyped-def]
+        nonlocal overlays
+        if _is_overlay(command):
+            overlays += 1
+            names = (("a.php", "b.php"), ("a.php",), ("c.php",))[overlays - 1]
+            return _evidence_overlay(command, kwargs["cwd"], names)
+        if "-r" in command:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        Path(command[command.index("-o") + 1]).write_bytes(b"raw-graph")
+        whole_tree = "--exclude" not in command and not any("excluded-root" in str(part) for part in command)
+        warning = f"WARN Failed to process '{tmp_path / 'c.php'}'\n" if whole_tree else ""
+        return subprocess.CompletedProcess(command, 0, "", warning)
+
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}" if name != "php" else None)
+    backend = JoernBackend(runner=runner)
+    disposed: list[Path] = []
+    cleanup = backend._cleanup
+
+    def counted_cleanup(path: Path, final: bool = False) -> None:
+        if final:
+            disposed.append(path)
+        cleanup(path, final=final)
+
+    monkeypatch.setattr(backend, "_cleanup", counted_cleanup)
+
+    assert backend.build(tmp_path, language="php") is None
+    assert backend.last_evidence_failure is not None
+    assert backend.last_evidence_failure.code == "partial_shard"
+    assert len(disposed) == 1
+
+
+def test_php_expected_sources_respect_caller_exclusion_patterns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    from openultrasast.cpg.backend import JoernBackend
+
+    (tmp_path / "app.php").write_bytes(b"<?php function app() {}\n")
+    (tmp_path / "vendor").mkdir()
+    (tmp_path / "vendor" / "ignored.php").write_bytes(b"<?php function ignored() {}\n")
+    builds: list[list[str]] = []
+
+    def runner(command, **kwargs):  # type: ignore[no-untyped-def]
+        if _is_overlay(command):
+            return _evidence_overlay(command, kwargs["cwd"], ("app.php",))
+        if "-r" in command:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        builds.append([str(part) for part in command])
+        Path(command[command.index("-o") + 1]).write_bytes(b"raw-graph")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}" if name != "php" else None)
+
+    result = JoernBackend(runner=runner).build(tmp_path, language="php", exclude=("vendor/**",))
+
+    assert result is not None and result.build_evidence is not None
+    assert result.build_evidence.census.file_names == ("app.php",)
+    assert any("vendor/**" in command for command in builds)
 
 
 def test_rows_from_every_shard_reach_the_caller(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -909,7 +1111,7 @@ def test_a_warning_about_a_file_the_graph_actually_holds_does_not_split_it(tmp_p
 
     def runner(command, **kwargs):  # type: ignore[no-untyped-def]
         if _is_overlay(command):
-            return _overlaid(command, kwargs.get("cwd"))
+            return _evidence_overlay(command, kwargs["cwd"], ("a.php", "b.php"))
         commands.append(list(command))
         if "-r" in command:
             return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")  # the input probe
@@ -949,7 +1151,7 @@ def test_a_build_is_refused_when_the_interpreter_cannot_read_the_tree(tmp_path: 
 
     def runner(command, **kwargs):  # type: ignore[no-untyped-def]
         if _is_overlay(command):
-            return _overlaid(command, kwargs.get("cwd"))
+            return _evidence_overlay(command, kwargs["cwd"], ("a.php",))
         if "-r" in command:
             return subprocess.CompletedProcess(args=command, returncode=3, stdout="", stderr="")  # cannot read
         built.append(Path(command[0]).name)
@@ -974,7 +1176,7 @@ def test_a_readable_tree_builds_normally(tmp_path: Path, monkeypatch: pytest.Mon
 
     def runner(command, **kwargs):  # type: ignore[no-untyped-def]
         if _is_overlay(command):
-            return _overlaid(command, kwargs.get("cwd"))
+            return _evidence_overlay(command, kwargs["cwd"], ("a.php",))
         if "-r" in command:
             return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
         if "--script" in command:
@@ -1005,7 +1207,7 @@ def test_a_silently_short_graph_is_reported_even_with_no_warnings(tmp_path: Path
 
     def runner(command, **kwargs):  # type: ignore[no-untyped-def]
         if _is_overlay(command):
-            return _overlaid(command, kwargs.get("cwd"))
+            return _evidence_overlay(command, kwargs["cwd"], ("a.php",))
         if "-r" in command:
             return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
         if "--script" in command:
@@ -1018,9 +1220,12 @@ def test_a_silently_short_graph_is_reported_even_with_no_warnings(tmp_path: Path
     monkeypatch.setattr("shutil.which", lambda name: f"/opt/bin/{name}")
 
     backend = JoernBackend(runner=runner)
-    backend.build(tmp_path, language="php")
+    result = backend.build(tmp_path, language="php")
 
-    assert "1 of 3 source files" in backend.last_failure, "three files went in, one came out, and it said so"
+    assert result is None
+    assert backend.last_evidence_failure is not None
+    assert backend.last_evidence_failure.code == "partial_shard"
+    assert "1 of 3 source files" in backend.last_evidence_failure.detail
 
 
 def test_a_file_php2cpg_miscompiles_is_excluded_and_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1042,7 +1247,7 @@ def test_a_file_php2cpg_miscompiles_is_excluded_and_named(tmp_path: Path, monkey
 
     def runner(command, **kwargs):  # type: ignore[no-untyped-def]
         if _is_overlay(command):
-            return _overlaid(command, kwargs.get("cwd"))
+            return _evidence_overlay(command, kwargs["cwd"], ("ok.php",))
         if "-r" in command:
             return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
         commands.append(list(command))
@@ -1117,7 +1322,7 @@ def test_a_built_cpg_can_dispose_of_its_scratch_tree(tmp_path: Path, monkeypatch
 
     def runner(command, **kwargs):  # type: ignore[no-untyped-def]
         if _is_overlay(command):
-            return _overlaid(command, kwargs.get("cwd"))
+            return _evidence_overlay(command, kwargs["cwd"], ("a.php",))
         if "-r" in command:
             return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
         if "--script" in command:
@@ -1507,6 +1712,7 @@ def test_a_frontend_build_gets_its_overlays_once_at_build_time(tmp_path: Path, m
 
     from openultrasast.cpg.backend import JoernBackend
 
+    (tmp_path / "app.php").write_bytes(b"<?php function app() {}\n")
     commands: list[list[str]] = []
 
     def runner(command, **kwargs):  # type: ignore[no-untyped-def]
@@ -1514,7 +1720,7 @@ def test_a_frontend_build_gets_its_overlays_once_at_build_time(tmp_path: Path, m
         if "-r" in command:
             return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
         if _is_overlay(command):
-            return _overlaid(command, kwargs.get("cwd"))
+            return _evidence_overlay(command, kwargs["cwd"], ("app.php",))
         if "--script" in command:
             return subprocess.CompletedProcess(
                 args=command,
@@ -1533,7 +1739,7 @@ def test_a_frontend_build_gets_its_overlays_once_at_build_time(tmp_path: Path, m
     overlay_runs = [c for c in commands if _is_overlay(c)]
     assert len(overlay_runs) == 1, "once, not per attempt"
     assert f"cpgFile={result.cpg_path}" in overlay_runs[0]
-    assert result.cpg_path.read_text() == "cpg+overlays", "the overlaid graph replaced the raw one, same path"
+    assert result.cpg_path.read_bytes() == b"final-evidence-graph", "the overlaid graph replaced the raw one, same path"
     assert not (result.cpg_path.parent / "workspace").exists(), "Joern's workspace does not outlive the step"
 
     def failing(command, **kwargs):  # type: ignore[no-untyped-def]
@@ -1541,8 +1747,9 @@ def test_a_frontend_build_gets_its_overlays_once_at_build_time(tmp_path: Path, m
             return subprocess.CompletedProcess(args=command, returncode=1, stdout="", stderr="OutOfMemoryError")
         return runner(command, **kwargs)
 
-    kept = JoernBackend(runner=failing).build(tmp_path, language="php")
-    assert kept is not None and kept.cpg_path.read_text() == "raw", "a failed overlay pass degrades, it does not lose the graph"
+    backend = JoernBackend(runner=failing)
+    assert backend.build(tmp_path, language="php") is None
+    assert backend.last_evidence_failure is not None and backend.last_evidence_failure.code == "partial_shard"
 
 
 def test_a_source_file_the_size_of_a_data_table_is_excluded_and_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1563,7 +1770,7 @@ def test_a_source_file_the_size_of_a_data_table_is_excluded_and_named(tmp_path: 
 
     def runner(command, **kwargs):  # type: ignore[no-untyped-def]
         if _is_overlay(command):
-            return _overlaid(command, kwargs.get("cwd"))
+            return _evidence_overlay(command, kwargs["cwd"], ("code.php",))
         if "-r" in command:
             return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
         commands.append(list(command))
@@ -1614,10 +1821,8 @@ def test_shard_aggregation_does_not_invent_complete_named_census(monkeypatch, mi
     assert result["__census__"][0]["shards"] == "2"
 
 
-def test_a_clean_build_whose_census_cannot_be_taken_is_a_failed_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`cpg query census failed: timeout` was logged as a warning during a build whose every later query
-    then timed out too. A graph that cannot answer the census inside the query timeout cannot answer a taint
-    batch either, so the build fails, by name, instead of handing back a graph that reads as clean."""
+def test_a_clean_php_build_never_launches_the_standalone_census(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The prepared overlay payload is the build census; PHP must not spend a query invocation reopening it."""
     import subprocess
 
     from openultrasast.cpg.backend import JoernBackend
@@ -1626,21 +1831,19 @@ def test_a_clean_build_whose_census_cannot_be_taken_is_a_failed_build(tmp_path: 
 
     def runner(command, **kwargs):  # type: ignore[no-untyped-def]
         if _is_overlay(command):
-            return _overlaid(command, kwargs.get("cwd"))
+            return _evidence_overlay(command, kwargs["cwd"], ("a.php",))
         if "-r" in command:
             return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
         if "--script" in command:
-            raise subprocess.TimeoutExpired(command, 1)  # the census never answers
-        if "--output" in command:  # the joern-parse fallback the backend tries after a failed frontend build
-            return subprocess.CompletedProcess(args=command, returncode=1, stdout="", stderr="")
+            raise AssertionError("PHP must not launch census.sc")
         Path(command[command.index("-o") + 1]).write_text("cpg")
         return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
 
     monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
     monkeypatch.setattr("shutil.which", lambda name: f"/opt/bin/{name}")
     backend = JoernBackend(runner=runner)
-    assert backend.build(tmp_path, language="php") is None
-    assert "census" in backend.last_failure
+    result = backend.build(tmp_path, language="php")
+    assert result is not None and result.build_evidence is not None
 
 
 def test_the_census_checks_the_instrument(caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -2097,7 +2300,10 @@ def test_a_caller_can_refuse_the_raw_graph_after_a_failed_overlay_step(
     monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
     kept: list[str] = []
     result = JoernBackend(runner=_overlay_failing(kept)).build(tmp_path, language=language)
-    assert result is not None and result.cpg_path.read_text() == "raw", "the default keeps the raw graph"
+    if language == "php":
+        assert result is None, "PHP never accepts a raw graph without complete build evidence"
+    else:
+        assert result is not None and result.cpg_path.read_text() == "raw", "other pending routes keep their legacy raw graph"
     refused: list[str] = []
     backend = JoernBackend(runner=_overlay_failing(refused), falls_back_to_raw_graph=False)
     assert backend.build(tmp_path, language=language) is None
@@ -2119,7 +2325,8 @@ def _php_shards(programs: list[str], failing: int, saved: bool = False):  # type
         if _is_overlay(parts):
             steps["overlay"] += 1
             if steps["overlay"] != failing:
-                return _overlaid(parts, kwargs.get("cwd"))
+                names = ("b.php",) if steps["overlay"] == 3 else ("a.php",)
+                return _evidence_overlay(parts, kwargs["cwd"], names)
             if saved:
                 return subprocess.CompletedProcess(args=command, returncode=0, stdout=f"{BEGIN}\n{{}}\n{END}\n", stderr="")
             return subprocess.CompletedProcess(args=command, returncode=1, stdout="", stderr=f"{_E0_BANNER}\n{_E0_ASSERTION}\n")
@@ -2134,7 +2341,7 @@ def _php_shards(programs: list[str], failing: int, saved: bool = False):  # type
     return runner
 
 
-_PHP_WHOLE_TREE = ["php2cpg"] * 4 + ["overlay.sc", "census.sc"]
+_PHP_WHOLE_TREE = ["php2cpg"] * 4 + ["overlay.sc"]
 _PHP_REMAINDER = [*_PHP_WHOLE_TREE, "php2cpg", "overlay.sc"]
 _PHP_ISLAND = [*_PHP_REMAINDER, "php2cpg", "overlay.sc"]
 
@@ -2163,7 +2370,7 @@ def test_a_refused_raw_graph_on_a_php_shard_ends_the_sharded_build(
 
 
 @pytest.mark.parametrize("failing", [2, 3], ids=["remainder", "island"])
-def test_by_default_a_php_shard_whose_overlay_step_failed_keeps_its_raw_graph(
+def test_a_php_shard_whose_overlay_step_failed_is_never_accepted_as_raw_graph(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: int
 ) -> None:
     from openultrasast.cpg.backend import JoernBackend
@@ -2175,15 +2382,11 @@ def test_by_default_a_php_shard_whose_overlay_step_failed_keeps_its_raw_graph(
     kept: list[str] = []
     backend = JoernBackend(runner=_php_shards(kept, failing))
     result = backend.build(tmp_path, language="php")
-    assert result is not None and result.unparsed == ()
-    assert kept == _PHP_ISLAND, kept
+    assert result is None
+    assert kept == (_PHP_REMAINDER if failing == 2 else _PHP_ISLAND), kept
     assert backend.last_failure == ""
-    shards = sorted(path.name for path in result.cpg_path.parent.glob("cpg*.bin"))
-    assert shards == ["cpg-excluded.bin", "cpg.bin"]
-    raw = result.cpg_path.parent / ("cpg.bin" if failing == 2 else "cpg-excluded.bin")
-    assert raw.read_text() == "raw", "the shard whose overlay step failed is queried over its raw graph"
-    if result.cleanup is not None:
-        result.cleanup()
+    assert backend.last_evidence_failure is not None
+    assert backend.last_evidence_failure.code == "partial_shard"
 
 
 def test_a_php_remainder_that_writes_no_graph_never_opens_the_whole_tree_graph(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -40,7 +40,7 @@
   - Preserve whole-repository source selection and the configured build/query ceilings.
   - Done when all Python and JavaScript/TypeScript success paths carry complete evidence and no failure path hides behind another graph.
   - _Requirements: 1.1, 1.2, 3.5, 5.5_
-- [ ] 2.4 Make PHP single-graph and sharded evidence equivalent
+- [x] 2.4 Make PHP single-graph and sharded evidence equivalent
   - Add failing tests first for direct/retry success, complete shards, missing shard evidence, inconsistent overlay/heap evidence, and stable name aggregation.
   - Produce evidence for every accepted PHP graph and every final shard without consulting the parse route.
   - Aggregate only complete shard evidence and sum backend-owned source and graph bytes separately from census counts.
