@@ -36,7 +36,14 @@ from typing import Any, Protocol
 
 from ..model.contracts import ExecutionBudget
 from .artifact import GraphArtifact, GraphCensus, GraphIdentity
-from .census import BuildCensus, BuildEvidence, CensusContractError, parse_build_census
+from .census import (
+    CENSUS_CONTRACT_VERSION,
+    BuildCensus,
+    BuildEvidence,
+    BuildInputProof,
+    CensusContractError,
+    parse_build_census,
+)
 from .session import EngineSession
 
 logger = logging.getLogger(__name__)
@@ -65,6 +72,7 @@ CPG_HEAP_MB = 2048
 # Explicit opt-in for the transaction-owned engine session (M2). Unset means the disposable path.
 SESSION_ENV = "OUSAST_ENGINE_SESSION"
 HEAP_ENV = "OPENULTRASAST_CPG_HEAP_MB"
+_EVIDENCE_STREAM_BYTES = 1024 * 1024
 
 # `joern-parse` detects the language and then shells out to a frontend, and on a large tree it can fail where
 # the frontend alone succeeds -- measured on a 637-file WordPress plugin, where joern-parse threw after
@@ -654,6 +662,9 @@ class JoernBackend:
             return None
         if built:
             logger.warning("the frontend could not parse %d file(s) under %s: %s", len(built), root, ", ".join(built[:5]))
+        accepted, evidence = self._finalize_build_evidence(root, cpg_path, dispose)
+        if not accepted:
+            return None
         return CpgResult(
             cpg_path=cpg_path,
             run=lambda query, params: self.query(cpg_path, query, params),
@@ -662,6 +673,7 @@ class JoernBackend:
             unparsed=built,
             cleanup=dispose,
             execution_diagnostics=lambda: tuple(self._diagnostics),
+            build_evidence=evidence,
         )
 
     def _sharded_result(
@@ -731,6 +743,106 @@ class JoernBackend:
     def _take_overlay_census(self, cpg_path: Path) -> BuildCensus | None:
         """Consume exactly once the census published for this final installed graph."""
         return self._overlay_censuses.pop(self._overlay_census_key(cpg_path), None)
+
+    def _finalize_build_evidence(self, root: Path, cpg_path: Path, dispose: Callable[[], None]) -> tuple[bool, BuildEvidence | None]:
+        """Consume and bind evidence, disposing the graph when its published census is invalid."""
+        census = self._take_overlay_census(cpg_path)
+        if census is None:
+            return True, None
+        try:
+            return True, self._build_evidence(root, cpg_path, census)
+        except CensusContractError as error:
+            self.last_evidence_failure = CensusContractError(error.code, error.detail, scratch_root=root)
+            logger.warning("build evidence for %s was refused: %s", cpg_path, self.last_evidence_failure)
+            dispose()
+            return False, None
+
+    def _streamed_bytes(self, path: Path) -> int:
+        """Open ``path`` and count its bytes without retaining its contents."""
+        total = 0
+        with path.open("rb") as stream:
+            while chunk := stream.read(_EVIDENCE_STREAM_BYTES):
+                self._checkpoint()
+                total += len(chunk)
+        return total
+
+    def _evidence_source(self, root: Path, name: str) -> tuple[str, int]:
+        """Resolve one census name beneath ``root`` and prove that it opens."""
+        candidate = Path(name)
+        if not candidate.is_absolute():
+            candidate = root / candidate
+        try:
+            resolved = candidate.resolve(strict=True)
+        except (OSError, RuntimeError) as error:
+            raise CensusContractError(
+                "source_unreadable", f"census source {name!r} cannot be resolved: {error}", scratch_root=root
+            ) from None
+        try:
+            relative = resolved.relative_to(root)
+        except ValueError:
+            raise CensusContractError(
+                "source_path_escape", f"census source {name!r} resolves outside the build root", scratch_root=root
+            ) from None
+        if not resolved.is_file():
+            raise CensusContractError(
+                "source_unreadable", f"census source {relative.as_posix()!r} is not a regular file", scratch_root=root
+            )
+        try:
+            size = self._streamed_bytes(resolved)
+        except OSError as error:
+            raise CensusContractError(
+                "source_unreadable", f"census source {relative.as_posix()!r} cannot be read: {error}", scratch_root=root
+            ) from None
+        return relative.as_posix(), size
+
+    def _build_evidence(self, root: Path, cpg_path: Path, census: BuildCensus) -> BuildEvidence:
+        """Prove all named sources and the final installed graph for one native build."""
+        try:
+            resolved_root = root.resolve(strict=True)
+        except (OSError, RuntimeError) as error:
+            raise CensusContractError("source_unreadable", f"build root cannot be resolved: {error}", scratch_root=root) from None
+        if not resolved_root.is_dir():
+            raise CensusContractError("source_unreadable", "build root is not a directory", scratch_root=root)
+        if census.shards != 1:
+            raise CensusContractError("partial_shard", "single-graph evidence requires exactly one shard")
+
+        normalized: list[str] = []
+        sources: list[tuple[str, int]] = []
+        for name in census.file_names:
+            if name == "<unknown>":
+                normalized.append(name)
+                continue
+            source = self._evidence_source(resolved_root, name)
+            normalized.append(source[0])
+            sources.append(source)
+
+        proof_candidates = sorted(source for source in sources if source[1] > 0)
+        if not proof_candidates:
+            raise CensusContractError("invalid_value", "census has no nonempty real source")
+        try:
+            graph_bytes = self._streamed_bytes(cpg_path)
+        except OSError as error:
+            raise CensusContractError("saved_graph_missing", f"final graph cannot be read: {error}", scratch_root=cpg_path.parent) from None
+        if graph_bytes <= 0:
+            raise CensusContractError("saved_graph_missing", "final graph must contain bytes")
+
+        normalized_census = BuildCensus(
+            census.files,
+            census.methods,
+            census.calls,
+            tuple(normalized),
+            census.overlays,
+            census.max_heap_mb,
+            census.shards,
+        )
+        proof_path, proof_bytes = proof_candidates[0]
+        return BuildEvidence(
+            normalized_census,
+            BuildInputProof(proof_path, proof_bytes),
+            sum(size for _, size in sources),
+            graph_bytes,
+            CENSUS_CONTRACT_VERSION,
+        )
 
     def _build_with_parse(self, parse: str, root: Path, cpg_path: Path, scratch: Path, language: str) -> tuple[str, ...] | None:
         """Build through ``joern-parse``, told the declared language, then through that language's frontend if it fails.

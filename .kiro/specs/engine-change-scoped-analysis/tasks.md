@@ -26,7 +26,7 @@
   - Preserve the Boolean overlay override contract, but refuse it as native evidence when it publishes no bound outcome and never launch a compatibility census.
   - Done when a successful native replacement carries exactly its own evidence and every exit-zero contract refusal exposes its typed bounded code.
   - _Requirements: 1.2, 1.4, 4.1_
-- [ ] 2.2 Prove source and final-graph bytes at the backend boundary
+- [x] 2.2 Prove source and final-graph bytes at the backend boundary
   - Add failing tests first for relative and absolute names, symlink escape, unreadable sources, the exact synthetic marker, and deterministic proof selection.
   - Normalize every real census name against the exact build root, reject escapes and unresolved names, and open every accepted source.
   - Stream byte counts without retaining source contents; keep the exact synthetic marker in census evidence but exclude it from source proof.

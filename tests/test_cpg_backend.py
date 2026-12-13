@@ -375,6 +375,7 @@ def test_a_failed_joern_parse_retries_through_the_language_frontend(tmp_path: Pa
 
     monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
     monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+    (tmp_path / "app.php").write_text("source named by the overlay fixture")
 
     result = JoernBackend(runner=runner).build(tmp_path, language="python")
 
@@ -481,6 +482,7 @@ def test_a_php_build_that_falls_through_to_joern_parse_names_php(tmp_path: Path,
 
 def test_javascript_and_typescript_still_build_through_their_own_frontend(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+    (tmp_path / "app.php").write_text("source named by the overlay fixture")
     for language in ("javascript", "typescript"):
         commands, result, _ = _launched_by_build(tmp_path, monkeypatch, language=language)
         assert result is not None
@@ -1174,6 +1176,189 @@ def test_deadline_scoped_build_copies_typed_evidence_failure_back_and_clears_the
     )
 
 
+def test_build_evidence_opens_and_normalizes_every_real_source_and_measures_the_final_graph(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+    from openultrasast.cpg.census import CENSUS_CONTRACT_VERSION, BuildCensus
+
+    root = tmp_path / "checkout"
+    root.mkdir()
+    first = root / "a.php"
+    last = root / "z.php"
+    first.write_bytes(b"alpha")
+    last.write_bytes(b"zzz")
+    graph = tmp_path / "cpg.bin"
+    graph.write_bytes(b"graph-bytes")
+    census = BuildCensus(3, 2, 1, ("z.php", str(first.resolve()), "<unknown>"), ("base", "dataflowOss"), 2048)
+
+    def no_read_bytes(self: Path) -> bytes:
+        raise AssertionError(f"evidence must stream-open {self}, not retain it with read_bytes")
+
+    monkeypatch.setattr(Path, "read_bytes", no_read_bytes)
+    evidence = JoernBackend()._build_evidence(root, graph, census)
+
+    assert evidence.contract_version == CENSUS_CONTRACT_VERSION
+    assert evidence.census.file_names == ("z.php", "a.php", "<unknown>")
+    assert (evidence.input.path, evidence.input.bytes_read) == ("a.php", 5)
+    assert evidence.source_bytes == 8
+    assert evidence.graph_bytes == 11
+
+
+@pytest.mark.parametrize(
+    ("name", "code"),
+    [
+        ("../outside.php", "source_path_escape"),
+        ("missing.php", "source_unreadable"),
+        ("<unknown >", "source_unreadable"),
+    ],
+)
+def test_build_evidence_rejects_escaping_missing_and_near_synthetic_names(tmp_path: Path, name: str, code: str) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+    from openultrasast.cpg.census import BuildCensus, CensusContractError
+
+    root = tmp_path / "checkout"
+    root.mkdir()
+    (tmp_path / "outside.php").write_text("outside")
+    graph = tmp_path / "cpg.bin"
+    graph.write_text("graph")
+    census = BuildCensus(1, 1, 1, (name,), ("base",), 2048)
+
+    with pytest.raises(CensusContractError) as refused:
+        JoernBackend()._build_evidence(root, graph, census)
+
+    assert refused.value.code == code
+
+
+def test_build_evidence_rejects_a_symlink_that_escapes_the_exact_build_root(tmp_path: Path) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+    from openultrasast.cpg.census import BuildCensus, CensusContractError
+
+    root = tmp_path / "checkout"
+    root.mkdir()
+    outside = tmp_path / "outside.php"
+    outside.write_text("outside")
+    (root / "linked.php").symlink_to(outside)
+    graph = tmp_path / "cpg.bin"
+    graph.write_text("graph")
+
+    with pytest.raises(CensusContractError) as refused:
+        JoernBackend()._build_evidence(root, graph, BuildCensus(1, 1, 1, ("linked.php",), ("base",), 2048))
+
+    assert refused.value.code == "source_path_escape"
+
+
+def test_build_evidence_reports_an_unreadable_named_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+    from openultrasast.cpg.census import BuildCensus, CensusContractError
+
+    root = tmp_path / "checkout"
+    root.mkdir()
+    source = root / "app.php"
+    source.write_text("source")
+    graph = tmp_path / "cpg.bin"
+    graph.write_text("graph")
+    real_open = Path.open
+
+    def unreadable(self: Path, *args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+        if self == source:
+            raise PermissionError("refused by fixture")
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", unreadable)
+    with pytest.raises(CensusContractError) as refused:
+        JoernBackend()._build_evidence(root, graph, BuildCensus(1, 1, 1, ("app.php",), ("base",), 2048))
+
+    assert refused.value.code == "source_unreadable"
+
+
+@pytest.mark.parametrize(
+    ("source_bytes", "graph_bytes", "code"),
+    [(b"", b"graph", "invalid_value"), (b"source", b"", "saved_graph_missing")],
+)
+def test_build_evidence_rejects_zero_source_or_final_graph_bytes(
+    tmp_path: Path, source_bytes: bytes, graph_bytes: bytes, code: str
+) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+    from openultrasast.cpg.census import BuildCensus, CensusContractError
+
+    root = tmp_path / "checkout"
+    root.mkdir()
+    (root / "app.php").write_bytes(source_bytes)
+    graph = tmp_path / "cpg.bin"
+    graph.write_bytes(graph_bytes)
+
+    with pytest.raises(CensusContractError) as refused:
+        JoernBackend()._build_evidence(root, graph, BuildCensus(1, 1, 1, ("app.php",), ("base",), 2048))
+
+    assert refused.value.code == code
+
+
+@pytest.mark.parametrize("names", [(), ("<unknown>",)])
+def test_build_evidence_rejects_a_census_without_a_real_source(tmp_path: Path, names: tuple[str, ...]) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+    from openultrasast.cpg.census import BuildCensus, CensusContractError
+
+    root = tmp_path / "checkout"
+    root.mkdir()
+    graph = tmp_path / "cpg.bin"
+    graph.write_bytes(b"graph")
+
+    with pytest.raises(CensusContractError) as refused:
+        JoernBackend()._build_evidence(root, graph, BuildCensus(0, 0, 0, names, ("base",), 2048))
+
+    assert refused.value.code == "invalid_value"
+
+
+def test_a_single_native_graph_result_carries_the_evidence_from_that_same_final_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+    from openultrasast.cpg.census import BuildCensus
+
+    root = tmp_path / "checkout"
+    root.mkdir()
+    (root / "app.js").write_text("const x = 1")
+
+    class Built(JoernBackend):
+        def _build_one_graph(self, parse, build_root, cpg_path, scratch, language, exclude):  # type: ignore[no-untyped-def]
+            assert build_root == root
+            cpg_path.write_bytes(b"final-graph")
+            self._publish_overlay_census(cpg_path, BuildCensus(1, 1, 1, ("app.js",), ("base",), 2048))
+            return ()
+
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+    result = Built().build(root, language="javascript")
+
+    assert result is not None and result.build_evidence is not None
+    assert result.build_evidence.census.file_names == ("app.js",)
+    assert result.build_evidence.graph_bytes == result.cpg_path.stat().st_size
+    assert result.build_evidence.input.bytes_read == len((root / "app.js").read_bytes())
+
+
+def test_a_single_native_graph_with_invalid_source_evidence_is_refused_by_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+    from openultrasast.cpg.census import BuildCensus
+
+    root = tmp_path / "checkout"
+    root.mkdir()
+
+    class Built(JoernBackend):
+        def _build_one_graph(self, parse, build_root, cpg_path, scratch, language, exclude):  # type: ignore[no-untyped-def]
+            cpg_path.write_bytes(b"final-graph")
+            self._publish_overlay_census(cpg_path, BuildCensus(1, 1, 1, ("missing.js",), ("base",), 2048))
+            return ()
+
+    monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
+    monkeypatch.setattr("shutil.which", lambda name: f"/opt/joern/{name}")
+    backend = Built()
+
+    assert backend.build(root, language="javascript") is None
+    assert backend.last_evidence_failure is not None
+    assert backend.last_evidence_failure.code == "source_unreadable"
+
+
 def test_a_frontend_build_gets_its_overlays_once_at_build_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """php2cpg writes a raw graph; `importCpg` computes every missing overlay each time a JVM opens it.
 
@@ -1446,6 +1631,7 @@ def test_javascript_partition_uses_declared_frontend_not_legacy_autodetection(tm
 
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests/probe.js").write_bytes(b"function first_party_test(x) { return x; }")
+    (tmp_path / "app.php").write_text("source named by the overlay fixture")
     commands = []
 
     def runner(command, **kwargs):
