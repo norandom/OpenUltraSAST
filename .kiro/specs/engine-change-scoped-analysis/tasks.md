@@ -1,0 +1,157 @@
+# Implementation Plan
+
+- [ ] 1. Establish the versioned build-census foundation
+- [ ] 1.1 Define and validate complete census evidence
+  - Add failing tests first for complete single-graph payloads, required fields, numeric bounds, contract identity, immutable evidence, and bounded typed errors.
+  - Parse exactly one fenced payload and reject missing fences, malformed JSON, absent fields, invalid values, and version mismatches.
+  - Aggregate complete shards by summing counts, stable-deduplicating file names, retaining identical overlays and heap evidence, and recording the exact shard count.
+  - Reject partial or inconsistent shard sets without producing usable evidence.
+  - Keep the new contract module within project complexity limits.
+  - Done when contract tests distinguish every accepted and rejected payload and aggregation case without invoking Joern.
+  - _Requirements: 1.1, 1.4, 2.1, 2.2, 2.3, 2.4_
+- [ ] 1.2 Emit the full contract while preparing the graph
+  - Add query tests first for the complete versioned payload and its existing output fences.
+  - Emit file, method, call, file-name, overlay, worker-heap, and contract-version evidence after the final graph is saved.
+  - Keep the independent census query unchanged as the reference instrument rather than a production startup fallback.
+  - Compare preparation output with the reference query on a representative graph and fail on any required-field mismatch.
+  - Done when graph preparation produces a parseable complete payload whose required census fields equal the reference result.
+  - _Requirements: 1.1, 1.2, 1.4, 5.1_
+
+- [ ] 2. Bind complete evidence to every native graph build
+- [ ] 2.1 Carry overlay outcomes and typed evidence failures through the build lifecycle
+  - Add failing lifecycle tests first for clear-before-use, path binding, publish-after-replacement, and consume-once behavior.
+  - Attach fresh evidence additively to graph results without breaking existing positional constructors or synthetic results.
+  - Clear and propagate the typed evidence-failure carrier through public and deadline-scoped build instances.
+  - Preserve timeout, memory, kill, undecodable-output, and nonzero-exit outcomes as decisive over later contract symptoms.
+  - Preserve the Boolean overlay override contract, but refuse it as native evidence when it publishes no bound outcome and never launch a compatibility census.
+  - Done when a successful native replacement carries exactly its own evidence and every exit-zero contract refusal exposes its typed bounded code.
+  - _Requirements: 1.2, 1.4, 4.1_
+- [ ] 2.2 Prove source and final-graph bytes at the backend boundary
+  - Add failing tests first for relative and absolute names, symlink escape, unreadable sources, the exact synthetic marker, and deterministic proof selection.
+  - Normalize every real census name against the exact build root, reject escapes and unresolved names, and open every accepted source.
+  - Stream byte counts without retaining source contents; keep the exact synthetic marker in census evidence but exclude it from source proof.
+  - Bind positive input, aggregate source, and final installed-graph byte counts to the same evidence value.
+  - Done when accepted evidence proves one deterministic nonempty source, all real named sources, and the nonempty final graph; every invalid path fails explicitly.
+  - _Requirements: 1.3, 4.2, 4.3_
+- [ ] 2.3 Route Python and JavaScript/TypeScript builds through evidence preparation
+  - Add route tests first for Python direct success, allowed parse fallback, JavaScript/TypeScript direct success, and overlay/evidence refusal.
+  - Make Python use its direct frontend before the parse fallback and permit fallback only when no graph and no named refusal were produced.
+  - Never fall back after an overlay or evidence failure, and keep the result bound to the graph that later questions use.
+  - Preserve whole-repository source selection and the configured build/query ceilings.
+  - Done when all Python and JavaScript/TypeScript success paths carry complete evidence and no failure path hides behind another graph.
+  - _Requirements: 1.1, 1.2, 3.5, 5.5_
+- [ ] 2.4 Make PHP single-graph and sharded evidence equivalent
+  - Add failing tests first for direct/retry success, complete shards, missing shard evidence, inconsistent overlay/heap evidence, and stable name aggregation.
+  - Produce evidence for every accepted PHP graph and every final shard without consulting the parse route.
+  - Aggregate only complete shard evidence and sum backend-owned source and graph bytes separately from census counts.
+  - Reject the whole result when any shard is partial, inconsistent, or unreadable.
+  - Done when single and sharded PHP builds expose the same contract semantics and partial shard sets can never be queried as complete.
+  - _Requirements: 1.1, 2.1, 2.2, 2.3, 2.4, 4.4_
+- [ ] 2.5 Prepare parse-built Java, C, and C++ graphs through the evidence boundary
+  - Add route tests first for parse success and the existing direct fallback in each declared language.
+  - Run the idempotent preparation boundary after every successful parse or direct fallback so all native results carry the same evidence.
+  - Preserve the declared-language selection and never retry past an overlay or evidence refusal.
+  - Done when Java, C, and C++ parse/fallback routes all carry complete evidence bound to their final graph.
+  - _Requirements: 1.1, 1.2, 3.5, 5.5_
+- [ ] 2.6 Preserve graph identity and durable artifact semantics
+  - Add tests first for contract-version identity changes, fresh graph description, loaded graph results, and existing durable manifests.
+  - Version graph identity with the census contract and make fresh graph description consume carried evidence without another census.
+  - Keep durable graph artifacts unchanged and ensure loaded graphs never synthesize current-worker evidence.
+  - Preserve existing artifact readability and additive graph-result construction.
+  - Done when contract changes invalidate fresh identity, old manifests remain readable, and only fresh builds expose fresh evidence.
+  - _Requirements: 1.2, 4.6_
+
+- [ ] 3. Preserve current rows and cache compatibility
+- [ ] 3.1 (P) Enforce the current-version row schema while reading legacy tables
+  - Add failing compatibility tests first for complete current rows, current rows missing each new field, untouched legacy rows, and partial legacy optional state.
+  - Keep the persisted table schema version unchanged while allowing all five new fields to be absent only on older producer-version rows.
+  - Require current writers to emit the complete typed proof, graph, and question field set with answered counts no greater than started counts.
+  - Own the shared producer identity and bounded reason vocabulary consumed by E0 so parallel work does not redefine either contract.
+  - Bump producer identity and include the census contract in result identity so changed semantics cannot reuse old rows.
+  - Done when old complete schema-v1 tables still load, incomplete current rows fail, and current rows always contain the full instrument.
+  - _Requirements: 4.1, 4.2, 4.6, 5.2_
+  - _Boundary: InstrumentCacheProjection_
+  - _Depends: 1.1_
+- [ ] 3.2 Store original-run evidence without claiming fresh work on cache hits
+  - Add failing cache tests first for clean stores, rejected evidence, identity mismatch, malformed records, and successful hits.
+  - Store and validate original-run input proof, graph bytes, and question counts beside the existing engine record.
+  - Reuse only records whose code, context, analysis, scope, image, producer, and census identities still match.
+  - Project neutral current-run proof and question values on a hit because no current engine process ran.
+  - Prevent rejected or partial evidence from being stored as a reusable success.
+  - Done when a valid hit reproduces the annotation without fresh engine claims and every stale, malformed, or incomplete record misses or fails visibly.
+  - _Requirements: 4.5, 4.6, 5.2_
+
+- [ ] 4. Consume carried evidence in E0
+- [ ] 4.1 (P) Gate row questions on the carried build evidence
+  - Add failing session tests first for current evidence, missing evidence, zero bytes, absent asked files, and multiple shards.
+  - Remove the standalone census query and derive graph names, proof bytes, source bytes, graph bytes, and shard state only from the carried value.
+  - Require current positive single-graph evidence and asked-file membership before starting the unchanged row questions on that same graph result.
+  - Preserve the existing no-source-bytes, source-file-absent, and graph-incomplete outcomes without reopening or rereading sources.
+  - Done when an eligible row reaches dominance and taint with no census invocation and every ineligible row stops before its first question.
+  - _Requirements: 2.5, 3.1, 3.2, 3.3, 3.4, 3.5, 4.3, 4.4_
+  - _Boundary: E0EvidenceGate_
+  - _Depends: 2.2_
+- [ ] 4.2 Record question execution and project evidence failures
+  - Add failing row tests first for zero, partial, successful, and failed dominance/taint invocation sequences.
+  - Increment started counts immediately before each existing question and answered counts only after an accepted response with a successful process outcome.
+  - Project per-row proof, graph, and question deltas without changing result payloads or process-meter classification.
+  - Consume the shared bounded reason vocabulary to map source and contract failures while preserving decisive resource/process outcomes.
+  - Dispose rejected graphs and mark dependent rows failed rather than clean.
+  - Done when every row states exactly whether its questions started and answered and a rejected evidence path cannot appear successful.
+  - _Requirements: 4.1, 4.2, 4.5, 5.2, 5.4_
+  - _Boundary: E0EvidenceGate_
+  - _Depends: 3.1, 4.1_
+
+- [ ] 5. Extend E0 records and reports for governed measurement
+- [ ] 5.1 (P) Validate current measurement records while retaining legacy reads
+  - Add record tests first for deterministic session aggregation, current contract records, legacy records, unsupported versions, and mixed-version comparison.
+  - Record one deterministic proof path, maximum repeated proof/source/graph bytes, summed question counts, existing timings/statuses/causes, and the top-level contract version.
+  - Require all new session fields for current-version records, continue loading legacy records without them, and refuse comparison across the semantic version boundary.
+  - Preserve explicit phase and cause information when evidence or questions fail.
+  - Done when current records validate the complete measurement contract and legacy records remain readable but cannot be compared as current evidence.
+  - _Requirements: 5.2, 5.4_
+  - _Boundary: E0MeasurementProjection_
+  - _Depends: 1.1_
+- [ ] 5.2 Render proof, graph, and question evidence in the E0 report
+  - Add report tests first for successful, failed, cache-hit, current, and legacy sessions.
+  - Render input proof, source bytes, graph bytes, questions started/answered, startup/query time, status, and bounded causes.
+  - Keep missing legacy values explicit without inventing zero-valued current evidence.
+  - Ensure failed measurement phases remain visible rather than reading as clean output.
+  - Done when the report visibly distinguishes fresh success, cache reuse, legacy evidence, and every governed failure phase.
+  - _Requirements: 5.2, 5.4_
+
+- [ ] 6. Integrate and validate carried census evidence
+- [ ] 6.1 Integrate producer, gate, cache, and measurement failure behavior
+  - Add cross-boundary tests first for successful flow, typed exit-zero rejection, decisive timeout/memory failure, missing evidence, unreadable source, absent asked file, multiple shards, disposal, and no-success-store behavior.
+  - Verify the exact graph result carrying the evidence is the one queried and recorded.
+  - Verify no native E0 route starts a standalone census or silently substitutes a compatibility graph.
+  - Verify touched code stays within the project complexity caps.
+  - Done when the full in-process path either produces a versioned reusable result from complete evidence or a bounded non-reusable failure with its true phase.
+  - _Requirements: 1.2, 1.4, 2.5, 3.1, 3.2, 3.3, 3.4, 4.1, 4.2, 4.3, 4.4, 4.5, 4.6_
+  - _Depends: 2.6, 3.2, 4.2, 5.2_
+- [ ] 6.2 Validate direct and sharded routes against the independent census in the shipped image
+  - Preflight-open a known nonempty included source and record its exact size before trusting any measurement.
+  - Compare carried and reference fields for Python direct, JavaScript/TypeScript direct, and PHP single/sharded fixtures.
+  - Assert stable shard aggregation, complete overlay/heap evidence, and explicit failure for partial or deliberately broken instruments.
+  - Treat any missing field, zero proof/graph, implausibly short engine launch, or mismatch as failed validation.
+  - Done when every direct and sharded route reports equivalent required fields and broken instruments fail visibly.
+  - _Requirements: 1.1, 2.1, 2.2, 2.3, 2.4, 5.1_
+  - _Depends: 6.1_
+- [ ] 6.3 Validate parse and fallback routes with unchanged semantics and ceilings
+  - Preflight-open a known nonempty included source before each trusted route measurement.
+  - Compare carried and reference fields for Python fallback, Java, C, and C++ parse/direct-fallback fixtures.
+  - Assert whole-repository membership, unchanged dominance/taint requests, unchanged default/configured 300-second query ceiling, and no standalone census process.
+  - Treat a fallback after evidence refusal, an implausibly fast launch, or a zero proof as failed validation.
+  - Done when every parse/fallback route preserves the existing analysis semantics and produces equivalent complete evidence under unchanged ceilings.
+  - _Requirements: 1.1, 3.5, 5.1, 5.3, 5.5_
+  - _Depends: 6.2_
+- [ ] 6.4 Replay the frozen Langflow case and publish the governed record
+  - Prove the frozen asked source opens at exactly 17,624 bytes before starting the run.
+  - Run the vulnerable frozen head in the shipped image with the unchanged 300-second query ceiling and bounded logging.
+  - Record positive input/source/graph bytes, startup time, engine invocation count, and whether the existing row questions started and answered.
+  - Fail the measurement with its exact phase if evidence is incomplete, a standalone census starts, questions do not answer, or the instrument reports a plausible zero.
+  - Store the bounded record, run log, command, image/head identities, and stated limitations as the implementation evidence.
+  - Do not start E1, DSPy compilation, or any model call; ask separately after E0 evidence is reviewed.
+  - Done when the governed artifact validates as a current record and makes the Langflow outcome and any limitation independently reviewable.
+  - _Requirements: 5.2, 5.3, 5.4, 5.6_
+  - _Depends: 6.3_

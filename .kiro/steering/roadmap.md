@@ -85,6 +85,11 @@ before the step starts.
   family. Only then the baseline over `benchmarks/valid/train/pool-train.toml`: the same changes
   and sampling with no annotation, with the trace, and with Joern's results. Number: search recall
   and suspicions per ordinary push, with intervals. Paid: 10 USD ceiling. (D4, experiment E1.)
+  Amendment 2026-12-13: the governed E0 pair covered access control 2/5 and path 1/5, so neither family
+  is ready. Before any E1 spend, `engine-change-scoped-analysis` owns the one engine item the maintainer
+  opened: the 300-second query limit. Discovery narrowed the final-pair symptom to Langflow's standalone
+  census/import; Trigger.dev hit the separate 900-second build ceiling, and the old raw-graph-after-OOM
+  chain is already fixed. The engine slice is confirmed and specified before N1 continues to E1.
 - **N2. The bugs to avoid, as a training set.** The maintainer names the families and the kind of
   repository that matter; the training set is sourced apart from every admission population
   (`dspy-driver` D6, with the whole-repository vibe-code pairs carried from

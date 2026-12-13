@@ -515,3 +515,35 @@ Carried from `learned-decision-engine` (superseded):
 
 Still this brief's own: start the analysis from the code the push changed, and the injection security
 object (the taint flow with argument provenance), which waits for the driver's baseline.
+
+## Discovery update of 2026-12-13: the final E0 query ceiling
+
+The maintainer's 2026-12-10 decision supersedes the older wait-for-E1 sentence above. Final E0 covered
+access control 2/5 and path 1/5, so E1 stays deferred and the missing engine coverage comes here first.
+Of the earlier engine questions, only the 300-second query limit is opened as work.
+
+The governed pair narrows that phrase. Only the vulnerable Langflow session repeatedly hit the
+300-second query ceiling, in `census`; its source object was readable and nonempty. The Trigger.dev
+timeouts were 900-second frontend builds, not query timeouts. The older overlay-OOM then raw-graph
+census chain is stale: the producer now refuses the raw graph after a failed overlay.
+
+Historical measurements also rule out a global timeout increase as a product fix. Raising 300 seconds
+to 1,800 completed no questions on the large PHP subject; sink-weighted batches and streaming preserved
+more work, while cost followed matched sink visits and fixed graph-load work rather than request count.
+Latency work may improve coverage and runtime but has not demonstrated a recall lift.
+
+The candidate directions are:
+
+1. **Carry the build-time census (recommended).** Extend the build/overlay result with the full census
+   the producer needs, including shard aggregation, and remove the separate graph reopen for E0 census.
+   This targets the measured Langflow wall without weakening the input-read proof or raising a deadline.
+2. **Measure the exact Langflow census at 300/600/900 seconds.** This is a bounded diagnostic that records
+   build time, census time, graph/source bytes, memory evidence and whether later questions answer. It can
+   justify a follow-on limit but is not itself a product solution.
+3. **Add a per-language absolute session budget.** Keep it distinct from the per-invocation ceiling and
+   record both; stop later launches when exhausted. This bounds total E0 runtime but does not make the
+   Langflow census answer and is therefore broader than the measured defect.
+
+Any chosen slice preserves whole-repository graph semantics, records unread or partial work as failed,
+uses the shipped image, and starts no E1/model work. A new spec is initialized from this brief only after
+the maintainer confirms the direction.
