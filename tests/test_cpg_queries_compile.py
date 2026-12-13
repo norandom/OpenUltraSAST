@@ -45,6 +45,14 @@ def test_overlay_declares_the_complete_versioned_census_contract_after_save() ->
     assert f'"contract_version" -> "{CENSUS_CONTRACT_VERSION}"' in source
 
 
+def test_overlay_canonicalizes_only_joerns_exact_raw_synthetic_file_name() -> None:
+    source = (QUERIES / "overlay.sc").read_text()
+    expression = 'name == "N/A" then "<unknown>" else name'
+
+    assert source.count(expression) == 1
+    assert '"file_names"       -> ujson.Arr.from(fileNames)' in source
+
+
 @pytest.mark.parametrize("name", ["taint", "dominance", "config", "census", "overlay"])
 def test_query_scope_checks_guard_nullable_methods(name: str) -> None:
     """PHP class constants can have no method; one unsafe scope check aborts the batch."""
@@ -145,7 +153,9 @@ def test_overlay_census_matches_the_independent_reference_on_one_graph(tmp_path:
         payloads[name] = payload
 
     assert payloads["overlay"]["contract_version"] == CENSUS_CONTRACT_VERSION
-    assert {field: payloads["overlay"][field] for field in _REFERENCE_CENSUS_FIELDS} == payloads["census"]
+    reference = dict(payloads["census"])
+    reference["file_names"] = ["<unknown>" if name == "N/A" else name for name in reference["file_names"]]
+    assert {field: payloads["overlay"][field] for field in _REFERENCE_CENSUS_FIELDS} == reference
 
 
 @pytest.mark.skipif(_joern() is None, reason="joern is not installed on this machine")

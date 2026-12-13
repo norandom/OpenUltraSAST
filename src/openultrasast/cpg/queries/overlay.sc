@@ -21,6 +21,7 @@
 @main def exec(cpgFile: String) = {
   importCpg(cpgFile)
   save
+  val fileNames = cpg.file.name.l.map(name => if name == "N/A" then "<unknown>" else name)
   println("---OUSAST-CPG-BEGIN---")
   println(
     ujson.write(
@@ -29,7 +30,7 @@
         "files"            -> cpg.file.size.toString,
         "methods"          -> cpg.method.size.toString,
         "calls"            -> cpg.call.size.toString,
-        "file_names"       -> ujson.Arr.from(cpg.file.name.l),
+        "file_names"       -> ujson.Arr.from(fileNames),
         "overlays"         -> cpg.metaData.overlays.l.mkString(","),
         "maxHeapMB"        -> (Runtime.getRuntime.maxMemory / 1048576).toString
       )

@@ -928,6 +928,21 @@ def test_php_final_shards_aggregate_complete_evidence_and_stable_names(tmp_path:
     assert evidence.graph_bytes == first.stat().st_size + second.stat().st_size
 
 
+def test_php_prepared_coverage_does_not_count_the_synthetic_file_as_a_source(tmp_path: Path) -> None:
+    from openultrasast.cpg.backend import JoernBackend
+    from openultrasast.cpg.census import BuildCensus
+
+    graph = tmp_path / "cpg.bin"
+    backend = JoernBackend()
+    backend._publish_overlay_census(
+        graph,
+        BuildCensus(2, 3, 4, ("a.php", "<unknown>"), ("base", "dataflowOss"), 2048),
+    )
+    backend._assign_shard_sources(graph, ("a.php", "b.php"))
+
+    assert backend._prepared_graph_coverage(graph) == (1, 2)
+
+
 def test_php_final_shards_reject_a_missing_census_and_dispose_everything(tmp_path: Path) -> None:
     backend, root, first, second = _php_final_shards(tmp_path)
     backend._take_overlay_census(second)

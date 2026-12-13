@@ -1167,7 +1167,8 @@ class JoernBackend:
         expected = self._shard_expected_sources.get(self._overlay_census_key(cpg_path))
         if census is None or expected is None:
             return None
-        return census.files, len(expected)
+        real_file_names = {name for name in census.file_names if name != "<unknown>"}
+        return len(real_file_names), len(expected)
 
     def _split_into_shards(
         self, root: Path, scratch: Path, language: str, dropped: tuple[str, ...], initially_excluded: tuple[str, ...]

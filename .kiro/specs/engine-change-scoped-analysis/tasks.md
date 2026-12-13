@@ -129,7 +129,7 @@
   - Done when the full in-process path either produces a versioned reusable result from complete evidence or a bounded non-reusable failure with its true phase.
   - _Requirements: 1.2, 1.4, 2.5, 3.1, 3.2, 3.3, 3.4, 4.1, 4.2, 4.3, 4.4, 4.5, 4.6_
   - _Depends: 2.6, 3.2, 4.2, 5.2_
-- [ ] 6.2 Validate direct and sharded routes against the independent census in the shipped image
+- [x] 6.2 Validate direct and sharded routes against the independent census in the shipped image
   - Preflight-open a known nonempty included source and record its exact size before trusting any measurement.
   - Compare carried and reference fields for Python direct, JavaScript/TypeScript direct, and PHP single/sharded fixtures.
   - Assert stable shard aggregation, complete overlay/heap evidence, and explicit failure for partial or deliberately broken instruments.
