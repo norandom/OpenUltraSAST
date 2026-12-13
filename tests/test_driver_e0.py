@@ -19,6 +19,7 @@ from hunt_annotations_fixtures import _CENSUS, _INVENTORY, _flow_at, _method, _S
 from test_hunt_book import toml_value, write_population
 
 from benchmarks.driver import e0, e0_change, e0_report, image_stamp
+from openultrasast.cpg.census import CENSUS_CONTRACT_VERSION
 from openultrasast.hunt import book
 from openultrasast.hunt.annotations import engine_edge, trace_producer
 from openultrasast.hunt.prover import Coverage, ProverResult
@@ -455,6 +456,12 @@ def test_the_report_shows_every_field(fixture_book, capsys):
     assert len(summary["sessions_under_a_second"]) == 15 and "ac-py-body (python)" in summary["sessions_under_a_second"]
     assert "path-py (fixing revision) (python)" in summary["sessions_under_a_second"]
     assert "engine sessions started in under one second: 15" in report
+    assert f"measurement evidence: current census contract {CENSUS_CONTRACT_VERSION}" in report
+    assert (
+        "| case | build language | status | rows | from the store | started | input proof | proof bytes | source bytes | "
+        "graph bytes | questions started | questions answered | start-up s | query s | exit | cause of its rows |"
+    ) in report
+    assert "| fresh success |" in report and "| governed failure |" in report
 
     # The engine processes this run started, by program: a build and its queries per session.
     assert record["engine_processes"]["total"] == fixture_book["engine"].invocations > 0
@@ -537,6 +544,7 @@ def test_a_second_run_starts_no_engine_when_its_only_failure_is_a_stored_functio
     assert second["engine_processes"]["total"] == 0 and fixture_book["engine"].invocations == invocations
     assert second["summary"]["cache"] == {"hit": sum(len(entry["rows"]) for entry in second["changes"])}
     assert not any(session["started"] for entry in second["changes"] for session in entry["sessions"])
+    assert "| cache reuse |" in report and "| none | 0 | 0 | 0 | 0 | 0 |" in report
     assert second["summary"]["annotation_digest"] == first["summary"]["annotation_digest"]
     # The digest covers each row's success flag and reason code; both runs carry them, a failure with its reason.
     for out in (first_out, second_out):

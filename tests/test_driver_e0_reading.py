@@ -195,6 +195,93 @@ def test_session_evidence_is_aggregated_deterministically_without_hiding_failure
     assert session["causes"] == {"answered": 1, "engine_failure": 1}
 
 
+def _report_session(**updates):
+    return {
+        "build_language": "python",
+        "rows": 1,
+        "answered_from_store": 0,
+        "started": True,
+        "startup_seconds": 4.0,
+        "query_seconds": 1.0,
+        "exit_statuses": [0],
+        "input_proof_path": "app.py",
+        "input_proof_bytes": 20,
+        "source_bytes": 40,
+        "graph_bytes": 200,
+        "questions_started": 2,
+        "questions_answered": 2,
+        "causes": {"answered": 1},
+        **updates,
+    }
+
+
+def _report_entry(case_id, session):
+    names = ("wall_seconds", "checkout_seconds", "compute_seconds", "trace_seconds", "joern_startup_seconds", "joern_query_seconds")
+    return {"case_id": case_id, "sessions": [session], "times": dict.fromkeys(names, 0.0)}
+
+
+def test_current_report_distinguishes_fresh_success_failure_and_cache_reuse():
+    failed = _report_session(questions_started=1, questions_answered=0, causes={"census_contract_missing_field": 1})
+    cached = _report_session(
+        answered_from_store=1,
+        started=False,
+        startup_seconds=0.0,
+        query_seconds=0.0,
+        exit_statuses=[],
+        input_proof_path=None,
+        input_proof_bytes=0,
+        source_bytes=0,
+        graph_bytes=0,
+        questions_started=0,
+        questions_answered=0,
+        causes={},
+    )
+    report = "\n".join(
+        e0_markdown._times(
+            [_report_entry("success", _report_session()), _report_entry("failed", failed), _report_entry("cache", cached)],
+            current_evidence=True,
+        )
+    )
+
+    assert "| success | python | fresh success | 1 | 0 | yes | app.py | 20 | 40 | 200 | 2 | 2 | 4.0 | 1.0 | [0] | answered 1 |" in report
+    assert (
+        "| failed | python | governed failure | 1 | 0 | yes | app.py | 20 | 40 | 200 | 1 | 0 | "
+        "4.0 | 1.0 | [0] | census_contract_missing_field 1 |" in report
+    )
+    assert "| cache | python | cache reuse | 1 | 1 | no | none | 0 | 0 | 0 | 0 | 0 | 0.0 | 0.0 | - | - |" in report
+
+
+def test_legacy_report_marks_unrecorded_evidence_instead_of_inventing_zeroes():
+    legacy = {
+        "build_language": "python",
+        "rows": 1,
+        "answered_from_store": 0,
+        "started": True,
+        "startup_seconds": 4.0,
+        "query_seconds": 1.0,
+        "exit_statuses": [0],
+        "source_bytes": 40,
+        "causes": {"answered": 1},
+    }
+    report = "\n".join(e0_markdown._times([_report_entry("legacy", legacy)], current_evidence=False))
+
+    assert (
+        "| legacy | python | legacy evidence | 1 | 0 | yes | not recorded | not recorded | 40 | not recorded | "
+        "not recorded | not recorded | 4.0 | 1.0 | [0] | answered 1 |" in report
+    )
+    legacy.pop("source_bytes")
+    report_without_source = "\n".join(e0_markdown._times([_report_entry("legacy", legacy)], current_evidence=False))
+    assert "| not recorded | not recorded | not recorded | not recorded | not recorded |" in report_without_source
+
+
+def test_report_bounds_session_cause_codes():
+    cause = "x" * 240
+    report = "\n".join(e0_markdown._times([_report_entry("failed", _report_session(causes={cause: 1}))], current_evidence=True))
+
+    assert f"{'x' * 200} 1" in report
+    assert "x" * 201 not in report
+
+
 def test_a_second_run_reads_the_sessions_it_rebuilt_and_why(fixture_book, monkeypatch):  # noqa: F811
     resolving(fixture_book, monkeypatch, exit_on=("src/ac_two.ts",))
     run_e0(fixture_book, "first")
@@ -1092,7 +1179,7 @@ def test_each_covered_path_example_says_whether_its_fixing_revision_still_receiv
     assert (examples["path-ts-one"], examples["path-ts-three"], examples["ac-py-body"]) == ("no", "-", "-")
     assert e0_markdown.PATH_COVERAGE in report.split("## Readiness", 1)[1].split("\n## ", 1)[0]
     assert "Ordinary changes that received a flow (at least one Joern row with a flow): 1 of 2 (ordinary-src/util.ts)." in report
-    assert "| path-py (fixing revision) | python | 1 | 0 | yes |" in report
+    assert "| path-py (fixing revision) | python | fresh success | 1 | 0 | yes |" in report
     printed = capsys.readouterr().out
     assert "path-py (fixing revision): fix still flows yes" in printed
 

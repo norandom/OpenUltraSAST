@@ -57,6 +57,7 @@ def _header(record: Mapping[str, Any]) -> list[str]:
         "# E0, the delivery check of the dspy driver",
         "",
         f"- book: {book['digest']} (frozen {book['frozen_at']})",
+        _measurement_evidence(record),
         f"- changes: {book['changes']}, {book['vulnerable']} vulnerable, {book['ordinary']} ordinary",
         f"- image stamp, engine digest (in the Joern cache key): {image['stamp_digest']} ({image['files']} entries, "
         f"{image['bytes']} bytes under {', '.join(image['roots'])}, without the package)",
@@ -75,6 +76,13 @@ def _header(record: Mapping[str, Any]) -> list[str]:
         + (f": {', '.join(quick)}" if quick else ""),
         "",
     ]
+
+
+def _measurement_evidence(record: Mapping[str, Any]) -> str:
+    contract = record.get("census_contract_version")
+    if contract is None:
+        return "- measurement evidence: legacy record (proof, graph, and question fields may be not recorded)"
+    return f"- measurement evidence: current census contract {contract}"
 
 
 def _exit_line(record: Mapping[str, Any]) -> str:
@@ -227,45 +235,83 @@ def _ordinary(summary: Mapping[str, Any]) -> list[str]:
     return [*lines, *_table(("producer", "examples with a present annotation", *(f"rows {state}" for state in STATES)), rows)]
 
 
-def _times(entries: Sequence[Entry]) -> list[str]:
+def _session_value(session: Mapping[str, Any], name: str, current_evidence: bool) -> object:
+    if name not in session:
+        return "not recorded" if not current_evidence else "missing"
+    value = session[name]
+    return "none" if name == "input_proof_path" and value is None else value
+
+
+def _session_status(session: Mapping[str, Any], current_evidence: bool) -> str:
+    if not current_evidence:
+        return "legacy evidence"
+    if not session["started"]:
+        return "cache reuse" if session["answered_from_store"] else "not started"
+    causes = set(session.get("causes") or {})
+    complete = session["questions_started"] == session["questions_answered"]
+    return "fresh success" if complete and causes == {"answered"} else "governed failure"
+
+
+def _session_causes(session: Mapping[str, Any]) -> str:
+    return ", ".join(f"{str(cause)[:200]} {count}" for cause, count in session.get("causes", {}).items()) or "-"
+
+
+def _governed_session_row(name: str, session: Mapping[str, Any], current_evidence: bool) -> tuple[object, ...]:
+    evidence = tuple(
+        _session_value(session, field, current_evidence)
+        for field in ("input_proof_path", "input_proof_bytes", "graph_bytes", "questions_started", "questions_answered")
+    )
+    return (
+        name,
+        session["build_language"],
+        _session_status(session, current_evidence),
+        session["rows"],
+        session["answered_from_store"],
+        "yes" if session["started"] else "no",
+        evidence[0],
+        evidence[1],
+        _session_value(session, "source_bytes", current_evidence),
+        *evidence[2:],
+        session["startup_seconds"],
+        session["query_seconds"],
+        session["exit_statuses"] or "-",
+        _session_causes(session),
+    )
+
+
+_GOVERNED_SESSION_HEADER = (
+    "case",
+    "build language",
+    "status",
+    "rows",
+    "from the store",
+    "started",
+    "input proof",
+    "proof bytes",
+    "source bytes",
+    "graph bytes",
+    "questions started",
+    "questions answered",
+    "start-up s",
+    "query s",
+    "exit",
+    "cause of its rows",
+)
+
+
+def _times(entries: Sequence[Entry], current_evidence: bool = False) -> list[str]:
     names = ("wall_seconds", "checkout_seconds", "compute_seconds", "trace_seconds", "joern_startup_seconds", "joern_query_seconds")
     measured = [(str(entry["case_id"]), entry) for entry in entries]
     measured += [(f"{entry['case_id']} {FIX_UNIT}", entry["fix_check"]) for entry in entries if "fix_check" in entry]
     rows = [(name, *(part["times"][time] for time in names)) for name, part in measured]
-    sessions = [
-        (
-            name,
-            s["build_language"],
-            s["rows"],
-            s["answered_from_store"],
-            "yes" if s["started"] else "no",
-            s["startup_seconds"],
-            s["query_seconds"],
-            s["exit_statuses"] or "-",
-            s["source_bytes"],
-            ", ".join(f"{cause} {count}" for cause, count in s.get("causes", {}).items()) or "-",
-        )
-        for entry in entries
-        for name, s in session_units(entry)
-    ]
-    header = (
-        "case",
-        "build language",
-        "rows",
-        "from the store",
-        "started",
-        "start-up s",
-        "query s",
-        "exit",
-        "source bytes",
-        "cause of its rows",
-    )
+    units = [unit for entry in entries for unit in session_units(entry)]
+    sessions = [_governed_session_row(*unit, current_evidence) for unit in units]
     lines = ["## Producer times", "", "Start-up once per engine session, apart from the query time (requirement 5.6).", ""]
     lines += ["The parts of a change overlap (its rows' time holds the trace's and the engine's); its wall time is apart.", ""]
     return [
         *lines,
         *_table(("case", "wall s", "checkout s", "rows s", "trace s", "joern start-up s", "joern query s"), rows),
-        *_table(header, sessions),
+        *_table(_GOVERNED_SESSION_HEADER, sessions),
     ]
 
 
@@ -310,7 +356,7 @@ def markdown(record: Mapping[str, Any]) -> str:
         _operations(entries),
         _causes(summary),
         _ordinary(summary),
-        _times(entries),
+        _times(entries, current_evidence="census_contract_version" in record),
         _cache(summary),
         _rows(entries),
     )

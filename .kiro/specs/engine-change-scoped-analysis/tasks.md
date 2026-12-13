@@ -112,7 +112,7 @@
   - _Requirements: 5.2, 5.4_
   - _Boundary: E0MeasurementProjection_
   - _Depends: 1.1_
-- [ ] 5.2 Render proof, graph, and question evidence in the E0 report
+- [x] 5.2 Render proof, graph, and question evidence in the E0 report
   - Add report tests first for successful, failed, cache-hit, current, and legacy sessions.
   - Render input proof, source bytes, graph bytes, questions started/answered, startup/query time, status, and bounded causes.
   - Keep missing legacy values explicit without inventing zero-valued current evidence.
