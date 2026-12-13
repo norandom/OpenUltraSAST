@@ -1,7 +1,7 @@
 # Implementation Plan
 
 - [ ] 1. Establish the versioned build-census foundation
-- [ ] 1.1 Define and validate complete census evidence
+- [x] 1.1 Define and validate complete census evidence
   - Add failing tests first for complete single-graph payloads, required fields, numeric bounds, contract identity, immutable evidence, and bounded typed errors.
   - Parse exactly one fenced payload and reject missing fences, malformed JSON, absent fields, invalid values, and version mismatches.
   - Aggregate complete shards by summing counts, stable-deduplicating file names, retaining identical overlays and heap evidence, and recording the exact shard count.
