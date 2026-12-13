@@ -82,7 +82,7 @@
   - _Requirements: 4.5, 4.6, 5.2_
 
 - [ ] 4. Consume carried evidence in E0
-- [ ] 4.1 (P) Gate row questions on the carried build evidence
+- [x] 4.1 (P) Gate row questions on the carried build evidence
   - Add failing session tests first for current evidence, missing evidence, zero bytes, absent asked files, and multiple shards.
   - Remove the standalone census query and derive graph names, proof bytes, source bytes, graph bytes, and shard state only from the carried value.
   - Require current positive single-graph evidence and asked-file membership before starting the unchanged row questions on that same graph result.

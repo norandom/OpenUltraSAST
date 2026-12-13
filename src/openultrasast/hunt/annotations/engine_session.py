@@ -63,12 +63,13 @@ import os
 import shutil
 import tempfile
 import weakref
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from ...cpg import backend as cpg_backend
 from ...cpg.backend import CpgResult, JoernBackend
+from ...cpg.census import CENSUS_CONTRACT_VERSION, BuildEvidence
 from ..producers import Context
 from . import shared
 from .commit_export import _build_root, _ExportRefused
@@ -85,8 +86,12 @@ class _EngineSession:
     engine_version: str | None
     source_bytes: int
     graph_files: tuple[str, ...]
+    input_proof_path: str | None = None
+    input_proof_bytes: int = 0
+    graph_bytes: int = 0
+    contract_version: str | None = None
     reason: str | None = None
-    # How many of the meter's outcomes are the start-up's (build, overlays, census): every row stands on them.
+    # How many outcomes are the build and overlay/evidence preparation: every row stands on them.
     startup_outcomes: int = 0
     # The tree the graph was built from (`_build_root`): the export of the keyed commit, or the working tree.
     build_root: Path | None = None
@@ -136,26 +141,6 @@ def _asked_build(ctx: Context, path: str) -> str:
     return _build_language(shared.detect_language(ctx.root / path))
 
 
-def _graph_files(census: object) -> tuple[str, ...]:
-    """The engine's own answer for which files it graphed: the census's file list."""
-    if not isinstance(census, Mapping):
-        return ()
-    names = census.get("file_names")
-    if not isinstance(names, Sequence) or isinstance(names, (str, bytes)):
-        return ()
-    return tuple(str(name) for name in names)
-
-
-def _graph_shards(census: object) -> int:
-    """The number of separately queried graphs represented by a census; legacy censuses are one graph."""
-    if not isinstance(census, Mapping):
-        return 1
-    try:
-        return max(1, int(str(census.get("shards", "1"))))
-    except ValueError:
-        return 1
-
-
 def _same_file(graph_name: str, path: str, root: Path) -> bool:
     """Is the census name this very file? Exact equality after `./` normalisation, never a shared tail.
 
@@ -177,25 +162,38 @@ def _file_in_graph(path: str, files: Sequence[str], root: Path) -> bool:
     return any(_same_file(name, path, root) for name in files)
 
 
-def _source_bytes(root: Path, files: Sequence[str]) -> int:
-    """The bytes of the graph's own files, read back from the tree the engine was pointed at."""
-    total = 0
-    for name in files:
-        candidate = Path(name.removeprefix("./"))
-        if not candidate.is_absolute():
-            candidate = root / candidate
-        try:
-            total += candidate.stat().st_size
-        except OSError:
-            # A name the engine reports that does not resolve to a readable file is not counted;
-            # a graph whose names resolve to nothing reads as zero bytes and fails the annotation.
-            continue
-    return total
-
-
 def _dispose(result: CpgResult) -> None:
     if result.cleanup is not None:
         result.cleanup()
+
+
+def _carried_evidence_is_usable(session: _EngineSession, result: CpgResult) -> bool:
+    """Populate the session from fresh evidence, or dispose and name why no question may run."""
+    evidence = result.build_evidence
+    if not isinstance(evidence, BuildEvidence) or evidence.contract_version != CENSUS_CONTRACT_VERSION:
+        _dispose(result)
+        session.reason = "engine_failure"
+        return False
+    census = evidence.census
+    session.graph_files = census.file_names
+    session.source_bytes = evidence.source_bytes
+    session.input_proof_path = evidence.input.path
+    session.input_proof_bytes = evidence.input.bytes_read
+    session.graph_bytes = evidence.graph_bytes
+    session.contract_version = evidence.contract_version
+    if not census.file_names or census.files == 0 or evidence.source_bytes <= 0 or evidence.input.bytes_read <= 0:
+        _dispose(result)
+        session.reason = "no_source_bytes"
+        return False
+    if evidence.graph_bytes <= 0:
+        _dispose(result)
+        session.reason = "engine_failure"
+        return False
+    if census.shards > 1:
+        _dispose(result)
+        session.reason = f"{shared._GRAPH_INCOMPLETE}: graph has {census.shards} shards"
+        return False
+    return True
 
 
 # The engine environment (module docstring, "The closed input set"). Passed on from the backend's JVM environment
@@ -289,26 +287,9 @@ def _build_session(root: Path, ctx: Context, language: str) -> _EngineSession:
     if result is None:
         session.reason = _failure_reason(meter, refused=backend.last_failure)
         return session
-    built = len(meter.outcomes)
-    census = result.run("census", {})
-    if census is None:
-        _dispose(result)
-        session.reason = _failure_reason(meter, built)
+    if not _carried_evidence_is_usable(session, result):
         return session
-    files = _graph_files(census)
-    if not files:
-        # A graph the census cannot list is one the engine read nothing into: zero source bytes.
-        _dispose(result)
-        session.reason = "no_source_bytes"
-        return session
-    session.graph_files = files
-    session.source_bytes = _source_bytes(root, files)
     session.startup_outcomes = len(meter.outcomes)
-    shards = _graph_shards(census)
-    if shards > 1:
-        _dispose(result)
-        session.reason = f"{shared._GRAPH_INCOMPLETE}: graph has {shards} shards"
-        return session
     session.result = result
     if result.cleanup is not None:
         # The scratch outlives the queries of this revision and no one else reclaims it; it goes

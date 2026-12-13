@@ -13,13 +13,18 @@ from hunt_annotations_fixtures import (
     GO_APP,
     PY_APP,
     TWO_HANDLERS,
+    _cached_tree,
+    _Counting,
     _joern_row,
+    _run,
     _ScriptedEngine,
     _SequencedEngine,
+    _stub_frontends,
     repository,
 )
 
-from openultrasast.cpg.census import CensusContractError
+from openultrasast.cpg.backend import CpgResult
+from openultrasast.cpg.census import CENSUS_CONTRACT_VERSION, BuildCensus, BuildEvidence, BuildInputProof, CensusContractError
 from openultrasast.hunt import annotations as module
 from openultrasast.hunt.annotations import JOERN, JOERN_CAUSES, engine_edge, engine_session, shared
 from openultrasast.hunt.producers import Context
@@ -33,6 +38,57 @@ _SANITIZED_FLOW = {
         'app.py:download:6 [call] open(os.path.join("/var/files", name))',
     ],
 }
+
+
+def _carried_evidence(*, files=("app.py",), source_bytes=100, graph_bytes=20, shards=1):
+    evidence = object.__new__(BuildEvidence)
+    object.__setattr__(
+        evidence,
+        "census",
+        BuildCensus(
+            files=len(files),
+            methods=1,
+            calls=1,
+            file_names=tuple(files),
+            overlays=("dataflowOss",),
+            max_heap_mb=2048,
+            shards=shards,
+        ),
+    )
+    object.__setattr__(evidence, "input", BuildInputProof(files[0], max(1, source_bytes)))
+    object.__setattr__(evidence, "source_bytes", source_bytes)
+    object.__setattr__(evidence, "graph_bytes", graph_bytes)
+    object.__setattr__(evidence, "contract_version", CENSUS_CONTRACT_VERSION)
+    return evidence
+
+
+def _session_from_evidence(tmp_path, monkeypatch, evidence):
+    root, change = repository(tmp_path, PY_APP, lines=[[4, 4]], name="app.py")
+    calls = []
+    cleanups = []
+    result = CpgResult(
+        tmp_path / "cpg.bin",
+        lambda name, params: calls.append((name, params)) or (_ for _ in ()).throw(AssertionError("session launched a query")),
+        cleanup=lambda: cleanups.append("cleanup"),
+        build_evidence=evidence,
+    )
+
+    class _Backend:
+        last_failure = ""
+
+        def available(self):
+            return True
+
+        def build(self, built_root, *, language):
+            assert built_root == root and language == "python"
+            return result
+
+    monkeypatch.setattr(engine_session, "_session_backend", lambda meter: _Backend())
+    monkeypatch.setattr(engine_session, "_session_environment", lambda backend, ctx: lambda: {})
+    monkeypatch.setattr(engine_session, "_build_root", lambda given, ctx: given)
+    ctx = Context(root, change)
+    session = engine_session._build_session(root, ctx, "python")
+    return session, result, calls, cleanups, ctx
 
 
 def test_joern_closed_cause_list_matches_the_design():
@@ -124,7 +180,78 @@ def test_current_joern_writer_declares_and_emits_the_complete_evidence_set(tmp_p
     assert 0 <= row["provenance.joern.questions_answered"] <= row["provenance.joern.questions_started"]
 
 
+def test_current_carried_evidence_reaches_the_existing_questions_without_a_census_query(tmp_path, monkeypatch):
+    root, change = _cached_tree(tmp_path)
+    engine = _Counting(taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+
+    (row,) = _run(monkeypatch, None, root, change, [("app.py", 4)], engine)
+
+    scripts = [part.rsplit("/", 1)[-1] for command in engine.commands for part in command if part.endswith(".sc")]
+    assert "census.sc" not in scripts
+    assert engine.queries == ["dominance", "taint"]
+    assert row["provenance.joern.ok"] is True, row
+
+
+def test_current_carried_evidence_populates_the_session_without_a_query(tmp_path, monkeypatch):
+    evidence = _carried_evidence(source_bytes=100, graph_bytes=20)
+    session, result, calls, cleanups, ctx = _session_from_evidence(tmp_path, monkeypatch, evidence)
+
+    assert session.result is result and session.reason is None
+    assert session.graph_files == ("app.py",) and session.source_bytes == 100
+    assert session.input_proof_path == "app.py" and session.input_proof_bytes == 100
+    assert session.graph_bytes == 20 and session.contract_version == CENSUS_CONTRACT_VERSION
+    assert calls == [] and cleanups == []
+    assert ctx.root == tmp_path
+
+
+def test_a_session_without_carried_evidence_is_rejected_without_a_query(tmp_path, monkeypatch):
+    session, result, calls, cleanups, _ = _session_from_evidence(tmp_path, monkeypatch, None)
+
+    assert session.result is None and session.reason == "engine_failure"
+    assert calls == [] and cleanups == ["cleanup"]
+    assert result.build_evidence is None
+
+
+@pytest.mark.parametrize(
+    ("source_bytes", "graph_bytes", "reason"),
+    [(0, 20, "no_source_bytes"), (100, 0, "engine_failure")],
+)
+def test_a_session_with_zero_carried_bytes_is_rejected_without_a_query(tmp_path, monkeypatch, source_bytes, graph_bytes, reason):
+    session, _, calls, cleanups, _ = _session_from_evidence(
+        tmp_path,
+        monkeypatch,
+        _carried_evidence(source_bytes=source_bytes, graph_bytes=graph_bytes),
+    )
+
+    assert session.result is None and session.reason == reason
+    assert calls == [] and cleanups == ["cleanup"]
+
+
+def test_a_multiple_shard_session_is_incomplete_without_a_query(tmp_path, monkeypatch):
+    session, _, calls, cleanups, _ = _session_from_evidence(
+        tmp_path,
+        monkeypatch,
+        _carried_evidence(files=("app.py", "other.py"), source_bytes=100, graph_bytes=20, shards=2),
+    )
+
+    assert session.result is None and session.reason == "graph_incomplete: graph has 2 shards"
+    assert session.source_bytes == 100 and session.graph_files == ("app.py", "other.py")
+    assert calls == [] and cleanups == ["cleanup"]
+
+
+def test_an_absent_asked_file_stops_before_questions_without_a_census_query(tmp_path, monkeypatch):
+    root, change = _cached_tree(tmp_path, extra={"other.py": "x = 1\n"})
+    engine = _Counting(census={**_CENSUS, "file_names": ["other.py"]}, taint=[_FLOW], dominance=_DOMINANCE_ROWS)
+
+    (row,) = _run(monkeypatch, None, root, change, [("app.py", 4)], engine)
+
+    scripts = [part.rsplit("/", 1)[-1] for command in engine.commands for part in command if part.endswith(".sc")]
+    assert "census.sc" not in scripts and engine.queries == []
+    assert row["provenance.joern.reason"] == "source_file_absent_from_graph"
+
+
 def test_a_flow_is_rendered_as_ordered_steps(tmp_path, monkeypatch):
+    _stub_frontends(tmp_path, monkeypatch)
     row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(taint=[_FLOW], dominance=_DOMINANCE_ROWS))
     (flow,) = row["feature.joern.flows"]
     lines = flow.splitlines()
@@ -144,6 +271,7 @@ def test_a_flow_is_rendered_as_ordered_steps(tmp_path, monkeypatch):
 
 
 def test_sanitizers_on_the_path_are_named(tmp_path, monkeypatch):
+    _stub_frontends(tmp_path, monkeypatch)
     row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(taint=[_SANITIZED_FLOW]))
     (flow,) = row["feature.joern.flows"]
     assert "sanitizers ast.literal_eval" in flow.splitlines()
@@ -151,6 +279,7 @@ def test_sanitizers_on_the_path_are_named(tmp_path, monkeypatch):
 
 
 def test_the_dominance_answer_names_operation_guard_and_dominance(tmp_path, monkeypatch):
+    _stub_frontends(tmp_path, monkeypatch)
     row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(taint=[_FLOW], dominance=_DOMINANCE_ROWS))
     answers = row["feature.joern.dominance"]
     assert len(answers) == 1, "a row of another function is not this location's answer"
@@ -161,6 +290,7 @@ def test_the_dominance_answer_names_operation_guard_and_dominance(tmp_path, monk
 
 
 def test_no_path_is_a_result_of_a_query_that_ran(tmp_path, monkeypatch):
+    _stub_frontends(tmp_path, monkeypatch)
     row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(taint=[_INVENTORY]))
     assert row["feature.joern.flows"] == "no source-to-sink path"
     assert row["feature.joern.dominance"] == []
@@ -220,6 +350,7 @@ def test_a_graph_that_never_read_the_location_is_a_failure(tmp_path, monkeypatch
     census = {"files": "1", "methods": "1", "file_names": ["other.py"], "overlays": "dataflowOss", "maxHeapMB": "2048"}
     # The graph read a real file -- nonzero bytes -- just not this one, so the census is the only failure.
     root, change = repository(tmp_path, PY_APP, extra={"other.py": "x = 1\n"}, lines=[[4, 4]], name="app.py")
+    _stub_frontends(tmp_path, monkeypatch)
     monkeypatch.setattr(engine_edge, "_engine_call", _ScriptedEngine(census=census, taint=[_FLOW]))
     monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
     row = JOERN.compute(root, change, "app.py", 4, Context(root, change))
@@ -233,6 +364,7 @@ def test_a_graph_that_never_read_the_location_is_a_failure(tmp_path, monkeypatch
 def test_the_record_holds_the_instrument_fields(tmp_path, monkeypatch):
     digest = "sha256:" + "ab" * 32
     monkeypatch.setenv(module.JOERN_IMAGE_ENV, digest)
+    _stub_frontends(tmp_path, monkeypatch)
     row = _joern_row(tmp_path, monkeypatch, _ScriptedEngine(taint=[_FLOW]))
     assert row["provenance.joern.ok"] is True
     assert row["provenance.joern.reason"] is None
@@ -252,6 +384,7 @@ def test_the_record_holds_the_instrument_fields(tmp_path, monkeypatch):
 
 def test_the_engine_builds_once_per_revision(tmp_path, monkeypatch):
     root, change = repository(tmp_path, TWO_HANDLERS, lines=[[1, 3], [6, 8]], name="app.py")
+    _stub_frontends(tmp_path, monkeypatch)
     # The sink of `download` in TWO_HANDLERS is line 3; `remove` (lines 6-8) holds none of it.
     engine = _ScriptedEngine(taint=[{**_FLOW, "sinkLine": "3"}])
     monkeypatch.setattr(engine_edge, "_engine_call", engine)
@@ -284,6 +417,7 @@ def test_a_failed_row_carries_the_cause_in_both_columns(tmp_path, monkeypatch):
 
 def test_the_reason_names_this_rows_failure_not_an_earlier_one(tmp_path, monkeypatch):
     root, change = repository(tmp_path, TWO_HANDLERS, lines=[[1, 3], [6, 8]], name="app.py")
+    _stub_frontends(tmp_path, monkeypatch)
     engine = _SequencedEngine(taint_answers=["timeout", 1])
     monkeypatch.setattr(engine_edge, "_engine_call", engine)
     monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
@@ -307,6 +441,7 @@ def test_a_row_without_a_question_does_not_inherit_an_earlier_rows_exit_status(t
         lines=[[4, 4]],
         name="app.py",
     )
+    _stub_frontends(tmp_path, monkeypatch)
     engine = _SequencedEngine(taint_answers=[7])
     monkeypatch.setattr(engine_edge, "_engine_call", engine)
     monkeypatch.setenv("OPENULTRASAST_JOERN_PROBE", "on")
@@ -388,6 +523,7 @@ def test_the_other_files_of_a_change_do_not_choose_the_build(tmp_path, monkeypat
     # Task 2.7 told the build the change's dominant language, here Go (two Go files to one Python file), and the Python
     # row read "engine_build_refused" for a language it was never asked about. Task 2.9: the row's own file decides.
     root, change = repository(tmp_path, PY_APP, extra={"a.go": GO_APP, "b.go": GO_APP}, lines=[[4, 4]], name="app.py")
+    _stub_frontends(tmp_path, monkeypatch)
     engine = _ScriptedEngine(taint=[_FLOW])
     commands = []
     monkeypatch.setattr(engine_edge, "_engine_call", lambda command, **kwargs: commands.append(command) or engine(command, **kwargs))
@@ -396,5 +532,5 @@ def test_the_other_files_of_a_change_do_not_choose_the_build(tmp_path, monkeypat
     assert row["provenance.joern.reason"] is None, row["provenance.joern.reason"]
     assert row["provenance.joern.ok"] is True and isinstance(row["feature.joern.flows"], list)
     assert engine.builds == 1
-    (parse,) = [command for command in commands if not any(str(part).endswith(".sc") for part in command)]
-    assert parse[parse.index("--language") + 1] == "pythonsrc", parse
+    (build,) = [command for command in commands if not any(str(part).endswith(".sc") for part in command)]
+    assert build[0].endswith("pysrc2cpg") and "--language" not in build, build

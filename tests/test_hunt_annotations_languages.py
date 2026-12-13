@@ -61,7 +61,7 @@ def _params(parts):
 
 class _PerFrontend(_Counting):
     """A counting engine whose graph holds what the frontend that built it reads from the tree it was pointed at:
-    jssrc2cpg the JavaScript and TypeScript files, joern-parse told `--language pythonsrc` the Python files. A question
+    jssrc2cpg the JavaScript and TypeScript files, pysrc2cpg the Python files. A question
     about a file is answered with that file's own method (lines 1 to 99) and, when `sinks` names the file, a flow whose
     sink is the line it names. A frontend named in `fail` exits 1. `built` keeps (frontend, tree, command) per build."""
 
@@ -83,6 +83,9 @@ class _PerFrontend(_Counting):
         if script == "census.sc":
             files = self.graphs.get(params["cpgFile"], [])
             return self._fenced(command, {**_CENSUS, "files": str(len(files)), "file_names": files})
+        if script == "overlay.sc":
+            files = self.graphs.get(params["cpgFile"], [])
+            self.census = {**_CENSUS, "files": str(len(files)), "file_names": files}
         if script == "taint.sc":
             sink = self.sinks.get(params["file"])
             flows = [_flow_at(params["file"], sink, params["function"])] if sink else []
@@ -99,7 +102,7 @@ class _PerFrontend(_Counting):
         output = Path(parts[parts.index("--output" if "--output" in parts else "-o") + 1])
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(b"cpg")
-        suffixes = (".py",) if "pythonsrc" in parts else _SCRIPT_SUFFIXES if frontend == "jssrc2cpg" else ()
+        suffixes = (".py",) if frontend == "pysrc2cpg" else _SCRIPT_SUFFIXES if frontend == "jssrc2cpg" else ()
         names = [path.relative_to(tree).as_posix() for path in sorted(tree.rglob("*")) if path.is_file()]
         self.graphs[str(output)] = [name for name in names if not name.startswith(".git/") and name.endswith(suffixes)]
         return subprocess.CompletedProcess(command, 0, "", "")
@@ -139,10 +142,8 @@ def test_a_change_of_one_python_and_several_typescript_files_starts_one_build_pe
     asks = [("a.ts", 3), ("app.py", 4), ("b.ts", 3), ("c.ts", 3)]
     rows, ctx = _rows(monkeypatch, None, root, change, asks, engine)
     # One build per language, each started by the first row of its language; the TypeScript graph is reused after the
-    # Python row, and joern-parse is told the Python file's language.
-    assert _frontends(engine) == ["jssrc2cpg", "joern-parse"], engine.built
-    parse = engine.built[1][2]
-    assert parse[parse.index("--language") + 1] == "pythonsrc", parse
+    # Python row, and the direct Python frontend is selected for that graph.
+    assert _frontends(engine) == ["jssrc2cpg", "pysrc2cpg"], engine.built
     assert sorted(ctx.__dict__[shared._ENGINE_KEY]) == ["javascript", "python"]
     for (path, _), row in zip(asks, rows, strict=True):
         _own_flow(path, row)
@@ -233,7 +234,7 @@ def test_a_row_whose_language_the_backend_cannot_build_fails_alone(tmp_path, mon
     engine = _PerFrontend()
     (python_row, go_row), _ = _rows(monkeypatch, store, root, change, [("app.py", 4), ("tool.go", 1)], engine)
     # The Go build is refused by name before any process starts; the Python build is the only one.
-    assert _frontends(engine) == ["joern-parse"], engine.built
+    assert _frontends(engine) == ["pysrc2cpg"], engine.built
     reason = go_row["provenance.joern.reason"]
     assert reason.startswith("engine_build_refused: joern-parse has no frontend named for the declared language 'go'"), reason
     assert go_row["feature.joern.flows"] == "engine did not start"
@@ -255,7 +256,7 @@ def test_a_row_of_a_language_without_specs_fails_alone_and_reports_no_other_rows
     # No engine ran for the Go row: it reports no bytes, exit status or start-up, never the Python session's.
     assert go_row["provenance.joern.bytes_read"] == 0, go_row
     assert go_row["provenance.joern.exit_status"] is None and go_row["provenance.joern.startup_seconds"] == 0.0, go_row
-    assert _frontends(engine) == ["joern-parse"]
+    assert _frontends(engine) == ["pysrc2cpg"]
 
 
 def test_a_failed_build_of_one_language_fails_only_its_rows_and_is_not_stored(tmp_path, monkeypatch):
@@ -319,7 +320,7 @@ def test_a_dirty_mixed_checkout_builds_each_language_from_its_working_tree(tmp_p
     store = FileStore(tmp_path / "store")
     engine = _PerFrontend()
     rows, _ = _rows(monkeypatch, store, root, change, [("a.ts", 3), ("app.py", 4)], engine)
-    assert [(frontend, tree) for frontend, tree, _ in engine.built] == [("jssrc2cpg", root), ("joern-parse", root)]
+    assert [(frontend, tree) for frontend, tree, _ in engine.built] == [("jssrc2cpg", root), ("pysrc2cpg", root)]
     for path, row in zip(("a.ts", "app.py"), rows, strict=True):
         _own_flow(path, row)
         assert row["provenance.joern.cache"] == "off_dirty_tree"
@@ -340,7 +341,7 @@ def test_the_builds_of_one_change_share_one_export_and_leave_nothing_behind(tmp_
     # Two builds over one export of the commit; a HOME and a graph scratch per session.
     (first, _, _), (second, _, _) = engine.built
     trees = [tree for _, tree, _ in engine.built]
-    assert (first, second) == ("jssrc2cpg", "joern-parse") and trees[0] == trees[1], engine.built
+    assert (first, second) == ("jssrc2cpg", "pysrc2cpg") and trees[0] == trees[1], engine.built
     assert trees[0].parent == scratch and trees[0].name.startswith("ousast-export-"), trees
     held = sorted(entry.name.rsplit("-", 1)[0] for entry in scratch.iterdir())
     assert held == ["ousast-cpg", "ousast-cpg", "ousast-export", "ousast-home", "ousast-home"], held

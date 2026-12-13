@@ -689,8 +689,8 @@ class _PhpShards(_Staged):
 
 
 # The programs of a sharded build, in order: the whole tree (dropping b.php, retried to the last attempt), its overlay
-# step and census; the remainder and its overlay step; the island and its overlay step.
-_WHOLE_TREE = ["php2cpg"] * 4 + ["overlay.sc", "census.sc"]
+# step; the remainder and its overlay step; the island and its overlay step. The overlay payload is the census.
+_WHOLE_TREE = ["php2cpg"] * 4 + ["overlay.sc"]
 _REMAINDER = [*_WHOLE_TREE, "php2cpg", "overlay.sc"]
 _ISLAND = [*_REMAINDER, "php2cpg", "overlay.sc"]
 _OOM = "engine_out_of_memory: java.lang.OutOfMemoryError: Java heap space"
@@ -907,7 +907,7 @@ class _MissingRemainderGraph(_AnsweringShards):
 
 
 class _CleanAnsweringShards(_AnsweringShards):
-    """Two clean shards whose censuses name the remainder and island files separately."""
+    """Two clean shards whose overlay payloads name the remainder and island files separately."""
 
     def __init__(self):
         super().__init__({})
@@ -921,9 +921,8 @@ class _CleanAnsweringShards(_AnsweringShards):
 
     def __call__(self, command, **kwargs):
         script = next((str(part) for part in command if str(part).endswith(".sc")), "").rsplit("/", 1)[-1]
-        if script == "census.sc":
-            self.called.append(script)
-            return self._fenced(command, next(self.censuses))
+        if script == "overlay.sc":
+            self.census = next(self.censuses)
         return super().__call__(command, **kwargs)
 
 
@@ -939,7 +938,7 @@ def test_a_clean_multi_shard_php_graph_is_incomplete_with_combined_source_eviden
 
     row = module.joern_producer(store).compute(root, change, "b.php", 2, Context(root, change))
 
-    assert engine.called == [*_ISLAND, "census.sc", "census.sc"], "the census reads every clean shard; no row query runs"
+    assert engine.called == _ISLAND, "each overlay carries its shard census and no row query runs"
     assert row["provenance.joern.ok"] is False, row
     assert row["provenance.joern.reason"] == "graph_incomplete: graph has 2 shards"
     assert row["feature.joern.flows"] == "engine work degraded"
