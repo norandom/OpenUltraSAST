@@ -1420,30 +1420,41 @@ class JoernBackend:
                     logger.warning("overlay census for %s was refused: %s", cpg_path, self.last_evidence_failure)
                 return False
 
-            saved = next((w / cpg_path.name / "cpg.bin" for w in workspaces if (w / cpg_path.name / "cpg.bin").is_file()), None)
-            if saved is None:
-                if not decisive_session_failure:
-                    self._note("overlay_saved_graph_missing")
-                    self.last_evidence_failure = CensusContractError(
-                        "saved_graph_missing", "overlays reported success but saved no replacement graph", scratch_root=scratch
-                    )
-                logger.warning("overlays reported success but saved no graph for %s, keeping the raw graph", cpg_path)
-                return False
-            try:
-                saved.replace(cpg_path)
-            except OSError as error:
-                if not decisive_session_failure:
-                    self._note("overlay_saved_graph_missing")
-                    self.last_evidence_failure = CensusContractError(
-                        "saved_graph_missing", f"saved graph could not replace final graph: {error}", scratch_root=scratch
-                    )
-                logger.warning("overlays could not install the saved graph for %s: %s", cpg_path, error)
-                return False
-            self._publish_overlay_census(cpg_path, census)
-            return True
+            return self._install_overlay_graph(cpg_path, scratch, workspaces, census, decisive_session_failure)
         finally:
             for workspace in workspaces:
                 self._cleanup(workspace)
+
+    def _install_overlay_graph(
+        self,
+        cpg_path: Path,
+        scratch: Path,
+        workspaces: Sequence[Path],
+        census: BuildCensus,
+        decisive_session_failure: bool,
+    ) -> bool:
+        """Install the saved overlay graph and bind its census to the final path."""
+        saved = next((w / cpg_path.name / "cpg.bin" for w in workspaces if (w / cpg_path.name / "cpg.bin").is_file()), None)
+        if saved is None:
+            if not decisive_session_failure:
+                self._note("overlay_saved_graph_missing")
+                self.last_evidence_failure = CensusContractError(
+                    "saved_graph_missing", "overlays reported success but saved no replacement graph", scratch_root=scratch
+                )
+            logger.warning("overlays reported success but saved no graph for %s, keeping the raw graph", cpg_path)
+            return False
+        try:
+            saved.replace(cpg_path)
+        except OSError as error:
+            if not decisive_session_failure:
+                self._note("overlay_saved_graph_missing")
+                self.last_evidence_failure = CensusContractError(
+                    "saved_graph_missing", f"saved graph could not replace final graph: {error}", scratch_root=scratch
+                )
+            logger.warning("overlays could not install the saved graph for %s: %s", cpg_path, error)
+            return False
+        self._publish_overlay_census(cpg_path, census)
+        return True
 
     @staticmethod
     def _session_failure_is_decisive(session: EngineSession) -> bool:
