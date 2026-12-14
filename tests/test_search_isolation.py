@@ -2,6 +2,7 @@
 
 import subprocess
 from dataclasses import asdict
+from pathlib import Path
 
 import pytest
 
@@ -9,6 +10,188 @@ from openultrasast.sandbox import SandboxJob
 from openultrasast.search import _sandbox, probe
 from openultrasast.search.oracles import BrowserExecutor, Canary, SSRFOracle
 from openultrasast.search.verify import SideRecord, VerificationRecord
+
+
+def _python_layout(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
+    runtime = tmp_path / "uv" / "cpython-3.11.16-linux-x86_64-gnu"
+    executable = runtime / "bin" / "python3.11"
+    executable.parent.mkdir(parents=True)
+    executable.write_bytes(b"python")
+    executable.chmod(0o755)
+    alias = runtime.parent / "cpython-3.11-linux-x86_64-gnu"
+    alias.symlink_to(runtime, target_is_directory=True)
+    venv = tmp_path / "venv"
+    (venv / "bin").mkdir(parents=True)
+    python = venv / "bin" / "python"
+    return runtime, alias, venv, python
+
+
+def test_python_runtime_alias_mount_is_exact(tmp_path):
+    runtime, alias, venv, python = _python_layout(tmp_path)
+    python.symlink_to(alias / "bin" / "python3.11")
+
+    assert _sandbox._python_runtime_alias(python, venv, runtime) == (runtime, alias)
+
+
+def test_python_runtime_alias_traverses_full_relative_chain(tmp_path):
+    runtime, alias, venv, python = _python_layout(tmp_path)
+    python.symlink_to("python3")
+    (venv / "bin" / "python3").symlink_to(alias / "bin" / "python3.11")
+    assert _sandbox._python_runtime_alias(python, venv, runtime) == (runtime, alias)
+
+
+def test_python_versioned_and_direct_runtime_need_no_alias_mount(tmp_path):
+    runtime, _alias, venv, python = _python_layout(tmp_path)
+    python.symlink_to(runtime / "bin" / "python3.11")
+    assert _sandbox._python_runtime_alias(python, venv, runtime) is None
+    assert _sandbox._python_runtime_alias(runtime / "bin" / "python3.11", runtime, runtime) is None
+
+
+def test_python_runtime_alias_rejects_escape_and_missing_target(tmp_path):
+    runtime, _alias, venv, python = _python_layout(tmp_path)
+    outside = tmp_path / "outside" / "bin"
+    outside.mkdir(parents=True)
+    escaped = outside / "python3.11"
+    escaped.write_bytes(b"python")
+    escaped.chmod(0o755)
+    python.symlink_to(escaped)
+    with pytest.raises(_sandbox.IsolationUnavailable, match="outside trusted"):
+        _sandbox._python_runtime_alias(python, venv, runtime)
+
+    python.unlink()
+    python.symlink_to(tmp_path / "missing" / "bin" / "python3.11")
+    with pytest.raises(_sandbox.IsolationUnavailable, match="missing"):
+        _sandbox._python_runtime_alias(python, venv, runtime)
+
+
+def test_python_runtime_alias_rejects_multihop_escape_and_loop(tmp_path):
+    runtime, _alias, venv, python = _python_layout(tmp_path)
+    outside = tmp_path / "outside" / "python3.11"
+    outside.parent.mkdir()
+    outside.write_bytes(b"python")
+    outside.chmod(0o755)
+    python.symlink_to("python3")
+    python3 = venv / "bin" / "python3"
+    python3.symlink_to(outside)
+    with pytest.raises(_sandbox.IsolationUnavailable, match="outside trusted"):
+        _sandbox._python_runtime_alias(python, venv, runtime)
+
+    python3.unlink()
+    python3.symlink_to("missing-python")
+    with pytest.raises(_sandbox.IsolationUnavailable, match="missing"):
+        _sandbox._python_runtime_alias(python, venv, runtime)
+
+    python3.unlink()
+    python3.symlink_to("python")
+    with pytest.raises(_sandbox.IsolationUnavailable, match="loop"):
+        _sandbox._python_runtime_alias(python, venv, runtime)
+
+
+def test_python_runtime_validation_retains_original_base_inode(tmp_path):
+    runtime, alias, venv, python = _python_layout(tmp_path)
+    python.symlink_to(alias / "bin" / "python3.11")
+    with _sandbox._python_runtime_mount(python, venv, runtime) as (descriptor, targets):
+        original = _sandbox.os.fstat(descriptor)
+        old_runtime = runtime.with_name(runtime.name + "-old")
+        runtime.rename(old_runtime)
+        (runtime / "bin").mkdir(parents=True)
+        (runtime / "bin" / "python3.11").write_bytes(b"replacement")
+        (runtime / "bin" / "python3.11").chmod(0o755)
+        alias.unlink()
+        alias.symlink_to(runtime, target_is_directory=True)
+        retained = _sandbox.os.fstat(descriptor)
+        assert targets == (runtime, alias)
+        assert (retained.st_dev, retained.st_ino) == (original.st_dev, original.st_ino)
+
+
+def test_python_runtime_mount_binds_validated_directory_identity(tmp_path):
+    runtime, alias, venv, python = _python_layout(tmp_path)
+    python.symlink_to(alias / "bin" / "python3.11")
+    with _sandbox._python_runtime_mount(python, venv, runtime) as (descriptor, targets):
+        opened = _sandbox.os.fstat(descriptor)
+        expected = runtime.stat()
+        assert targets == (runtime, alias)
+        assert (opened.st_dev, opened.st_ino) == (expected.st_dev, expected.st_ino)
+
+
+def test_python_runtime_mount_rejects_alias_identity_change(tmp_path, monkeypatch):
+    runtime, alias, venv, python = _python_layout(tmp_path)
+    python.symlink_to(alias / "bin" / "python3.11")
+    real_stat = _sandbox.os.stat
+
+    def changed(path, **kwargs):
+        result = real_stat(path, **kwargs)
+        if Path(path) == alias:
+            return result.__class__(tuple(result)[:1] + (result.st_ino + 1,) + tuple(result)[2:])
+        return result
+
+    monkeypatch.setattr(_sandbox.os, "stat", changed)
+    with (
+        pytest.raises(_sandbox.IsolationUnavailable, match="changed during validation"),
+        _sandbox._python_runtime_mount(python, venv, runtime),
+    ):
+        pytest.fail("changed alias must not be mounted")
+
+
+@pytest.mark.sandbox
+def test_multihop_python_runtime_executes_in_real_sandbox(tmp_path, monkeypatch):
+    _sandbox.isolation_check(timeout_seconds=10)
+    actual_base = Path(_sandbox.sys.base_prefix)
+    executable_name = Path(_sandbox.sys.executable).resolve().name
+    alias = tmp_path / "uv" / "cpython-3.11-linux-x86_64-gnu"
+    alias.parent.mkdir()
+    alias.symlink_to(actual_base, target_is_directory=True)
+    venv = tmp_path / "venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin" / "python").symlink_to("python3")
+    (venv / "bin" / "python3").symlink_to(alias / "bin" / executable_name)
+    (venv / "pyvenv.cfg").write_text(f"home = {alias / 'bin'}\ninclude-system-site-packages = false\n")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "input").write_text("readable")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(_sandbox.sys, "executable", str(venv / "bin" / "python"))
+    monkeypatch.setattr(_sandbox.sys, "prefix", str(venv))
+    job = SandboxJob(
+        "",
+        (str(venv / "bin" / "python"), "-I", "-c", "from pathlib import Path; print(Path('/workspace/input').stat().st_size)"),
+        repo,
+        {},
+        5,
+        256,
+        128,
+    )
+
+    result = _sandbox.run(job, scratch=scratch)
+    assert result.exit_code == 0, result
+    assert result.stdout.strip() == "8"
+
+
+@pytest.mark.sandbox
+def test_direct_python_runtime_executes_in_real_sandbox(tmp_path, monkeypatch):
+    actual_base = Path(_sandbox.sys.base_prefix)
+    actual_executable = Path(_sandbox.sys.executable).resolve()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "input").write_text("readable")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(_sandbox.sys, "executable", str(actual_executable))
+    monkeypatch.setattr(_sandbox.sys, "prefix", str(actual_base))
+    job = SandboxJob(
+        "",
+        (str(actual_executable), "-I", "-c", "from pathlib import Path; print(Path('/workspace/input').stat().st_size)"),
+        repo,
+        {},
+        5,
+        256,
+        128,
+    )
+
+    result = _sandbox.run(job, scratch=scratch)
+    assert result.exit_code == 0, result
+    assert result.stdout.strip() == "8"
 
 
 @pytest.mark.parametrize("uid,mode", [(0, "root-no-userns"), (1000, "userns")])

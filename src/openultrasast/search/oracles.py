@@ -13,6 +13,7 @@ import secrets
 import selectors
 import shutil
 import sqlite3
+import stat
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -197,6 +198,142 @@ def _stderr_excerpt(stderr: str) -> str:
     return stderr[:400] + " ... " + stderr[-100:]
 
 
+_CHROMIUM_WRAPPER = Path("/usr/bin/chromium")
+_CHROMIUM_ELF = Path("/usr/lib/chromium/chromium")
+
+
+def _trusted_system_file(path: Path, *, executable: bool) -> bytes:
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW
+    descriptor = os.open(path, flags)
+    try:
+        metadata = os.fstat(descriptor)
+        if metadata.st_uid != 0 or not stat.S_ISREG(metadata.st_mode) or metadata.st_mode & 0o022:
+            raise OSError(f"untrusted system file: {path}")
+        if executable and not metadata.st_mode & 0o111:
+            raise OSError(f"system executable is not executable: {path}")
+        with os.fdopen(os.dup(descriptor), "rb") as stream:
+            return stream.read(64 * 1024 + 1)
+    finally:
+        os.close(descriptor)
+
+
+def _wrapper_assignment(wrapper: bytes, name: bytes) -> bytes:
+    matches = [line[len(name) + 1 :] for line in wrapper.splitlines() if line.startswith(name + b"=")]
+    if len(matches) != 1 or not matches[0]:
+        raise OSError(f"unsupported Chromium wrapper {name.decode()} assignment")
+    return matches[0]
+
+
+def _wrapper_executable(wrapper: bytes) -> Path:
+    app_name = _wrapper_assignment(wrapper, b"APPNAME")
+    if not all(ord("a") <= value <= ord("z") or ord("0") <= value <= ord("9") or value == ord("-") for value in app_name):
+        raise OSError("unsupported Chromium wrapper APPNAME")
+    raw_library = _wrapper_assignment(wrapper, b"LIBDIR")
+    if b".." in raw_library.split(b"/") or any(not (chr(value).isalnum() or chr(value) in "/._-$") for value in raw_library):
+        raise OSError("unsupported Chromium wrapper LIBDIR")
+    library = raw_library.replace(b"$APPNAME", app_name)
+    if b"$" in library:
+        raise OSError("unsupported Chromium wrapper LIBDIR expansion")
+    try:
+        directory = Path(library.decode("ascii"))
+    except UnicodeDecodeError as exc:
+        raise OSError("unsupported Chromium wrapper LIBDIR") from exc
+    target = Path(os.path.normpath(directory / app_name.decode("ascii")))
+    if not target.is_absolute() or ".." in target.parts:
+        raise OSError("unsupported Chromium wrapper executable path")
+    return target
+
+
+def _browser_runtime(selected: str) -> tuple[str, bool]:
+    path = Path(selected)
+    if path != _CHROMIUM_WRAPPER:
+        return selected, False
+    wrapper = _trusted_system_file(path, executable=True)
+    if len(wrapper) > 64 * 1024 or b"exec $LIBDIR/$APPNAME" not in wrapper:
+        raise OSError("unsupported Chromium wrapper")
+    target = _wrapper_executable(wrapper)
+    candidate = _trusted_system_file(target, executable=True)
+    if not candidate.startswith(b"\x7fELF"):
+        raise OSError("Chromium runtime is not an ELF executable")
+    return str(target), False
+
+
+def _browser_prelude(nonce: str) -> tuple[str, str, str]:
+    marker = secrets.token_hex(24)
+    attribute = "data-proof-" + secrets.token_hex(12)
+    prelude = (
+        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
+        "script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">"
+        '<script>window.alert=function(value){if(value==="ousast-xss"||value==='
+        + json.dumps(nonce)
+        + "){document.documentElement.setAttribute("
+        + json.dumps(attribute)
+        + ","
+        + json.dumps(marker)
+        + ");}};</script>"
+    )
+    return prelude, attribute, marker
+
+
+def _browser_sandbox(profile: str, *, no_sandbox: bool, task_boundary: bool) -> list[str]:
+    if task_boundary:
+        return []
+    namespaces = ["--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-net"] if no_sandbox else ["--unshare-all"]
+    sandbox = ["bwrap", *namespaces, "--die-with-parent", "--new-session", *_sandbox.capability_args()]
+    for path in ("/usr", "/bin", "/lib", "/lib64"):
+        if Path(path).exists():
+            sandbox += ["--ro-bind", path, path]
+    sandbox += [
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/tmp",
+        "--bind",
+        profile,
+        "/profile",
+        "--setenv",
+        "HOME",
+        "/profile",
+        "--",
+    ]
+    return sandbox
+
+
+def _browser_command(binary: str, sandbox: list[str], document: str, profile: str, *, no_sandbox: bool) -> list[str]:
+    return [
+        *sandbox,
+        *(_sandbox.drop_privileges() if no_sandbox and sandbox else []),
+        binary,
+        *(["--no-sandbox"] if no_sandbox else []),
+        "--headless",
+        "--dump-dom",
+        "--disable-gpu",
+        "--disable-background-networking",
+        "--disable-extensions",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-sync",
+        "--user-data-dir=" + ("/profile" if sandbox else profile),
+        "--virtual-time-budget=1000",
+        "data:text/html;charset=utf-8," + quote(document),
+    ]
+
+
+def _marker_seen(document: str, attribute: str, marker: str) -> bool:
+    class Marker(HTMLParser):
+        seen = False
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            if tag == "html" and (attribute, marker) in attrs:
+                self.seen = True
+
+    parser = Marker()
+    parser.feed(document)
+    return parser.seen
+
+
 class BrowserExecutor:
     """Run captured HTML with a verifier-owned alert canary.
 
@@ -212,72 +349,23 @@ class BrowserExecutor:
         self.timeout_seconds = timeout_seconds
         if not selected:
             raise OSError("headless chromium unavailable")
-        self.binary: str = selected
+        self.binary, self.mount_config = _browser_runtime(selected)
         self.task_boundary = task_boundary
         self.no_sandbox = task_boundary or _sandbox.isolation_mode() == "root-no-userns"
 
     def __call__(self, document: str, nonce: str) -> bool:
-        marker = secrets.token_hex(24)
         # Neither the marker nor its attribute appears in app output. The bootstrap
         # source does appear in dump-dom, so inspect an actual DOM attribute only.
-        attribute = "data-proof-" + secrets.token_hex(12)
-        prelude = (
-            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
-            "script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">"
-            '<script>window.alert=function(value){if(value==="ousast-xss"||value==='
-            + json.dumps(nonce)
-            + "){document.documentElement.setAttribute("
-            + json.dumps(attribute)
-            + ","
-            + json.dumps(marker)
-            + ");}};</script>"
-        )
+        prelude, attribute, marker = _browser_prelude(nonce)
         with tempfile.TemporaryDirectory(prefix="ousast-browser-") as profile:
             # HTML can navigate even with CSP. A private network namespace, not
             # browser flags, is the no-egress boundary. Expose runtime only.
             if not self.task_boundary:
                 _sandbox.writable_directory(Path(profile))
-            namespaces = ["--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-net"] if self.no_sandbox else ["--unshare-all"]
-            sandbox = ["bwrap", *namespaces, "--die-with-parent", "--new-session", *_sandbox.capability_args()]
-            for path in ("/usr", "/bin", "/lib", "/lib64"):
-                if Path(path).exists():
-                    sandbox += ["--ro-bind", path, path]
-            sandbox += [
-                "--dev",
-                "/dev",
-                "--proc",
-                "/proc",
-                "--tmpfs",
-                "/tmp",
-                "--bind",
-                profile,
-                "/profile",
-                "--setenv",
-                "HOME",
-                "/profile",
-                "--",
-            ]
-            if self.task_boundary:
-                sandbox = []
+            sandbox = _browser_sandbox(profile, no_sandbox=self.no_sandbox, task_boundary=self.task_boundary)
             try:
                 done = subprocess.run(
-                    [
-                        *sandbox,
-                        *(_sandbox.drop_privileges() if self.no_sandbox and not self.task_boundary else []),
-                        self.binary,
-                        *(["--no-sandbox"] if self.no_sandbox else []),
-                        "--headless",
-                        "--dump-dom",
-                        "--disable-gpu",
-                        "--disable-background-networking",
-                        "--disable-extensions",
-                        "--no-first-run",
-                        "--no-default-browser-check",
-                        "--disable-sync",
-                        "--user-data-dir=" + (profile if self.task_boundary else "/profile"),
-                        "--virtual-time-budget=1000",
-                        "data:text/html;charset=utf-8," + quote(prelude + document),
-                    ],
+                    _browser_command(self.binary, sandbox, prelude + document, profile, no_sandbox=self.no_sandbox),
                     capture_output=True,
                     text=True,
                     timeout=self.timeout_seconds,
@@ -288,17 +376,7 @@ class BrowserExecutor:
         if done.returncode or "<html" not in done.stdout.lower():
             # chromium prints its cause first, then a stack trace and a register dump: keep both ends.
             raise OSError("headless chromium did not produce a document: " + _stderr_excerpt(done.stderr))
-
-        class Marker(HTMLParser):
-            seen = False
-
-            def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-                if tag == "html" and (attribute, marker) in attrs:
-                    self.seen = True
-
-        parser = Marker()
-        parser.feed(done.stdout)
-        return parser.seen
+        return _marker_seen(done.stdout, attribute, marker)
 
 
 Browser = Callable[[str, str], bool]

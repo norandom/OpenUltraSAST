@@ -1,9 +1,11 @@
 import html
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
+from openultrasast.search import oracles
 from openultrasast.search.oracles import BrowserExecutor
 
 
@@ -26,6 +28,69 @@ def test_browser_error_names_the_first_line_of_chromium_output(monkeypatch):
     monkeypatch.setattr(subprocess, "run", run)
     with pytest.raises(OSError, match="No usable sandbox"):
         BrowserExecutor(binary="/fake/chromium")('<script>alert("ousast-xss")</script>', "nonce")
+
+
+@pytest.mark.skipif(
+    not (oracles._CHROMIUM_WRAPPER.exists() and oracles._CHROMIUM_ELF.exists()), reason="Debian Chromium runtime not installed"
+)
+def test_debian_chromium_wrapper_uses_verified_underlying_elf():
+    browser = BrowserExecutor(binary="/usr/bin/chromium")
+    assert browser.binary == str(oracles._CHROMIUM_ELF)
+    assert not browser.mount_config
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [OSError("untrusted system file: writable Chromium ELF"), PermissionError("Chromium ELF unreadable")],
+)
+def test_chromium_trust_failure_never_falls_back_to_wrapper(monkeypatch, failure):
+    def trusted(path, *, executable):
+        if path == oracles._CHROMIUM_WRAPPER:
+            return b'APPNAME=chromium\nLIBDIR=/usr/lib/$APPNAME\nexec $LIBDIR/$APPNAME "$@"\n'
+        raise failure
+
+    monkeypatch.setattr(oracles, "_trusted_system_file", trusted)
+    with pytest.raises(type(failure), match=str(failure)):
+        oracles._browser_runtime(str(oracles._CHROMIUM_WRAPPER))
+
+
+def test_chromium_non_elf_target_is_terminal(monkeypatch):
+    monkeypatch.setattr(
+        oracles,
+        "_trusted_system_file",
+        lambda path, *, executable: (
+            b'APPNAME=chromium\nLIBDIR=/usr/lib/$APPNAME\nexec $LIBDIR/$APPNAME "$@"\n'
+            if path == oracles._CHROMIUM_WRAPPER
+            else b"#!/bin/sh\n"
+        ),
+    )
+    with pytest.raises(OSError, match="not an ELF"):
+        oracles._browser_runtime(str(oracles._CHROMIUM_WRAPPER))
+
+
+def test_chromium_writable_file_is_untrusted(tmp_path):
+    executable = tmp_path / "chromium"
+    executable.write_bytes(b"\x7fELF")
+    executable.chmod(0o777)
+    with pytest.raises(OSError, match="untrusted system file"):
+        oracles._trusted_system_file(executable, executable=True)
+
+
+def test_chromium_validates_wrapper_actual_executable_target(monkeypatch):
+    actual = Path("/opt/chromium/chromium")
+    calls = []
+
+    def trusted(path, *, executable):
+        calls.append(path)
+        if path == oracles._CHROMIUM_WRAPPER:
+            return b'APPNAME=chromium\nLIBDIR=/opt/$APPNAME\nexec $LIBDIR/$APPNAME "$@"\n'
+        if path == actual:
+            return b"\x7fELF"
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(oracles, "_trusted_system_file", trusted)
+    assert oracles._browser_runtime(str(oracles._CHROMIUM_WRAPPER)) == (str(actual), False)
+    assert calls == [oracles._CHROMIUM_WRAPPER, actual]
 
 
 @pytest.mark.skipif(not (shutil.which("chromium") or shutil.which("chromium-browser")), reason="chromium not installed")
