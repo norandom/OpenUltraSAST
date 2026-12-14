@@ -1,6 +1,6 @@
 # Implementation Plan
 
-- [ ] 1. Establish the versioned build-census foundation
+- [x] 1. Establish the versioned build-census foundation
 - [x] 1.1 Define and validate complete census evidence
   - Add failing tests first for complete single-graph payloads, required fields, numeric bounds, contract identity, immutable evidence, and bounded typed errors.
   - Parse exactly one fenced payload and reject missing fences, malformed JSON, absent fields, invalid values, and version mismatches.
@@ -17,7 +17,7 @@
   - Done when graph preparation produces a parseable complete payload whose required census fields equal the reference result.
   - _Requirements: 1.1, 1.2, 1.4, 5.1_
 
-- [ ] 2. Bind complete evidence to every native graph build
+- [x] 2. Bind complete evidence to every native graph build
 - [x] 2.1 Carry overlay outcomes and typed evidence failures through the build lifecycle
   - Add failing lifecycle tests first for clear-before-use, path binding, publish-after-replacement, and consume-once behavior.
   - Attach fresh evidence additively to graph results without breaking existing positional constructors or synthetic results.
@@ -61,7 +61,7 @@
   - Done when contract changes invalidate fresh identity, old manifests remain readable, and only fresh builds expose fresh evidence.
   - _Requirements: 1.2, 4.6_
 
-- [ ] 3. Preserve current rows and cache compatibility
+- [x] 3. Preserve current rows and cache compatibility
 - [x] 3.1 (P) Enforce the current-version row schema while reading legacy tables
   - Add failing compatibility tests first for complete current rows, current rows missing each new field, untouched legacy rows, and partial legacy optional state.
   - Keep the persisted table schema version unchanged while allowing all five new fields to be absent only on older producer-version rows.
@@ -81,7 +81,7 @@
   - Done when a valid hit reproduces the annotation without fresh engine claims and every stale, malformed, or incomplete record misses or fails visibly.
   - _Requirements: 4.5, 4.6, 5.2_
 
-- [ ] 4. Consume carried evidence in E0
+- [x] 4. Consume carried evidence in E0
 - [x] 4.1 (P) Gate row questions on the carried build evidence
   - Add failing session tests first for current evidence, missing evidence, zero bytes, absent asked files, and multiple shards.
   - Remove the standalone census query and derive graph names, proof bytes, source bytes, graph bytes, and shard state only from the carried value.
@@ -102,7 +102,7 @@
   - _Boundary: E0EvidenceGate_
   - _Depends: 3.1, 4.1_
 
-- [ ] 5. Extend E0 records and reports for governed measurement
+- [x] 5. Extend E0 records and reports for governed measurement
 - [x] 5.1 (P) Validate current measurement records while retaining legacy reads
   - Add record tests first for deterministic session aggregation, current contract records, legacy records, unsupported versions, and mixed-version comparison.
   - Record one deterministic proof path, maximum repeated proof/source/graph bytes, summed question counts, existing timings/statuses/causes, and the top-level contract version.
@@ -120,7 +120,7 @@
   - Done when the report visibly distinguishes fresh success, cache reuse, legacy evidence, and every governed failure phase.
   - _Requirements: 5.2, 5.4_
 
-- [ ] 6. Integrate and validate carried census evidence
+- [x] 6. Integrate and validate carried census evidence
 - [x] 6.1 Integrate producer, gate, cache, and measurement failure behavior
   - Add cross-boundary tests first for successful flow, typed exit-zero rejection, decisive timeout/memory failure, missing evidence, unreadable source, absent asked file, multiple shards, disposal, and no-success-store behavior.
   - Verify the exact graph result carrying the evidence is the one queried and recorded.
