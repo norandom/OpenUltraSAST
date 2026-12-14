@@ -234,7 +234,7 @@ def test_an_engine_made_to_exit_nonzero_fails_the_annotation_in_the_image(tmp_pa
     root, change = repository(tmp_path, PY_APP, lines=[[4, 4]], name="app.py")
     row = _row_from_image(image, digest, root, change, "app.py", 4, "fail")
     assert row["provenance.joern.ok"] is False
-    assert row["provenance.joern.reason"] == "engine_exit_1"
+    assert row["provenance.joern.reason"] == "engine_build_refused: exit 1 with no output"
     assert row["provenance.joern.exit_status"] == 1
     assert row["feature.joern.flows"] == "engine did not start"
     assert row["feature.joern.dominance"] == "engine did not start"
@@ -785,7 +785,8 @@ def test_ignored_files_in_one_checkout_cannot_change_a_stored_answer_in_the_imag
     # The instrument: the second checkout's working tree is three JavaScript files to one Python file.
     assert len(list((ignored / "gen").glob("*.js"))) == 3 and (ignored / "app.py").stat().st_size > 0
     (first,) = _cached_rows_from_image(image, digest, ignored, store, change, "app.py", 4)
-    assert "joern-parse" in first["_launched"], first["_launched"]
+    assert first["_launched"].count("pysrc2cpg") == 1, first["_launched"]
+    assert not {"joern-parse", "jssrc2cpg"} & set(first["_launched"]), first["_launched"]
     _the_engine_ran(first)
     assert first["provenance.joern.ok"] is True, first
     assert isinstance(first["feature.joern.flows"], list) and first["feature.joern.flows"], first
@@ -1014,8 +1015,10 @@ def test_the_python_and_the_typescript_row_of_one_mixed_change_each_receive_thei
     scripts = sorted(_SCRIPT_FILES)
     assert payload["declared_graph_files"] == {"javascript": scripts, "typescript": scripts}, payload["declared_graph_files"]
     # One build per language, each started by the first row of its language, over one export of the commit.
-    assert "joern-parse" in python_row["_launched"] and "jssrc2cpg" not in python_row["_launched"], python_row["_launched"]
-    assert "jssrc2cpg" in typescript_row["_launched"] and "joern-parse" not in typescript_row["_launched"], typescript_row["_launched"]
+    assert python_row["_launched"].count("pysrc2cpg") == 1, python_row["_launched"]
+    assert not {"joern-parse", "jssrc2cpg"} & set(python_row["_launched"]), python_row["_launched"]
+    assert typescript_row["_launched"].count("jssrc2cpg") == 1, typescript_row["_launched"]
+    assert not {"joern-parse", "pysrc2cpg"} & set(typescript_row["_launched"]), typescript_row["_launched"]
     assert payload["exports"] == 1, payload["exports"]
     # Each row's bytes are its own graph's: app.py alone, and the four JavaScript and TypeScript files.
     assert python_row["provenance.joern.bytes_read"] == (root / "app.py").stat().st_size, python_row
